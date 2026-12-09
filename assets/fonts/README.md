@@ -21,19 +21,24 @@ Publisher-embedded and italic font faces are not loaded.
 
 [The font renderer](../../src/vita_fonts.cpp) checks glyph coverage through
 FreeType. A missing glyph first tries the other bundled faces, then an optional
-user font, then the Vita firmware's Latin, Japanese, Korean, and Chinese PGF
-fonts. The system reading face uses firmware fonts directly. Unavailable bundled
-fonts show a startup notice. Firmware glyphs outside the BMP use a visible
-replacement; a supplied TrueType face can cover supplementary characters.
+user font (`fallback.ttf` or `fallback.otf`), then the Vita firmware's native
+PVF OpenType fonts (`sa0:data/font/pvf/{cn0,jpn0,kr0,ltn0}.pvf`, opened lazily
+on demand), and finally the firmware PGF fonts as a backup. The system reading
+face uses firmware PVF fonts directly (falling back to PGF if unavailable).
+Unavailable bundled fonts show a startup notice. Firmware PGF glyphs outside the
+BMP use a visible replacement; a supplied TrueType/OpenType face can cover
+supplementary characters.
 
-Measurement uses cached FreeType/PGF metrics without allocating glyph textures.
-Bundled and custom text draw through shared vita2d glyph atlases per face and
-pixel size. Different text lines reuse the same glyphs; complete-line textures
-are reserved for Home headings, which also apply kerning. Atlases rotate after
-128 distinct characters to keep drawing within their finite capacity. Firmware
-glyphs share up to four 512 × 512 atlas pages, and each language font opens only
-when needed. Evicted atlases are released after the GPU finishes the frame.
-Actual rasterization and readability need device validation;
+Measurement reads horizontal metrics directly via `FT_Get_Advance` without
+loading or hinting glyph outlines, backed by O(1) BMP lookup tables so large CJK
+books do not thrash metric or route caches. Bundled, custom, and firmware PVF
+text draw through a shared multi-page FreeType GPU glyph atlas (up to six
+512 × 512 `U8_R111` pages, 1.5 MiB VRAM max) without reloading font files.
+Different text lines reuse the same glyphs; complete-line textures are reserved
+for Home headings, which also apply kerning. Firmware PGF backup glyphs share up
+to four 512 × 512 atlas pages, and each language font opens only when needed.
+Evicted atlases are released after the GPU finishes the frame. Actual
+rasterization and readability need device validation;
 [font tests](../../tests/vita_font_tests.cpp) and
 [firmware tests](../../tests/firmware_font_tests.cpp) check metrics, routing,
 language selection, and cache lifetimes through stubs.
@@ -46,8 +51,9 @@ characters. Display depends on available font coverage. The reader does not
 perform Arabic joining, bidirectional layout, Indic shaping, or script-specific
 hyphenation and punctuation rules. Menus and the Flite voice remain English.
 
-For additional coverage, copy a static Unicode TrueType font you are licensed
-to use to `ux0:data/NovelReader/fonts/fallback.ttf`, then restart the app. It is
-used automatically for characters absent from the chosen and bundled families;
-no settings migration is needed. A font adds glyphs, not complex-script shaping.
+For additional coverage, copy a static Unicode TrueType or OpenType font you are
+licensed to use to `ux0:data/NovelReader/fonts/fallback.ttf` (or `fallback.otf`),
+then restart the app. It is used automatically for characters absent from the
+chosen and bundled families (taking priority over firmware fonts); no settings
+migration is needed. A font adds glyphs, not complex-script shaping.
 The file is optional and is not downloaded or distributed by the app.

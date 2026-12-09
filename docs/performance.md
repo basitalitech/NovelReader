@@ -13,9 +13,9 @@ replacement.
 
 | Resource | Lifetime or bound |
 | --- | --- |
-| Font metrics and packaged artwork | Owned for the app lifetime; up to 4,096 metric/route entries per cache |
-| FreeType text | Shared vita2d glyph atlases per face/size; rotate after 128 distinct glyphs and release old atlases after frame completion |
-| Firmware PGF textures | Up to four shared 512 × 512 atlas pages; fonts open by language on demand and layout reads metrics without rasterizing |
+| Font metrics and packaged artwork | Owned for the app lifetime; O(1) BMP route/metric tables for active faces/roles plus bounded secondary caches (8,192 metrics / 2,048 non-BMP routes / 16,384 PGF metrics) |
+| FreeType text (bundled, custom, and firmware PVF) | Shared multi-page 512 × 512 `U8_R111` GPU glyph atlas (up to 6 pages / 1.5 MiB VRAM); lazy PVF loading; evicted pages released after frame completion |
+| Firmware PGF backup textures | Up to four shared 512 × 512 atlas pages; fonts open by language on demand and layout reads metrics without rasterizing |
 | Library cover thumbnails | Up to 12 cached thumbnails, bounded to 144 × 200 pixels |
 | Bookmark previews | Up to 24 excerpts keyed by book/chapter/offset |
 | Clipped UI text | Up to 128 cached results for input strings of at most 1,024 bytes |
@@ -41,11 +41,12 @@ EPUB archive or decoding the original image. PNG generation keeps only sampled
 rows and JPEG generation uses scaled decoding. The original cover stays available
 for Book Details.
 
-Unchanged screens keep the displayed frame while the main loop polls input and
-waits for VBlank. Input, timers, keyboard activity, downloads, narration, and
-animations request redraws. Page Curl reuses an outgoing-page texture and bounded
-geometry; its [geometry builder](../src/page_curl.cpp) uses 24 curved bands.
-Allocation failure uses the existing transition fallbacks.
+The main loop presents clean VSync-paced frames even on unchanged screens so
+kernel display-hook overlays (such as `PSVshell.skprx`) can render and update
+while intercepting controller input. Cached layout, text metrics, glyph atlases,
+covers, and gradients keep repeated frame draws lightweight. Page Curl reuses an
+outgoing-page texture and bounded geometry; its [geometry builder](../src/page_curl.cpp)
+uses 24 curved bands. Allocation failure uses the existing transition fallbacks.
 
 ## Known synchronous work
 
@@ -63,13 +64,16 @@ prefixes. JPEGs with longer metadata can still require a full read. When an
 illustration becomes visible, the reader checks the full ZIP CRC before passing
 the encoded image to the texture decoder.
 
-Ordinary interface and reading text reuse glyph atlases across different lines
-and pages. Only Home headings use complete-line textures. Font tests draw 2,000
-different lines and assert a single reused face/size atlas without per-line
-texture allocations. Firmware tests pack thousands of glyphs into shared pages,
-assert lazy language loading, and defer atlas eviction until GPU completion.
-These operation counts guard against allocation/rasterization regressions; they
-do not predict a hardware frame rate.
+Ordinary interface and reading text reuse a shared multi-page FreeType glyph
+atlas across different lines, sizes, and pages without reloading font files.
+Only Home headings use complete-line textures. Font tests measure 5,000+
+distinct CJK characters via `FT_Get_Advance` without outline loading or cache
+eviction, draw 300-character CJK pages across repeated frames without
+re-rasterization, and verify bounded 6-page atlas eviction deferred until GPU
+completion. Firmware tests pack thousands of glyphs into shared pages, assert
+lazy language loading, and defer atlas eviction until GPU completion. These
+operation counts guard against allocation/rasterization regressions; they do not
+predict a hardware frame rate.
 
 ## Enable profiling
 
@@ -89,9 +93,9 @@ durations. Heap samples report newlib allocations after draws, excluding GPU
 memory and allocation-time peaks.
 
 `frame_work` excludes presentation waits; `frame_present` measures swap/render
-completion; `frame_interval` covers the main loop; `idle_wait` measures VBlank
-waiting on unchanged screens. These are elapsed-time measurements, not CPU counters.
-Compare identical actions and separate cold and warm visits.
+completion; `frame_interval` covers the main loop. These are elapsed-time
+measurements, not CPU counters. Compare identical actions and separate cold and
+warm visits.
 
 ### Compare EPUB loading on Vita
 
@@ -196,6 +200,17 @@ Before treating a build as device-validated, check on a PS Vita:
 - Put the Vita to sleep during reading, narration, and a chapter download. Check
   input and audio after resume, then confirm saved progress and retained chapter
   files after a clean exit and relaunch.
+- Activate `PSVshell.skprx` (`SELECT + UP`) while idle on Home, Library, and
+  Reader (with both built-in and custom/CJK fonts), adjust clock frequencies,
+  cycle HUD/FPS modes (`SELECT + DOWN`), and close the overlay without freezes
+  or leftover artifacts.
+- Status strip (clock 12h/24h, battery % and charging plug/unplug, Wi-Fi after
+  opening an online source, and Standard/Always/Off modes in immersive Reader).
+- Confirm/Cancel button support (`Auto`, `Cross`, `Circle`) across menus, Reader,
+  popups, and Import browser, confirming no mid-edit swap before Apply.
+- Rear touchpad (`Off`, `Page turns`, `Reversed`) on PCH-1000/2000: confirm resting
+  grips and front input do not trigger false turns while crisp left/right taps turn
+  pages cleanly.
 
 Cross-compilation and host stubs do not replace these device checks. No current
 hardware timing or CPU improvement is claimed by this guide.

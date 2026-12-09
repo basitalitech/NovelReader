@@ -34,7 +34,11 @@ namespace reader
             Downloaded,
             Lock,
             BookmarkFilled,
-            Moon
+            Moon,
+            Battery,
+            Wifi,
+            Gamepad,
+            Touch
         };
         unsigned mix(unsigned a, unsigned b, float amount);
         void gradient(int x, int y, int width, int height, unsigned top, unsigned bottom);
@@ -68,6 +72,8 @@ namespace reader
         void popup(const ui::Rect &box);
         void reading_card(int x, int y, int width, int height);
         void icon(Icon kind, int x, int y, unsigned tint = text, float scale = 1);
+        void battery_icon(int x, int center_y, int percent, bool charging, unsigned tint = text);
+        void wifi_icon(int x, int center_y, bool connected, unsigned tint = text);
         void progress(int x, int y, int width, float fraction, int height = 5);
     }
 }

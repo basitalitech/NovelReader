@@ -123,3 +123,68 @@ inline int sceImeDialogGetResult(SceImeDialogResult *result)
     result->button = test_ime_button();
     return 0;
 }
+
+constexpr unsigned int SCE_SYSTEM_PARAM_ID_ENTER_BUTTON = 8;
+constexpr unsigned int SCE_SYSTEM_PARAM_ID_TIME_FORMAT = 14;
+constexpr int SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE = 0;
+constexpr int SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS = 1;
+constexpr int SCE_SYSTEM_PARAM_TIME_FORMAT_12HR = 0;
+constexpr int SCE_SYSTEM_PARAM_TIME_FORMAT_24HR = 1;
+
+inline int &test_system_enter_button()
+{
+    static int value = SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
+    return value;
+}
+inline int &test_system_time_format()
+{
+    static int value = SCE_SYSTEM_PARAM_TIME_FORMAT_24HR;
+    return value;
+}
+inline int sceAppUtilSystemParamGetInt(unsigned int param_id, int *value)
+{
+    if (!value)
+        return -1;
+    if (param_id == SCE_SYSTEM_PARAM_ID_ENTER_BUTTON)
+    {
+        *value = test_system_enter_button();
+        return 0;
+    }
+    if (param_id == SCE_SYSTEM_PARAM_ID_TIME_FORMAT)
+    {
+        *value = test_system_time_format();
+        return 0;
+    }
+    return -1;
+}
+
+struct SceDateTime
+{
+    std::uint16_t year = 2026, month = 1, day = 1, hour = 14, minute = 30, second = 0;
+    std::uint32_t microsecond = 0;
+};
+inline SceDateTime &test_local_time()
+{
+    static SceDateTime value{};
+    return value;
+}
+inline int sceRtcGetCurrentClockLocalTime(SceDateTime *time)
+{
+    if (!time)
+        return -1;
+    *time = test_local_time();
+    return 0;
+}
+
+inline int &test_battery_percent()
+{
+    static int value = 85;
+    return value;
+}
+inline bool &test_battery_charging()
+{
+    static bool value = false;
+    return value;
+}
+inline int scePowerGetBatteryLifePercent() { return test_battery_percent(); }
+inline int scePowerIsBatteryCharging() { return test_battery_charging() ? 1 : 0; }

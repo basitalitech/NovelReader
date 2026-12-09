@@ -106,6 +106,24 @@ namespace reader
         SlideAndFade = 1,
         None = 2
     };
+    enum class StatusBarMode
+    {
+        Standard = 0, // Top bar + Reader chrome; hidden in immersive mode.
+        Always = 1,   // Also shown as a subtle pill in immersive mode.
+        Off = 2       // Hidden everywhere.
+    };
+    enum class ConfirmButtonMode
+    {
+        Auto = 0,   // Follow SCE_SYSTEM_PARAM_ID_ENTER_BUTTON.
+        Cross = 1,  // Force Cross = Confirm, Circle = Cancel.
+        Circle = 2  // Force Circle = Confirm, Cross = Cancel.
+    };
+    enum class RearTouchMode
+    {
+        Off = 0,       // Disabled by default; back touch port inactive.
+        PageTurns = 1, // Right zone = next page, left zone = previous page.
+        Reversed = 2   // Left zone = next page, right zone = previous page.
+    };
     constexpr int page_theme_count = 5;
 
     struct Settings
@@ -122,6 +140,9 @@ namespace reader
         int font_half_step = 0; // Adds two pixels between the legacy 22/26/30 px sizes.
         int margin = 1;         // Narrow, normal, wide.
         bool speech_auto_advance = false;
+        int status_bar = static_cast<int>(StatusBarMode::Standard);
+        int confirm_button = static_cast<int>(ConfirmButtonMode::Auto);
+        int rear_touch = static_cast<int>(RearTouchMode::Off);
     };
 
     struct BookmarkPosition

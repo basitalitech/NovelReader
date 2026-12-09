@@ -134,6 +134,16 @@ int main()
         check(brightness(captured.front().color) > brightness(captured.back().color), "Bar must darken downward");
         for (const auto &v : captured)
             check(v.y >= 496 && v.y <= 544 && v.x >= 0 && v.x <= 960, "Bar must span only the bottom 48 pixels");
+        // Exercise procedural hardware/status icons across states without crashing or NaN coordinates.
+        for (const int pct : {-5, 0, 15, 50, 100, 120})
+        {
+            battery_icon(800, 22, pct, false);
+            battery_icon(800, 22, pct, true);
+        }
+        wifi_icon(770, 22, true);
+        wifi_icon(770, 22, false);
+        for (const auto kind : {Icon::Battery, Icon::Wifi, Icon::Gamepad, Icon::Touch})
+            icon(kind, 256, 200, text, 0.72f);
         std::cout << "Button geometry passed\n";
     }
     catch (const std::exception &e)

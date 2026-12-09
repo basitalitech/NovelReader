@@ -38,9 +38,11 @@ int sceFontGetCharInfo(SceFontHandle font, unsigned code, SceFontCharInfo *info)
     ++lookups;
     const int language = *static_cast<int *>(font);
     const bool supported = code < 128 ||
-                           (language == SCE_FONT_LANGUAGE_JAPANESE && code >= 0x3000 && code <= 0x30ff) ||
+                           (language == SCE_FONT_LANGUAGE_JAPANESE && code >= 0x3040 && code <= 0x30ff) ||
                            (language == SCE_FONT_LANGUAGE_KOREAN && code >= 0xac00 && code <= 0xd7af) ||
-                           (language == SCE_FONT_LANGUAGE_CHINESE && code >= 0x3400 && code <= 0x9fff);
+                           (language == SCE_FONT_LANGUAGE_CHINESE &&
+                            ((code >= 0x3000 && code <= 0x303f) || (code >= 0x3400 && code <= 0x9fff) ||
+                             (code >= 0xff00 && code <= 0xffef)));
     *info = {};
     if (supported)
         *info = {code == ' ' ? 0u : 10u, 12, 1, 9, 11 * 64};
@@ -110,14 +112,22 @@ int main()
                 check(fonts.advance(26, code) == 14, "CJK advance was lost in a large book");
             check(!loads && !rasters, "Firmware measurement allocated GPU glyphs");
             check(opens == 1, "CJK measurements opened unrelated font languages");
+            // Verify >4096 distinct CJK characters stay cached without wiping at 4096.
+            for (unsigned code = 0x5000; code < 0x6400; ++code)
+                check(fonts.advance(26, code) == 14, "CJK advance mismatch");
+            const auto lookups_after_vocab = lookups;
+            for (unsigned code = 0x5000; code < 0x6400; ++code)
+                check(fonts.advance(26, code) == 14, "Cached CJK advance changed");
+            check(lookups == lookups_after_vocab, "Firmware metric cache wiped below 16384 entries");
             const auto count = lookups;
             for (int i = 0; i < 100; ++i)
                 fonts.advance(30, 0x7fff);
             check(lookups == count, "Firmware metric cache is not reused across sizes");
-            const unsigned codes[] = {'A', 0x65e5, 0x3042, 0xd55c};
+            const unsigned codes[] = {'A', 0x65e5, 0x3002, 0xff0c, 0x3042, 0xd55c};
             const unsigned languages[] = {SCE_FONT_LANGUAGE_LATIN, SCE_FONT_LANGUAGE_CHINESE,
+                                          SCE_FONT_LANGUAGE_CHINESE, SCE_FONT_LANGUAGE_CHINESE,
                                           SCE_FONT_LANGUAGE_JAPANESE, SCE_FONT_LANGUAGE_KOREAN};
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < 6; ++i)
             {
                 fonts.draw(30, codes[i], 40, 80, 0);
                 check(last_code == codes[i] && last_language == languages[i], "Wrong firmware language selected");

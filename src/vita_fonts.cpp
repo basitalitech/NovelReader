@@ -2,13 +2,15 @@
 #include "performance.hpp"
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_ADVANCES_H
+#include <algorithm>
 #include <array>
 #include <cstdint>
-#include <map>
-#include <algorithm>
 #include <cstring>
 #include <deque>
-#include <set>
+#include <map>
+#include <unordered_map>
+#include <vector>
 #ifdef __vita__
 #include "firmware_fonts.hpp"
 #endif
@@ -19,108 +21,362 @@ namespace reader
     {
         struct Face
         {
-            mutable vita2d_font *font = nullptr;
-            FT_Face coverage = nullptr;
+            mutable FT_Face coverage = nullptr;
             const char *path = nullptr;
-            mutable unsigned first_pixels = 0;
-            mutable std::map<unsigned, vita2d_font *> sizes;
-            mutable std::map<unsigned, std::set<std::uint32_t>> drawn_glyphs;
-            mutable std::vector<vita2d_font *> retired_fonts;
-            mutable std::map<std::pair<unsigned, std::uint32_t>, int> advances;
+            const char *alt_path = nullptr;
+            bool lazy = false;
+            mutable bool tried = false;
+            mutable unsigned active_pixels = 0;
+            mutable unsigned bmp_pixels = 0;
+            mutable std::vector<std::int16_t> bmp_advances;
+            mutable std::unordered_map<std::uint64_t, int> advances;
 
-            int advance(unsigned pixels, std::uint32_t code) const
+            bool ensure_open(FT_Library library) const
             {
-                const auto key = std::make_pair(pixels, code);
-                const auto found = advances.find(key);
-                if (found != advances.end())
-                    return found->second;
+                if (coverage)
+                    return true;
+                if (!library || tried)
+                    return false;
+                tried = true;
+                const char *candidates[] = {path, alt_path};
+                for (const char *candidate : candidates)
+                {
+                    if (!candidate)
+                        continue;
+                    FT_Face opened = nullptr;
+                    if (!FT_New_Face(library, candidate, 0, &opened))
+                    {
+                        if (!FT_Select_Charmap(opened, FT_ENCODING_UNICODE))
+                        {
+                            coverage = opened;
+                            return true;
+                        }
+                        FT_Done_Face(opened);
+                    }
+                }
+                return false;
+            }
+
+            bool set_pixel_size(unsigned pixels) const
+            {
+                if (!coverage || !pixels)
+                    return false;
+                if (active_pixels == pixels)
+                    return true;
+                if (FT_Set_Pixel_Sizes(coverage, 0, pixels))
+                    return false;
+                active_pixels = pixels;
+                return true;
+            }
+
+            int advance(unsigned pixels, std::uint32_t code, unsigned glyph = 0) const
+            {
+                if (code <= 0xffff && pixels)
+                {
+                    if (bmp_pixels == pixels && !bmp_advances.empty())
+                    {
+                        const auto cached = bmp_advances[code];
+                        if (cached >= 0)
+                            return cached;
+                    }
+                    else if (!bmp_pixels)
+                    {
+                        bmp_pixels = pixels;
+                        bmp_advances.assign(65536, -1);
+                    }
+                }
+                const std::uint64_t key = (static_cast<std::uint64_t>(pixels) << 32) | code;
+                const bool use_bmp = code <= 0xffff && bmp_pixels == pixels && !bmp_advances.empty();
+                if (!use_bmp)
+                {
+                    const auto found = advances.find(key);
+                    if (found != advances.end())
+                        return found->second;
+                }
                 int result = 0;
-                // Metrics must not rasterize glyphs or fill vita2d's finite atlas.
-                if (!FT_Set_Pixel_Sizes(coverage, 0, pixels) &&
-                    !FT_Load_Glyph(coverage, FT_Get_Char_Index(coverage, code), FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL))
-                    result = coverage->glyph->advance.x >> 6;
-                if (advances.size() >= 4096)
-                    advances.clear();
-                advances.emplace(key, result);
+                // Read horizontal metrics directly from hmtx without loading or hinting glyph outlines.
+                if (set_pixel_size(pixels))
+                {
+                    const unsigned index = glyph ? glyph : FT_Get_Char_Index(coverage, code);
+                    FT_Fixed fixed_advance = 0;
+                    if (!FT_Get_Advance(coverage, index, FT_LOAD_NO_HINTING, &fixed_advance))
+                        result = fixed_advance > 0 ? static_cast<int>((fixed_advance + 0x8000) >> 16) : 0;
+                    else if (!FT_Load_Glyph(coverage, index, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT))
+                        result = coverage->glyph->advance.x > 0 ? static_cast<int>((coverage->glyph->advance.x + 32) >> 6) : 0;
+                }
+                if (use_bmp)
+                {
+                    if (result <= 32767)
+                        bmp_advances[code] = static_cast<std::int16_t>(result);
+                }
+                else
+                {
+                    if (advances.size() >= 8192)
+                    {
+                        advances.clear();
+                        if (code <= 0xffff && pixels)
+                        {
+                            bmp_pixels = pixels;
+                            bmp_advances.assign(65536, -1);
+                            if (result <= 32767)
+                                bmp_advances[code] = static_cast<std::int16_t>(result);
+                            return result;
+                        }
+                    }
+                    advances.emplace(key, result);
+                }
                 return result;
             }
-
-            vita2d_font *at_size(unsigned pixels) const
-            {
-                if (!font)
-                    font = vita2d_load_font_file(path);
-                if (!font)
-                    return nullptr;
-                // vita2d's atlas keys only on glyph index, not raster size. Sharing
-                // an atlas between sizes rescales whichever bitmap was cached first,
-                // even when that first request was only a text-width measurement.
-                if (!first_pixels)
-                    first_pixels = pixels;
-                if (first_pixels == pixels)
-                    return font;
-                const auto found = sizes.find(pixels);
-                if (found != sizes.end())
-                    return found->second;
-                auto *sized_font = vita2d_load_font_file(path);
-                sizes.emplace(pixels, sized_font);
-                return sized_font;
-            }
-
-            bool atlas_full(unsigned pixels, std::uint32_t code) const
-            {
-                const auto found = drawn_glyphs.find(pixels);
-                return found != drawn_glyphs.end() && found->second.size() >= 128 && !found->second.count(code);
-            }
-
-            void rotate_atlas(unsigned pixels) const
-            {
-                auto *replacement = vita2d_load_font_file(path);
-                if (!replacement)
-                    return;
-                auto &current = first_pixels == pixels ? font : sizes[pixels];
-                if (current)
-                    retired_fonts.push_back(current);
-                current = replacement;
-                drawn_glyphs[pixels].clear();
-            }
-
-            void finish_frame() const
-            {
-                for (auto *old : retired_fonts)
-                    vita2d_free_font(old);
-                retired_fonts.clear();
-            }
         };
+
         FT_Library library = nullptr;
         vita2d_pgf *system;
 #ifdef __vita__
         FirmwareFonts firmware;
 #endif
-        std::array<Face, 5> faces{};
+        // 0..3: bundled faces, 4: optional user fallback, 5..8: lazy Vita firmware PVF faces.
+        std::array<Face, 9> faces{};
+
         struct TextureDeleter
         {
             void operator()(vita2d_texture *texture) const { vita2d_free_texture(texture); }
         };
+        using Texture = std::unique_ptr<vita2d_texture, TextureDeleter>;
+
         struct Title
         {
             std::string text;
             unsigned pixels;
             int left, top;
-            std::unique_ptr<vita2d_texture, TextureDeleter> texture;
+            Texture texture;
             unsigned face = 1;
         };
+
+        struct AtlasPage
+        {
+            Texture texture;
+            unsigned id = 0, x = 0, y = 0, row_height = 0;
+        };
+        struct AtlasGlyph
+        {
+            unsigned page = 0;
+            unsigned short x = 0, y = 0, width = 0, height = 0;
+            short left = 0, top = 0;
+            bool empty = true;
+        };
+        static constexpr unsigned atlas_size = 512;
+        static constexpr unsigned atlas_pad = 1;
+        static constexpr std::size_t atlas_max_pages = 6;
+
         mutable std::deque<Title> titles;
-        mutable std::vector<std::unique_ptr<vita2d_texture, TextureDeleter>> retired;
+        mutable std::vector<AtlasPage> atlas_pages;
+        mutable std::unordered_map<std::uint64_t, AtlasGlyph> atlas_glyphs;
+        mutable unsigned next_atlas_page = 0;
+        mutable std::vector<Texture> retired;
         mutable std::map<std::pair<unsigned, std::string>, int> title_widths;
         mutable std::map<std::pair<unsigned, std::string>, int> system_widths;
-        mutable std::map<std::pair<FontRole, std::uint32_t>, int> routes;
+        mutable std::array<std::vector<std::int8_t>, 5> bmp_routes;
+        mutable std::unordered_map<std::uint64_t, int> extra_routes;
+
+        static std::array<unsigned, 4> pvf_order(std::uint32_t code)
+        {
+            if ((code >= 0xac00 && code <= 0xd7af) || (code >= 0x1100 && code <= 0x11ff) ||
+                (code >= 0x3130 && code <= 0x318f))
+                return {{7, 8, 6, 5}}; // Korean -> Chinese -> Japanese -> Latin
+            if ((code >= 0x3040 && code <= 0x30ff) || (code >= 0x31f0 && code <= 0x31ff))
+                return {{6, 8, 7, 5}}; // Japanese kana -> Chinese -> Korean -> Latin
+            if ((code >= 0x2e80 && code <= 0x303f) || (code >= 0x3100 && code <= 0x9fff) ||
+                (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe4f) ||
+                (code >= 0xff00 && code <= 0xffef) || (code >= 0x20000 && code <= 0x323af))
+                return {{8, 6, 7, 5}}; // Chinese / CJK punctuation / fullwidth -> Japanese -> Korean -> Latin
+            return {{5, 8, 6, 7}};     // Latin -> Chinese -> Japanese -> Korean
+        }
+
+        int route_face(FontRole role, std::uint32_t code, unsigned &glyph_out) const
+        {
+            glyph_out = 0;
+            const auto role_index = static_cast<std::size_t>(role);
+            if (code <= 0xffff)
+            {
+                auto &table = bmp_routes[role_index];
+                if (!table.empty() && table[code] != -2)
+                    return table[code];
+            }
+            else
+            {
+                const std::uint64_t key = (static_cast<std::uint64_t>(role_index) << 32) | code;
+                const auto found = extra_routes.find(key);
+                if (found != extra_routes.end())
+                    return found->second;
+            }
+
+            int selected = -1;
+            const auto pvf = pvf_order(code);
+            if (role == FontRole::System)
+            {
+                const unsigned candidates[] = {pvf[0], pvf[1], pvf[2], pvf[3], 4};
+                for (const auto candidate : candidates)
+                    if (faces[candidate].ensure_open(library))
+                    {
+                        const unsigned g = FT_Get_Char_Index(faces[candidate].coverage, code);
+                        if (g)
+                        {
+                            selected = static_cast<int>(candidate);
+                            glyph_out = g;
+                            break;
+                        }
+                    }
+            }
+            else
+            {
+                const unsigned primary = role == FontRole::Heading ? 1u : role == FontRole::Serif ? 2u
+                                                                      : role == FontRole::Sans    ? 3u
+                                                                                                  : 0u;
+                const unsigned candidates[] = {primary, 0, 2, 3, 1, 4, pvf[0], pvf[1], pvf[2], pvf[3]};
+                for (std::size_t i = 0; i < sizeof(candidates) / sizeof(*candidates); ++i)
+                {
+                    const auto candidate = candidates[i];
+                    if (i > 0 && candidate == primary)
+                        continue;
+                    if (faces[candidate].ensure_open(library))
+                    {
+                        const unsigned g = FT_Get_Char_Index(faces[candidate].coverage, code);
+                        if (g)
+                        {
+                            selected = static_cast<int>(candidate);
+                            glyph_out = g;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (code <= 0xffff)
+            {
+                auto &table = bmp_routes[role_index];
+                if (table.empty())
+                    table.assign(65536, -2);
+                table[code] = static_cast<std::int8_t>(selected);
+            }
+            else
+            {
+                const std::uint64_t key = (static_cast<std::uint64_t>(role_index) << 32) | code;
+                if (extra_routes.size() >= 2048)
+                    extra_routes.clear();
+                extra_routes.emplace(key, selected);
+            }
+            return selected;
+        }
+
+        void draw_glyph(unsigned face_index, unsigned pixels, std::uint32_t code, unsigned glyph_index,
+                        int x, int y, unsigned color) const
+        {
+            const auto &face = faces[face_index];
+            if (!face.coverage || !pixels)
+                return;
+            if (!glyph_index)
+                glyph_index = FT_Get_Char_Index(face.coverage, code);
+            if (!glyph_index)
+                return;
+            const std::uint64_t key = (static_cast<std::uint64_t>(face_index) << 48) |
+                                      (static_cast<std::uint64_t>(pixels & 0xffffu) << 32) | glyph_index;
+            auto found = atlas_glyphs.find(key);
+            if (found == atlas_glyphs.end())
+            {
+                if (!face.set_pixel_size(pixels))
+                    return;
+                if (FT_Load_Glyph(face.coverage, glyph_index, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT))
+                    return;
+                const auto slot = face.coverage->glyph;
+                const auto &bitmap = slot->bitmap;
+                if (!bitmap.width || !bitmap.rows)
+                {
+                    atlas_glyphs.emplace(key, AtlasGlyph{});
+                    return;
+                }
+                if ((bitmap.pixel_mode != FT_PIXEL_MODE_GRAY && bitmap.pixel_mode != FT_PIXEL_MODE_MONO) ||
+                    bitmap.width > 128 || bitmap.rows > 128)
+                    return;
+                const unsigned cell_w = bitmap.width + atlas_pad * 2;
+                const unsigned cell_h = bitmap.rows + atlas_pad * 2;
+                if (!atlas_pages.empty() && atlas_pages.back().x + cell_w > atlas_size)
+                {
+                    auto &page = atlas_pages.back();
+                    page.x = 0;
+                    page.y += page.row_height;
+                    page.row_height = 0;
+                }
+                if (atlas_pages.empty() || atlas_pages.back().y + cell_h > atlas_size)
+                {
+                    Texture texture(vita2d_create_empty_texture_format(atlas_size, atlas_size, SCE_GXM_TEXTURE_FORMAT_U8_R111));
+                    if (!texture)
+                        return;
+                    const auto stride = vita2d_texture_get_stride(texture.get());
+                    std::memset(vita2d_texture_get_datap(texture.get()), 0, stride * atlas_size);
+                    vita2d_texture_set_filters(texture.get(), SCE_GXM_TEXTURE_FILTER_POINT, SCE_GXM_TEXTURE_FILTER_POINT);
+                    if (atlas_pages.size() >= atlas_max_pages)
+                    {
+                        const auto old_id = atlas_pages.front().id;
+                        retired.push_back(std::move(atlas_pages.front().texture));
+                        atlas_pages.erase(atlas_pages.begin());
+                        for (auto it = atlas_glyphs.begin(); it != atlas_glyphs.end();)
+                            if (!it->second.empty && it->second.page == old_id)
+                                it = atlas_glyphs.erase(it);
+                            else
+                                ++it;
+                    }
+                    atlas_pages.push_back({std::move(texture), next_atlas_page++, 0, 0, 0});
+                }
+                auto &page = atlas_pages.back();
+                const auto stride = vita2d_texture_get_stride(page.texture.get());
+                auto *data = static_cast<unsigned char *>(vita2d_texture_get_datap(page.texture.get()));
+                for (unsigned row = 0; row < bitmap.rows; ++row)
+                {
+                    const auto *source = bitmap.buffer + static_cast<int>(row) * bitmap.pitch;
+                    auto *destination = data + (page.y + atlas_pad + row) * stride + page.x + atlas_pad;
+                    if (bitmap.pixel_mode == FT_PIXEL_MODE_MONO)
+                    {
+                        for (unsigned col = 0; col < bitmap.width; ++col)
+                            destination[col] = (source[col / 8] & (0x80 >> (col % 8))) ? 255 : 0;
+                    }
+                    else
+                    {
+                        std::memcpy(destination, source, bitmap.width);
+                    }
+                }
+                AtlasGlyph entry;
+                entry.page = page.id;
+                entry.x = static_cast<unsigned short>(page.x);
+                entry.y = static_cast<unsigned short>(page.y);
+                entry.width = static_cast<unsigned short>(cell_w);
+                entry.height = static_cast<unsigned short>(cell_h);
+                entry.left = static_cast<short>(slot->bitmap_left - static_cast<int>(atlas_pad));
+                entry.top = static_cast<short>(slot->bitmap_top + static_cast<int>(atlas_pad));
+                entry.empty = false;
+                page.x += cell_w;
+                page.row_height = std::max(page.row_height, cell_h);
+                found = atlas_glyphs.emplace(key, entry).first;
+            }
+            const auto &entry = found->second;
+            if (entry.empty)
+                return;
+            const auto page = std::find_if(atlas_pages.begin(), atlas_pages.end(), [&](const AtlasPage &p)
+                                           { return p.id == entry.page; });
+            if (page == atlas_pages.end())
+                return;
+            vita2d_draw_texture_tint_part_scale(page->texture.get(),
+                                                static_cast<float>(x + entry.left),
+                                                static_cast<float>(y - entry.top),
+                                                entry.x, entry.y, entry.width, entry.height, 1.0f, 1.0f, color);
+        }
 
         template <class Visit>
         bool title_glyphs(unsigned pixels, const std::string &text, bool raster, Visit visit, int &advance,
                           unsigned face_index = 1, bool kerning = true) const
         {
-            const auto face = faces[face_index].coverage;
-            if (!face || !pixels || FT_Set_Pixel_Sizes(face, 0, pixels))
+            const auto &entry = faces[face_index];
+            const auto face = entry.coverage;
+            if (!face || !pixels || !entry.set_pixel_size(pixels))
                 return false;
             advance = 0;
             unsigned previous = 0;
@@ -179,7 +435,7 @@ namespace reader
                 return found->second;
             int advance = 0;
             if (!title_glyphs(pixels, text, false, [](int, FT_GlyphSlot) {}, advance))
-                advance = render(FontRole::Heading, pixels, 0, 0, 0, text, false);
+                advance = render(FontRole::Heading, pixels, 0, 0, 0, text.data(), text.size(), false);
             if (title_widths.size() >= 512)
                 title_widths.clear();
             title_widths.emplace(key, advance);
@@ -213,8 +469,7 @@ namespace reader
             const int width = right - left + 4, height = bottom - top + 4;
             if (width > 4096 || height > 4096 || static_cast<std::size_t>(width) * height > 2 * 1024 * 1024)
                 return false;
-            std::unique_ptr<vita2d_texture, TextureDeleter> texture(
-                vita2d_create_empty_texture_format(width, height, SCE_GXM_TEXTURE_FORMAT_U8_R111));
+            Texture texture(vita2d_create_empty_texture_format(width, height, SCE_GXM_TEXTURE_FORMAT_U8_R111));
             if (!texture)
                 return false;
             const auto stride = vita2d_texture_get_stride(texture.get());
@@ -258,53 +513,47 @@ namespace reader
         explicit Impl(vita2d_pgf *pgf) : system(pgf)
         {
             const perf::Scope timing(perf::Event::FontInit);
-            const char *files[] = {
-                "app0:/fonts/SourceSans3-Regular.ttf", "app0:/fonts/SourceSans3-Semibold.ttf",
-                "app0:/fonts/Literata-Regular.ttf", "app0:/fonts/AtkinsonHyperlegibleNext-Regular.ttf",
-                "ux0:data/NovelReader/fonts/fallback.ttf"};
+            struct Spec
+            {
+                const char *path;
+                const char *alt_path;
+                bool lazy;
+            };
+            const Spec specs[9] = {
+                {"app0:/fonts/SourceSans3-Regular.ttf", nullptr, false},
+                {"app0:/fonts/SourceSans3-Semibold.ttf", nullptr, false},
+                {"app0:/fonts/Literata-Regular.ttf", nullptr, false},
+                {"app0:/fonts/AtkinsonHyperlegibleNext-Regular.ttf", nullptr, false},
+                {"ux0:data/NovelReader/fonts/fallback.ttf", "ux0:data/NovelReader/fonts/fallback.otf", false},
+                {"sa0:data/font/pvf/ltn0.pvf", nullptr, true},
+                {"sa0:data/font/pvf/jpn0.pvf", nullptr, true},
+                {"sa0:data/font/pvf/kr0.pvf", nullptr, true},
+                {"sa0:data/font/pvf/cn0.pvf", nullptr, true}};
             if (FT_Init_FreeType(&library))
                 return;
             for (std::size_t i = 0; i < faces.size(); ++i)
             {
-                auto &face = faces[i];
-                face.path = files[i];
-                if (!FT_New_Face(library, files[i], 0, &face.coverage))
-                {
-                    if (FT_Select_Charmap(face.coverage, FT_ENCODING_UNICODE))
-                    {
-                        FT_Done_Face(face.coverage);
-                        face.coverage = nullptr;
-                        continue;
-                    }
-                }
+                faces[i].path = specs[i].path;
+                faces[i].alt_path = specs[i].alt_path;
+                faces[i].lazy = specs[i].lazy;
+                if (!specs[i].lazy)
+                    faces[i].ensure_open(library);
             }
         }
         ~Impl()
         {
             for (auto &face : faces)
-            {
-                face.finish_frame();
-                for (const auto &sized : face.sizes)
-                    if (sized.second)
-                        vita2d_free_font(sized.second);
-                if (face.font)
-                    vita2d_free_font(face.font);
                 if (face.coverage)
                     FT_Done_Face(face.coverage);
-            }
             if (library)
                 FT_Done_FreeType(library);
         }
 
         int render(FontRole role, unsigned pixels, int x, int y, unsigned color,
-                   const std::string &text, bool drawing, std::vector<int> *prefixes = nullptr) const
+                   const char *data, std::size_t size, bool drawing, std::vector<int> *prefixes = nullptr) const
         {
-            const auto index = role == FontRole::Heading ? 1u : role == FontRole::Serif ? 2u
-                                                            : role == FontRole::Sans    ? 3u
-                                                                                        : 0u;
             int advance = prefixes ? prefixes->back() : 0;
-            std::string run;
-            int run_face = -1;
+            std::string fallback_run;
             const auto system_width = [&](const std::string &value)
             {
                 const auto key = std::make_pair(pixels, value);
@@ -317,33 +566,21 @@ namespace reader
                 system_widths.emplace(key, result);
                 return result;
             };
-            int run_width = 0;
-            const auto flush = [&]()
+            const auto flush_legacy = [&]()
             {
-                if (run.empty())
+                if (fallback_run.empty())
                     return;
-                if (run_face >= 0)
-                {
-                    if (drawing)
-                        if (auto *font = faces[run_face].at_size(pixels))
-                            vita2d_font_draw_text(font, x + advance, y, color, pixels, run.c_str());
-                    advance += run_width;
-                }
-                else
-                {
-                    const float scale = pixels / 20.0f;
-                    if (drawing)
-                        vita2d_pgf_draw_text(system, x + advance, y, color, scale, run.c_str());
-                    advance += system_width(run);
-                }
-                run.clear();
-                run_width = 0;
+                const float scale = pixels / 20.0f;
+                if (drawing)
+                    vita2d_pgf_draw_text(system, x + advance, y, color, scale, fallback_run.c_str());
+                advance += system_width(fallback_run);
+                fallback_run.clear();
             };
             // Input is normalized UTF-8. Invalid/truncated sequences fall back safely.
-            for (std::size_t at = 0; at < text.size();)
+            for (std::size_t at = 0; at < size;)
             {
                 const auto start = at;
-                const auto lead = static_cast<unsigned char>(text[at++]);
+                const auto lead = static_cast<unsigned char>(data[at++]);
                 std::uint32_t code = lead;
                 unsigned extra = 0;
                 if (lead >= 0xc2 && lead <= 0xdf)
@@ -364,40 +601,19 @@ namespace reader
                 bool valid = lead < 0x80 || extra;
                 for (unsigned i = 0; i < extra; ++i)
                 {
-                    if (at >= text.size() || (static_cast<unsigned char>(text[at]) & 0xc0) != 0x80)
+                    if (at >= size || (static_cast<unsigned char>(data[at]) & 0xc0) != 0x80)
                     {
                         valid = false;
                         break;
                     }
-                    code = (code << 6) | (static_cast<unsigned char>(text[at++]) & 0x3f);
+                    code = (code << 6) | (static_cast<unsigned char>(data[at++]) & 0x3f);
                 }
-                int selected = -1;
-                if (valid && role != FontRole::System)
-                {
-                    const auto key = std::make_pair(role, code);
-                    const auto found = routes.find(key);
-                    if (found != routes.end())
-                        selected = found->second;
-                    else
-                    {
-                        // Prefer the chosen family, then other bundled coverage,
-                        // then an optional user-supplied Unicode fallback font.
-                        const unsigned candidates[] = {index, 0, 2, 3, 1, 4};
-                        for (const auto candidate : candidates)
-                            if (faces[candidate].coverage && FT_Get_Char_Index(faces[candidate].coverage, code))
-                            {
-                                selected = candidate;
-                                break;
-                            }
-                        if (routes.size() >= 4096)
-                            routes.clear();
-                        routes.emplace(key, selected);
-                    }
-                }
+                unsigned glyph = 0;
+                const int selected = valid ? route_face(role, code, glyph) : -1;
                 if (prefixes)
                 {
                     if (selected >= 0)
-                        advance += faces[selected].advance(pixels, code);
+                        advance += faces[selected].advance(pixels, code, glyph);
 #ifdef __vita__
                     else if (firmware.available())
                         advance += firmware.advance(pixels, code);
@@ -407,36 +623,27 @@ namespace reader
                     prefixes->resize(prefixes->size() + at - start, advance);
                     continue;
                 }
-                if (!run.empty() && selected != run_face)
-                    flush();
-#ifdef __vita__
-                if (selected < 0 && firmware.available())
+                if (selected >= 0)
                 {
-                    flush();
+                    flush_legacy();
+                    if (drawing)
+                        draw_glyph(static_cast<unsigned>(selected), pixels, code, glyph, x + advance, y, color);
+                    advance += faces[selected].advance(pixels, code, glyph);
+                    continue;
+                }
+#ifdef __vita__
+                if (firmware.available())
+                {
+                    flush_legacy();
                     if (drawing)
                         firmware.draw(pixels, code, x + advance, y, color);
                     advance += firmware.advance(pixels, code);
                     continue;
                 }
 #endif
-                run_face = selected;
-                if (selected >= 0)
-                {
-                    if (drawing)
-                    {
-                        const auto &face = faces[selected];
-                        if (face.atlas_full(pixels, code))
-                        {
-                            flush();
-                            face.rotate_atlas(pixels);
-                        }
-                        face.drawn_glyphs[pixels].insert(code);
-                    }
-                    run_width += faces[selected].advance(pixels, code);
-                }
-                run.append(text, start, at - start);
+                fallback_run.append(data + start, at - start);
             }
-            flush();
+            flush_legacy();
             return advance;
         }
     };
@@ -446,15 +653,13 @@ namespace reader
     void VitaFonts::finish_frame() const
     {
         impl_->retired.clear();
-        for (const auto &face : impl_->faces)
-            face.finish_frame();
 #ifdef __vita__
         impl_->firmware.finish_frame();
 #endif
     }
     int VitaFonts::width(FontRole role, unsigned pixels, const std::string &text) const
     {
-        return impl_->render(role, pixels, 0, 0, 0, text, false);
+        return impl_->render(role, pixels, 0, 0, 0, text.data(), text.size(), false);
     }
     LineMeasure VitaFonts::line_measure(FontRole role, unsigned pixels) const
     {
@@ -470,14 +675,14 @@ namespace reader
             if (additive && length >= prefixes.size() && length < 4096)
             {
                 const auto known = prefixes.size() - 1;
-                additive = impl_->render(role, pixels, 0, 0, 0, source.substr(begin + known, length - known), false, &prefixes) >= 0;
+                additive = impl_->render(role, pixels, 0, 0, 0, source.data() + begin + known, length - known, false, &prefixes) >= 0;
             }
-            return length < prefixes.size() ? prefixes[length] : width(role, pixels, source.substr(begin, length));
+            return length < prefixes.size() ? prefixes[length] : impl_->render(role, pixels, 0, 0, 0, source.data() + begin, length, false);
         };
     }
     void VitaFonts::draw(FontRole role, unsigned pixels, int x, int y, unsigned color, const std::string &text) const
     {
-        impl_->render(role, pixels, x, y, color, text, true);
+        impl_->render(role, pixels, x, y, color, text.data(), text.size(), true);
     }
     bool VitaFonts::complete() const
     {
@@ -493,6 +698,6 @@ namespace reader
     void VitaFonts::draw_title(unsigned pixels, int x, int y, unsigned color, const std::string &text) const
     {
         if (!impl_->draw_run(1, pixels, x, y, color, text, true))
-            impl_->render(FontRole::Heading, pixels, x, y, color, text, true);
+            impl_->render(FontRole::Heading, pixels, x, y, color, text.data(), text.size(), true);
     }
 }

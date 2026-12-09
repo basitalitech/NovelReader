@@ -571,7 +571,20 @@ namespace reader
             result.font_half_step = result.font < 2 && font_half_step == 1 ? 1 : 0;
             result.margin = bounded(margin);
             if (input >> speech_auto_advance)
+            {
                 result.speech_auto_advance = speech_auto_advance == 1;
+                int status_bar = 0, confirm_button = 0, rear_touch = 0;
+                if (input >> status_bar)
+                {
+                    result.status_bar = bounded(status_bar);
+                    if (input >> confirm_button)
+                    {
+                        result.confirm_button = bounded(confirm_button);
+                        if (input >> rear_touch)
+                            result.rear_touch = bounded(rear_touch);
+                    }
+                }
+            }
         }
         result.font = bounded(result.font);
         result.spacing = bounded(result.spacing);
@@ -580,6 +593,9 @@ namespace reader
         result.library_filter = bounded(result.library_filter);
         result.reading_font = bounded(result.reading_font);
         result.immersive = std::max(0, std::min(1, result.immersive));
+        result.status_bar = bounded(result.status_bar);
+        result.confirm_button = bounded(result.confirm_button);
+        result.rear_touch = bounded(result.rear_touch);
         return result;
     }
 
@@ -595,7 +611,9 @@ namespace reader
                << std::max(100, std::min(350, settings.speech_rate)) << ' '
                << bounded(settings.page_effect) << ' '
                << (settings.font < 2 && settings.font_half_step == 1) << ' '
-               << bounded(settings.margin) << ' ' << settings.speech_auto_advance << '\n';
+               << bounded(settings.margin) << ' ' << settings.speech_auto_advance << ' '
+               << bounded(settings.status_bar) << ' ' << bounded(settings.confirm_button) << ' '
+               << bounded(settings.rear_touch) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

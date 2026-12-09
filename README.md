@@ -6,19 +6,18 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.8.0**.
+**0.9.0**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
 
-## What's new in 0.8.0
+## What's new in 0.9.0
 
-- The Library saves smaller cover thumbnails in `ux0:data/NovelReader/thumbnails/` and loads them in batches as you scroll. Startup prepares the sidebar screens and reuses saved covers.
-- Drag the grid with front touch or move between rows with the D-pad or either joystick.
-- EPUB loading reuses an archive directory index and reads illustration dimensions from image headers when possible. Full image validation still runs before rendering.
-- **Find in book** searches local and downloaded text and shows previews you can jump to. Vita firmware fonts add Latin, Japanese, Chinese, and Korean glyph fallback.
-- **Margins** is now grouped with the other Reader Settings above the live preview.
+- **System status strip**: Displays local time (matching your Vita's 12-hour or 24-hour clock), battery percentage and charging indicator (automatically omitted on PSTV), and Wi-Fi status in the top bar. Choose **Standard**, **Always** (including a subtle pill in immersive mode), or **Off** in Settings.
+- **System Confirm/Cancel button support**: Follows the Vita's system confirm assignment (**Auto**) for Japanese/Asian and Western consoles, with optional **Cross** or **Circle** overrides in Settings. Both physical button input and all on-screen button hints update automatically.
+- **Optional rear touchpad page turns**: Opt-in **Page turns** or **Reversed** rear-touch tapping in Settings (off by default), with PCH-1000/2000 panel calibration and accidental-touch guards (dead zones, single-finger tap window, multi-touch rejection, and front-input priority).
+- **Scrollable unified Settings**: Reading and system/hardware preferences now share a single scrollable Settings list beside the live reading preview. Existing v0.8.0 settings and saves migrate seamlessly.
 
 ## Features
 
@@ -132,7 +131,7 @@ cmake -S . -B build/vita -DCMAKE_BUILD_TYPE=Release -DNOVELREADER_PROFILE=OFF -D
 cmake --build build/vita -j2
 ```
 
-The package is **`build/vita/NovelReader.vpk`**, with title ID **`NVRD00001`** and package version **`00.80`**. The build checks LiveArea artwork and Vita thread linkage before packaging.
+The package is **`build/vita/NovelReader.vpk`**, with title ID **`NVRD00001`** and package version **`00.90`**. The build checks LiveArea artwork and Vita thread linkage before packaging.
 
 Portable tests require a desktop C/C++ toolchain, CMake, and zlib development files:
 

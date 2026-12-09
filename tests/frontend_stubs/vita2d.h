@@ -93,6 +93,11 @@ inline unsigned &test_offscreen_presents()
     static unsigned value = 0;
     return value;
 }
+inline unsigned &test_swap_count()
+{
+    static unsigned value = 0;
+    return value;
+}
 template <class... T>
 void vita2d_start_drawing_advanced(T...) { test_offscreen_drawing() = true; }
 template <class... T>
@@ -116,6 +121,7 @@ void vita2d_common_dialog_update(T...) {}
 template <class... T>
 void vita2d_swap_buffers(T...)
 {
+    ++test_swap_count();
     if (test_offscreen_drawing())
         ++test_offscreen_presents();
 }
