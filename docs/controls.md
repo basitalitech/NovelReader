@@ -34,7 +34,7 @@ controls in the reader. Home and About have no Options menu.
 | Bookmarks | Cross opens the saved passage; Start → Remove asks for confirmation; Circle returns to the caller |
 | Reader | Left/Right turns pages; Up/Down steps by line; Cross opens Chapters; Square toggles a bookmark at the current position; Triangle opens the Quick-HUD; Select jumps to the newest bookmark; Start opens Reading controls; Circle saves and returns to Library or online chapters |
 | Reader Quick-HUD | Up/Down selects Scrubber, Night dimmer, Blue-light filter, or Quick actions (TTS, Reading bar, Settings); Left/Right scrubs pages or adjusts sliders; L/R jumps chapters (or 10% in TXT); Cross confirms or activates; Select undoes a scrub jump; Circle or Triangle closes |
-| Reader shoulders | L/R changes EPUB or online chapters; for TXT, turns pages |
+| Reader shoulders | L/R changes chapters in EPUB, online, and multi-chapter TXT books; for single-chapter TXT, turns pages |
 | Chapters | Up/Down selects across pages; Left/Right browses five entries; Cross opens; Square switches between Chapters and EPUB Sections when available; Triangle jumps by chapter number; Circle returns |
 | Illustrations | Up/Down selects; Left/Right browses four entries; Cross views; Circle returns to Chapters |
 | Image viewer | Cross zooms in; Square zooms out; Triangle fits; D-pad pans; L/R selects the previous/next illustration; Circle returns to the opening screen |

@@ -1,10 +1,14 @@
 #include "vita_fonts.hpp"
 #include "font_backend.hpp"
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 namespace
@@ -29,6 +33,8 @@ namespace
     std::vector<Draw> draws;
     int font_loads = 0, font_frees = 0;
     int advance_loads = 0, metrics_loads = 0, raster_loads = 0, active_face = -1;
+    int embolden_calls = 0, oblique_calls = 0;
+    bool enable_literata_variants = true;
     int set_size_calls = 0;
     std::vector<int> rendered_faces;
     std::set<int> opened_faces;
@@ -54,10 +60,30 @@ namespace
         const std::string name = path;
         if (name.find("Semibold") != std::string::npos)
             return 1;
+        if (name.find("Literata-BoldItalic") != std::string::npos)
+            return 23;
+        if (name.find("Literata-Bold") != std::string::npos)
+            return 22;
+        if (name.find("Literata-Italic") != std::string::npos)
+            return 21;
         if (name.find("Literata") != std::string::npos)
             return 2;
+        if (name.find("AtkinsonHyperlegibleNext-BoldItalic") != std::string::npos)
+            return 33;
+        if (name.find("AtkinsonHyperlegibleNext-Bold") != std::string::npos)
+            return 32;
+        if (name.find("AtkinsonHyperlegibleNext-Italic") != std::string::npos)
+            return 31;
         if (name.find("Atkinson") != std::string::npos)
             return 3;
+        if (name.find("Bookerly-Bold.ttf") != std::string::npos)
+            return 41;
+        if (name.find("Bookerly-Italic.ttf") != std::string::npos)
+            return 42;
+        if (name.find("Bookerly-Regular.ttf") != std::string::npos)
+            return 40;
+        if (name.find("SoloFont.otf") != std::string::npos)
+            return 45;
         if (name.find("fallback.ttf") != std::string::npos)
             return 5;
         if (name.find("fallback.otf") != std::string::npos)
@@ -101,6 +127,8 @@ namespace
 
     int mock_advance(int id, unsigned pixels)
     {
+        if (id >= 20)
+            return static_cast<int>(pixels / 2) + 2;
         return static_cast<int>(pixels / 2) + (id == 1 ? 0 : (id >= 10 ? 1 : id));
     }
 }
@@ -116,15 +144,34 @@ int FT_New_Face(FT_Library, const char *path, long, FT_Face *face)
     const int id = face_id(path);
     if (id == failed_face)
         return 1;
+    if ((id == 21 || id == 22 || id == 23) && !enable_literata_variants)
+        return 1;
+    if (id == 31 || id == 32 || id == 33)
+        return 1; // Exercise synthesis fallback on Atkinson in tests.
     if (id == 5 && !enable_fallback_ttf)
         return 1;
     if (id == 6 && !enable_fallback_otf)
         return 1;
-    if (id >= 10 && !enable_pvf)
+    if (id >= 10 && id <= 13 && !enable_pvf)
         return 1;
     opened_faces.insert(id);
-    *face = new MockFace{};
-    (*face)->id = id;
+    auto *created = new MockFace{};
+    created->id = id;
+    if (id == 40)
+        created->family_name = "Bookerly";
+    else if (id == 41)
+    {
+        created->family_name = "Bookerly";
+        created->style_flags = FT_STYLE_FLAG_BOLD;
+    }
+    else if (id == 42)
+    {
+        created->family_name = "Bookerly";
+        created->style_flags = FT_STYLE_FLAG_ITALIC;
+    }
+    else if (id == 45)
+        created->family_name = "SoloFont";
+    *face = created;
     return 0;
 }
 
@@ -132,6 +179,8 @@ int FT_Select_Charmap(FT_Face, int) { return 0; }
 
 unsigned FT_Get_Char_Index(FT_Face face, unsigned long code)
 {
+    if (face->id >= 20)
+        return code < 128 ? static_cast<unsigned>(code) : 0;
     if (face->id < 4)
         return code < 128 || (face->id == 0 && code == 0x416) ||
                        (face->id == 3 && code >= 0x400 && code <= 0x4ff)
@@ -160,6 +209,31 @@ int FT_Set_Pixel_Sizes(FT_Face face, unsigned, unsigned pixels)
     ++set_size_calls;
     face->pixels = pixels;
     return 0;
+}
+
+int FT_Render_Glyph(FT_GlyphSlot slot, int)
+{
+    ++raster_loads;
+    if (slot)
+    {
+        static unsigned char pixels_buf[4] = {255, 128, 64, 32};
+        slot->bitmap.width = 2;
+        slot->bitmap.rows = 2;
+        slot->bitmap.pitch = 2;
+        slot->bitmap.pixel_mode = FT_PIXEL_MODE_GRAY;
+        slot->bitmap.buffer = pixels_buf;
+    }
+    return 0;
+}
+
+void FT_GlyphSlot_Embolden(FT_GlyphSlot)
+{
+    ++embolden_calls;
+}
+
+void FT_GlyphSlot_Oblique(FT_GlyphSlot)
+{
+    ++oblique_calls;
 }
 
 int FT_Get_Advance(FT_Face face, unsigned, int, FT_Fixed *advance)
@@ -495,6 +569,77 @@ int main()
         }
 
         fonts.finish_frame();
+
+        // Verify true Bold/Italic/BoldItalic routing, FreeType synthesis fallback,
+        // and custom font directory scanning & family grouping.
+        {
+            char tmpl[] = "/tmp/nr-fonts-XXXXXX";
+            char *dir_ptr = mkdtemp(tmpl);
+            check(dir_ptr != nullptr, "Could not create temp font directory");
+            const std::string font_dir = dir_ptr;
+            const auto touch = [&](const std::string &name)
+            {
+                std::ofstream out(font_dir + "/" + name);
+                out << "mock";
+            };
+            touch("Bookerly-Regular.ttf");
+            touch("Bookerly-Bold.ttf");
+            touch("Bookerly-Italic.ttf");
+            touch("SoloFont.otf");
+            touch("fallback.ttf"); // Must be excluded from selectable custom families.
+            touch("README.txt");
+
+            enable_literata_variants = true;
+            reader::VitaFonts styled(&pgf, font_dir);
+            const auto &custom = styled.custom_fonts();
+            check(custom.size() == 2 && custom[0].name == "Bookerly" && custom[1].name == "SoloFont",
+                  "Custom font scanning did not group families or exclude fallback.ttf");
+            check(!custom[0].regular.empty() && !custom[0].bold.empty() && !custom[0].italic.empty(),
+                  "Custom font family did not group Bold and Italic variants");
+
+            // Literata has true Bold/Italic/BoldItalic faces -> zero synthesis calls!
+            embolden_calls = oblique_calls = 0;
+            rendered_faces.clear();
+            styled.draw(reader::FontRole::Serif, 20, 0, 20, 0, "A", reader::FontStyle::Italic);
+            styled.draw(reader::FontRole::Serif, 20, 0, 20, 0, "A", reader::FontStyle::Bold);
+            styled.draw(reader::FontRole::Serif, 20, 0, 20, 0, "A", reader::FontStyle::BoldItalic);
+            check(embolden_calls == 0 && oblique_calls == 0, "True Literata Bold/Italic triggered synthesis");
+            check(rendered_faces.size() == 3 && rendered_faces[0] == 21 && rendered_faces[1] == 22 && rendered_faces[2] == 23,
+                  "True Literata variants did not route to dedicated faces");
+
+            // Atkinson mock omits variant files -> exercises FreeType outline synthesis!
+            embolden_calls = oblique_calls = 0;
+            styled.draw(reader::FontRole::Sans, 20, 0, 20, 0, "A", reader::FontStyle::Italic);
+            styled.draw(reader::FontRole::Sans, 20, 0, 20, 0, "A", reader::FontStyle::Bold);
+            styled.draw(reader::FontRole::Sans, 20, 0, 20, 0, "A", reader::FontStyle::BoldItalic);
+            check(oblique_calls == 2 && embolden_calls == 2,
+                  "Missing Bold/Italic variants did not invoke FreeType outline synthesis");
+
+            // Custom family selection routes true Bold/Italic and synthesizes missing BoldItalic.
+            check(styled.select_custom_font("Bookerly") && styled.active_custom_font() == "Bookerly",
+                  "Could not select Bookerly custom family");
+            embolden_calls = oblique_calls = 0;
+            rendered_faces.clear();
+            styled.draw(reader::FontRole::Custom, 20, 0, 20, 0, "A", reader::FontStyle::Regular);
+            styled.draw(reader::FontRole::Custom, 20, 0, 20, 0, "A", reader::FontStyle::Bold);
+            styled.draw(reader::FontRole::Custom, 20, 0, 20, 0, "A", reader::FontStyle::Italic);
+            styled.draw(reader::FontRole::Custom, 20, 0, 20, 0, "A", reader::FontStyle::BoldItalic);
+            check(rendered_faces.size() == 4 && rendered_faces[0] == 40 && rendered_faces[1] == 41 &&
+                      rendered_faces[2] == 42 && rendered_faces[3] == 41 && oblique_calls == 1 && embolden_calls == 0,
+                  "Bookerly custom family did not route Regular/Bold/Italic and synthesize Bold+Oblique");
+
+            check(styled.select_custom_font("SoloFont") && styled.active_custom_font() == "SoloFont",
+                  "Could not switch custom family to SoloFont");
+            check(!styled.select_custom_font("DeletedFont") && styled.active_custom_font().empty(),
+                  "Missing custom font did not clear active selection");
+            styled.finish_frame();
+
+            for (const char *f : {"Bookerly-Regular.ttf", "Bookerly-Bold.ttf", "Bookerly-Italic.ttf",
+                                  "SoloFont.otf", "fallback.ttf", "README.txt"})
+                std::remove((font_dir + "/" + f).c_str());
+            rmdir(font_dir.c_str());
+        }
+
         failed_face = 2;
         reader::VitaFonts missing(&pgf);
         check(!missing.complete(), "Missing reader font is not reported");

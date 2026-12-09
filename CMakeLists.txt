@@ -8,7 +8,7 @@ if(NOT NOVELREADER_HOST_TESTS AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "Vita toolchain")
 endif()
 
-project(NovelReader VERSION 0.9.1 LANGUAGES C CXX)
+project(NovelReader VERSION 0.9.2 LANGUAGES C CXX)
 option(NOVELREADER_PROFILE "Aggregate performance timings (Vita: performance.csv on clean exit)" OFF)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -159,7 +159,7 @@ else()
     vita_create_self(eboot.bin novelreader UNSAFE)
     include(cmake/CheckLiveAreaAssets.cmake)
     vita_create_vpk(NovelReader.vpk NVRD00001 eboot.bin
-        VERSION "00.91" NAME "NovelReader"
+        VERSION "00.92" NAME "NovelReader"
         FILE third_party/flite/COPYING licenses/flite-COPYING.txt
         FILE third_party/flite/ACKNOWLEDGEMENTS licenses/flite-ACKNOWLEDGEMENTS.txt
         FILE third_party/tinyxml2/LICENSE.txt licenses/tinyxml2-LICENSE.txt
@@ -178,8 +178,14 @@ else()
         FILE assets/fonts/SourceSans3-Semibold.ttf fonts/SourceSans3-Semibold.ttf
         FILE assets/fonts/SourceSans3-LICENSE.md fonts/SourceSans3-LICENSE.md
         FILE assets/fonts/Literata-Regular.ttf fonts/Literata-Regular.ttf
+        FILE assets/fonts/Literata-Bold.ttf fonts/Literata-Bold.ttf
+        FILE assets/fonts/Literata-Italic.ttf fonts/Literata-Italic.ttf
+        FILE assets/fonts/Literata-BoldItalic.ttf fonts/Literata-BoldItalic.ttf
         FILE assets/fonts/Literata-OFL.txt fonts/Literata-OFL.txt
         FILE assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf fonts/AtkinsonHyperlegibleNext-Regular.ttf
+        FILE assets/fonts/AtkinsonHyperlegibleNext-Bold.ttf fonts/AtkinsonHyperlegibleNext-Bold.ttf
+        FILE assets/fonts/AtkinsonHyperlegibleNext-Italic.ttf fonts/AtkinsonHyperlegibleNext-Italic.ttf
+        FILE assets/fonts/AtkinsonHyperlegibleNext-BoldItalic.ttf fonts/AtkinsonHyperlegibleNext-BoldItalic.ttf
         FILE assets/fonts/AtkinsonHyperlegibleNext-OFL.txt fonts/AtkinsonHyperlegibleNext-OFL.txt
         FILE assets/cacert.pem cacert.pem
         FILE assets/sources/common.lua sources/common.lua

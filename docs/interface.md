@@ -38,7 +38,7 @@ excerpts continue loading when their screens become visible.
 | Chapters | Five rows with progress and offline indicators, numeric Jump, and an EPUB Sections view for nested table-of-contents entries |
 | Illustrations and viewer | Four-entry illustration lists; separate fit/zoom/pan viewer, plus inspection of images directly from Reader |
 | Bookmarks | Three passage rows per page with Open and confirmed Remove actions |
-| Settings | Eleven scrollable reading and system preferences (six visible at a time) and a live text preview, with Apply, Cancel, and Reset |
+| Settings | Fourteen scrollable reading and system preferences (six visible at a time) and a live two-paragraph styled preview, with Apply, Cancel, and Reset |
 | About | App version and author, Check for Updates, Credits, and pageable License summaries |
 
 Missing covers use a title-card fallback. Missing fonts fall back to the Vita
@@ -49,7 +49,7 @@ system font and produce a startup notice. The packaged
 
 | Preference | Choices |
 | --- | --- |
-| Typeface | Literata, Atkinson Hyperlegible Next, Vita system font |
+| Typeface | Literata, Atkinson Hyperlegible Next, Vita system font, or custom `.ttf`/`.otf` families in `ux0:data/NovelReader/fonts/` |
 | Font size | 22, 24, 26, 28, and 30 px |
 | Line spacing | Three levels |
 | Page theme | Night, Paper, Sepia, OLED, OLED Night |
@@ -60,6 +60,9 @@ system font and produce a startup notice. The packaged
 | Rear touch | Off, Page turns, Reversed |
 | Night dimmer | Off, 15%, 30%, 45%, 60%, 75% (software darkness overlay) |
 | Blue-light filter | Off, Warm, Amber, Deep (warm amber screen tint) |
+| Text alignment | Left, Justified |
+| Paragraph indent | Off, Small, Medium (first-line indentation; skips headings, lists, and pre-indented text) |
+| Paragraph spacing | Tight, Normal, Relaxed |
 
 **Find in book** searches local and downloaded text without contacting a source.
 Results include a passage preview and retain the first 256 matches. Latin ASCII

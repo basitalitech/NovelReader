@@ -40,7 +40,9 @@ namespace reader
             Gamepad,
             Touch,
             Sun,
-            Warmth
+            Warmth,
+            AlignJustify,
+            Indent
         };
         unsigned mix(unsigned a, unsigned b, float amount);
         void gradient(int x, int y, int width, int height, unsigned top, unsigned bottom);

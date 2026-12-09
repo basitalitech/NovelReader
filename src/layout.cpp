@@ -38,15 +38,15 @@ namespace reader
     }
 
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const Measure &measure,
-                              perf::LayoutWork *work)
+                              perf::LayoutWork *work, const LayoutOptions &options)
     {
         return layout_book(book, width, page_height, line_height,
                            [&](const std::string &source, std::size_t begin, std::size_t end, bool)
-                           { return measure(source.substr(begin, end - begin)); }, work);
+                           { return measure(source.substr(begin, end - begin)); }, work, options);
     }
 
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const LineMeasure &measure,
-                              perf::LayoutWork *work)
+                              perf::LayoutWork *work, const LayoutOptions &options)
     {
         const perf::Scope timing(perf::Event::Layout);
 #ifdef NOVELREADER_PROFILE
@@ -87,10 +87,24 @@ namespace reader
             const auto lines = [&]
             {
                 const perf::Duration wrap_time(work ? &work->wrap_us : nullptr);
-                return wrap_text(book.text.substr(begin, end - begin), width, measure_width);
+                return wrap_text(book.text.substr(begin, end - begin), width, measure_width, options, &book.styles, begin);
             }();
-            for (const auto &line : lines)
-                append({begin + line.offset, line.text, line_height});
+            const int blank_height = options.paragraph_spacing == 0 ? std::max(4, line_height / 3)
+                                     : options.paragraph_spacing == 2 ? std::min(page_height, line_height * 3 / 2)
+                                                                      : line_height;
+            const int single_nl_extra = options.paragraph_spacing == 2 ? std::max(2, line_height * 2 / 5) : 0;
+            for (std::size_t li = 0; li < lines.size(); ++li)
+            {
+                const auto &line = lines[li];
+                int h = line.text.empty() ? blank_height : line_height;
+                if (!line.text.empty() && line.paragraph_end && single_nl_extra > 0 &&
+                    li + 1 < lines.size() && !lines[li + 1].text.empty())
+                    h = std::min(page_height, h + single_nl_extra);
+                LayoutBlock block{begin + line.offset, line.text, h};
+                block.indent = line.indent;
+                block.justify = line.justify;
+                append(std::move(block));
+            }
         };
         std::size_t cursor = 0;
         bool after_image = false;

@@ -319,28 +319,89 @@ namespace reader
         return true;
     }
 
-    std::vector<Line> wrap_text(const std::string &text, int width, const Measure &measure)
+    std::vector<Line> wrap_text(const std::string &text, int width, const Measure &measure,
+                                const LayoutOptions &options, const std::vector<StyleSpan> *styles,
+                                std::size_t base_offset)
     {
         return wrap_text(text, width, [&](const std::string &source, std::size_t begin, std::size_t end, bool)
-                         { return measure(source.substr(begin, end - begin)); });
+                         { return measure(source.substr(begin, end - begin)); }, options, styles, base_offset);
     }
 
-    std::vector<Line> wrap_text(const std::string &text, int width, const LineMeasure &measure)
+    namespace
+    {
+        bool is_heading_offset(const std::vector<StyleSpan> *styles, std::size_t absolute)
+        {
+            if (!styles || styles->empty())
+                return false;
+            const auto it = std::lower_bound(styles->begin(), styles->end(), absolute,
+                                             [](const StyleSpan &span, std::size_t pos)
+                                             { return span.end <= pos; });
+            return it != styles->end() && it->begin <= absolute && (it->style & Heading) != 0;
+        }
+
+        bool is_scene_break(const std::string &text, std::size_t start, std::size_t line_end)
+        {
+            if (line_end <= start || line_end - start > 24)
+                return false;
+            bool has_symbol = false;
+            for (std::size_t i = start; i < line_end; ++i)
+            {
+                const char c = text[i];
+                if (c == ' ')
+                    continue;
+                if (c == '*' || c == '-' || c == '~' || c == '=' || c == '#')
+                    has_symbol = true;
+                else
+                    return false;
+            }
+            return has_symbol;
+        }
+
+        bool eligible_for_indent(const std::string &text, std::size_t start,
+                                 const std::vector<StyleSpan> *styles, std::size_t base_offset)
+        {
+            if (start >= text.size() || text[start] == '\n' || text[start] == ' ' || text[start] == '\t')
+                return false;
+            // Skip lines already starting with full-width ideographic space U+3000 or list bullet "- ".
+            if (text.compare(start, 3, "\xe3\x80\x80") == 0 || text.compare(start, 2, "- ") == 0)
+                return false;
+            if (is_heading_offset(styles, base_offset + start))
+                return false;
+            const auto nl = text.find('\n', start);
+            const auto line_end = nl == std::string::npos ? text.size() : nl;
+            if (is_scene_break(text, start, line_end))
+                return false;
+            return true;
+        }
+    } // namespace
+
+    std::vector<Line> wrap_text(const std::string &text, int width, const LineMeasure &measure,
+                                const LayoutOptions &options, const std::vector<StyleSpan> *styles,
+                                std::size_t base_offset)
     {
         std::vector<Line> lines;
         std::vector<std::size_t> ends;
         ends.reserve(128);
         width = std::max(1, width);
         std::size_t start = 0;
+        bool paragraph_start = true;
         while (start < text.size())
         {
             if (lines.size() >= 100000)
                 throw std::length_error("Too many display lines");
             if (text[start] == '\n')
             {
-                lines.push_back({start++, ""});
+                lines.push_back({start++, "", 0, false, false});
+                paragraph_start = true;
                 continue;
             }
+            const bool heading = is_heading_offset(styles, base_offset + start);
+            const int line_indent = (paragraph_start && options.first_line_indent > 0 &&
+                                     options.first_line_indent < width / 2 &&
+                                     eligible_for_indent(text, start, styles, base_offset))
+                                        ? options.first_line_indent
+                                        : 0;
+            const int line_width = std::max(1, width - line_indent);
             // Probe exponentially, then bisect on UTF-8 boundaries. Measuring
             // every growing prefix made each line quadratic in glyph work.
             // Only scan the current probe, even for a book with no newlines.
@@ -360,13 +421,13 @@ namespace reader
                 while (ends.size() <= probe && ends.back() < text.size() && text[ends.back()] != '\n')
                     ends.push_back(next_cluster(text, ends.back()));
                 const auto count = ends.size() - 1;
-                if (measure_prefix(ends.back()) > width)
+                if (measure_prefix(ends.back()) > line_width)
                 {
                     std::size_t high = count;
                     while (fit + 1 < high)
                     {
                         const auto mid = fit + (high - fit) / 2;
-                        if (measure_prefix(ends[mid]) <= width)
+                        if (measure_prefix(ends[mid]) <= line_width)
                             fit = mid;
                         else
                             high = mid;
@@ -401,15 +462,24 @@ namespace reader
             auto visible_end = end;
             while (visible_end > start && text[visible_end - 1] == ' ')
                 --visible_end;
-            lines.push_back({start, text.substr(start, visible_end - start)});
+            const bool reached_para_end = !overflow;
+            const bool should_justify = options.justify && overflow && !heading;
+            lines.push_back({start, text.substr(start, visible_end - start), line_indent, should_justify, reached_para_end});
             start = end;
             while (start < text.size() && text[start] == ' ')
                 ++start;
             if (start < text.size() && text[start] == '\n')
+            {
                 ++start;
+                paragraph_start = true;
+            }
+            else
+            {
+                paragraph_start = false;
+            }
         }
         if (lines.empty())
-            lines.push_back({0, ""});
+            lines.push_back({0, "", 0, false, false});
         return lines;
     }
 
@@ -588,7 +658,25 @@ namespace reader
                             {
                                 result.night_dimmer = std::max(0, std::min(night_dimmer_max, night_dimmer));
                                 if (input >> blue_light_warmth)
+                                {
                                     result.blue_light_warmth = std::max(0, std::min(blue_light_warmth_max, blue_light_warmth));
+                                    int text_align = 0, paragraph_indent = 0, paragraph_spacing = 1;
+                                    if (input >> text_align)
+                                    {
+                                        result.text_align = std::max(0, std::min(1, text_align));
+                                        if (input >> paragraph_indent)
+                                        {
+                                            result.paragraph_indent = bounded(paragraph_indent);
+                                            if (input >> paragraph_spacing)
+                                            {
+                                                result.paragraph_spacing = bounded(paragraph_spacing);
+                                                std::string custom_font;
+                                                if (input >> std::quoted(custom_font) && custom_font.size() <= 128)
+                                                    result.custom_font = std::move(custom_font);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -600,13 +688,16 @@ namespace reader
         result.theme = std::max(0, std::min(page_theme_count - 1, result.theme));
         result.library_sort = bounded(result.library_sort);
         result.library_filter = bounded(result.library_filter);
-        result.reading_font = bounded(result.reading_font);
+        result.reading_font = std::max(0, std::min(reading_font_custom, result.reading_font));
         result.immersive = std::max(0, std::min(1, result.immersive));
         result.status_bar = bounded(result.status_bar);
         result.confirm_button = bounded(result.confirm_button);
         result.rear_touch = bounded(result.rear_touch);
         result.night_dimmer = std::max(0, std::min(night_dimmer_max, result.night_dimmer));
         result.blue_light_warmth = std::max(0, std::min(blue_light_warmth_max, result.blue_light_warmth));
+        result.text_align = std::max(0, std::min(1, result.text_align));
+        result.paragraph_indent = bounded(result.paragraph_indent);
+        result.paragraph_spacing = bounded(result.paragraph_spacing);
         return result;
     }
 
@@ -614,10 +705,11 @@ namespace reader
     {
         const perf::Scope timing(perf::Event::SettingsWrite);
         std::ostringstream output;
+        const std::string safe_custom = settings.custom_font.size() > 128 ? settings.custom_font.substr(0, 128) : settings.custom_font;
         output << "NRS4\n"
                << bounded(settings.font) << ' ' << bounded(settings.spacing) << ' '
                << std::max(0, std::min(page_theme_count - 1, settings.theme)) << ' ' << bounded(settings.library_sort) << ' '
-               << bounded(settings.library_filter) << ' ' << bounded(settings.reading_font) << ' '
+               << bounded(settings.library_filter) << ' ' << std::max(0, std::min(reading_font_custom, settings.reading_font)) << ' '
                << std::max(0, std::min(1, settings.immersive)) << ' '
                << std::max(100, std::min(350, settings.speech_rate)) << ' '
                << bounded(settings.page_effect) << ' '
@@ -626,7 +718,11 @@ namespace reader
                << bounded(settings.status_bar) << ' ' << bounded(settings.confirm_button) << ' '
                << bounded(settings.rear_touch) << ' '
                << std::max(0, std::min(night_dimmer_max, settings.night_dimmer)) << ' '
-               << std::max(0, std::min(blue_light_warmth_max, settings.blue_light_warmth)) << '\n';
+               << std::max(0, std::min(blue_light_warmth_max, settings.blue_light_warmth)) << ' '
+               << std::max(0, std::min(1, settings.text_align)) << ' '
+               << bounded(settings.paragraph_indent) << ' '
+               << bounded(settings.paragraph_spacing) << ' '
+               << std::quoted(safe_custom) << '\n';
         return detail::atomic_write(path, output.str());
     }
 
@@ -738,6 +834,334 @@ namespace reader
         if (mins == 0)
             return (compact ? "" : "~") + std::to_string(hours) + "h left";
         return (compact ? "" : "~") + std::to_string(hours) + "h " + std::to_string(mins) + "m left";
+    }
+
+    namespace
+    {
+        std::string ascii_lower(const std::string &value)
+        {
+            std::string out = value;
+            for (auto &c : out)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return out;
+        }
+
+        bool is_roman_numeral(const std::string &token)
+        {
+            if (token.empty() || token.size() > 12)
+                return false;
+            for (char c : token)
+            {
+                const char u = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                if (u != 'I' && u != 'V' && u != 'X' && u != 'L' && u != 'C' && u != 'D' && u != 'M')
+                    return false;
+            }
+            return true;
+        }
+
+        bool is_number_word(const std::string &lower)
+        {
+            static const char *const words[] = {
+                "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+                "eighteen", "nineteen", "twenty", "zero"};
+            for (const char *w : words)
+                if (lower == w)
+                    return true;
+            return false;
+        }
+
+        bool is_heading_separator(const std::string &s, std::size_t pos)
+        {
+            if (pos >= s.size())
+                return true;
+            const char c = s[pos];
+            if (c == ':' || c == '-' || c == '.' || c == '|' || c == '/' || c == '(' || c == '[')
+                return true;
+            // UTF-8 en-dash (E2 80 93), em-dash (E2 80 94), fullwidth colon (EF BC 9A).
+            if (s.compare(pos, 3, "\xe2\x80\x93") == 0 || s.compare(pos, 3, "\xe2\x80\x94") == 0 ||
+                s.compare(pos, 3, "\xef\xbc\x9a") == 0)
+                return true;
+            return false;
+        }
+
+        bool is_txt_chapter_heading(const std::string &trimmed)
+        {
+            if (trimmed.empty() || trimmed.size() > 120)
+                return false;
+            // Reject prose lines ending in common sentence-ending punctuation (except abbreviations like "Ch. 1").
+            const char last = trimmed.back();
+            if (last == ',' || last == ';' || last == '?' || last == '!')
+                return false;
+            if (trimmed.size() >= 3 &&
+                (trimmed.compare(trimmed.size() - 3, 3, "\xe3\x80\x82") == 0 || // 。
+                 trimmed.compare(trimmed.size() - 3, 3, "\xef\xbc\x8c") == 0))  // ，
+                return false;
+
+            // 1. CJK headings: 第[digits/kanji numerals][unit]
+            if (trimmed.compare(0, 3, "\xe7\xac\xac") == 0) // 第
+            {
+                std::size_t at = 3;
+                std::size_t num_chars = 0;
+                while (at < trimmed.size())
+                {
+                    const unsigned cp = codepoint(trimmed, at);
+                    const bool is_num = (cp >= '0' && cp <= '9') || (cp >= 0xff10 && cp <= 0xff19) ||
+                                        cp == 0x4e00 || cp == 0x4e8c || cp == 0x4e09 || cp == 0x56db ||
+                                        cp == 0x4e94 || cp == 0x516d || cp == 0x4e03 || cp == 0x516b ||
+                                        cp == 0x4e5d || cp == 0x5341 || cp == 0x767e || cp == 0x5343 ||
+                                        cp == 0x4e07 || cp == 0x842c || cp == 0x3007 || cp == 0x96f6 ||
+                                        cp == ' ' || cp == 0x3000;
+                    if (!is_num)
+                        break;
+                    if (cp != ' ' && cp != 0x3000)
+                        ++num_chars;
+                    at = next_character(trimmed, at);
+                }
+                if (num_chars > 0 && at < trimmed.size())
+                {
+                    const unsigned unit = codepoint(trimmed, at);
+                    // 章 話 回 節 巻 卷 部 幕 編 篇 集
+                    if (unit == 0x7ae0 || unit == 0x8a71 || unit == 0x56de || unit == 0x7bc0 ||
+                        unit == 0x5dfb || unit == 0x5377 || unit == 0x90e8 || unit == 0x5e55 ||
+                        unit == 0x7de8 || unit == 0x7bc7 || unit == 0x96c6)
+                        return true;
+                }
+            }
+
+            // 2. CJK / Korean named sections
+            static const char *const cjk_named[] = {
+                "\xe3\x83\x97\xe3\x83\xad\xe3\x83\xad\xe3\x83\xbc\xe3\x82\xb0", // プロローグ
+                "\xe3\x82\xa8\xe3\x83\x94\xe3\x83\xad\xe3\x83\xbc\xe3\x82\xb0", // エピローグ
+                "\xe5\xba\x8f\xe7\xab\xa0",                                     // 序章
+                "\xe7\xb5\x82\xe7\xab\xa0",                                     // 終章
+                "\xe5\xb9\x95\xe9\x96\x93",                                     // 幕間
+                "\xe7\x95\xaa\xe5\xa4\x96\xe7\xb7\xa8",                         // 番外編
+                "\xe5\xba\x8f\xe5\xb9\x95",                                     // 序幕
+                "\xe5\xb0\xbe\xe5\xa3\xb0",                                     // 尾声
+                "\xe6\xa5\x94\xe5\xad\x90",                                     // 楔子
+                "\xe7\x95\xaa\xe5\xa4\x96",                                     // 番外
+                "\xed\x94\x84\xeb\xa1\xa4\xeb\xa1\x9c\xea\xb7\xb8",             // 프롤로그
+                "\xec\x97\x90\xed\x95\x84\xeb\xa1\x9c\xea\xb7\xb8"              // 에필로그
+            };
+            for (const char *prefix : cjk_named)
+            {
+                const std::size_t len = std::char_traits<char>::length(prefix);
+                if (trimmed.compare(0, len, prefix) == 0)
+                {
+                    if (trimmed.size() == len)
+                        return true;
+                    const unsigned next_cp = codepoint(trimmed, len);
+                    if (next_cp == ' ' || next_cp == 0x3000 || is_heading_separator(trimmed, len))
+                        return true;
+                }
+            }
+
+            // 3. Korean numbered headings: 제?[0-9]+[화장부권편막]
+            {
+                std::size_t at = 0;
+                if (trimmed.compare(0, 3, "\xec\xa0\x9c") == 0) // 제
+                    at = 3;
+                while (at < trimmed.size() && trimmed[at] == ' ')
+                    ++at;
+                const std::size_t d_start = at;
+                while (at < trimmed.size() && std::isdigit(static_cast<unsigned char>(trimmed[at])))
+                    ++at;
+                if (at > d_start)
+                {
+                    while (at < trimmed.size() && trimmed[at] == ' ')
+                        ++at;
+                    if (at < trimmed.size())
+                    {
+                        const unsigned unit = codepoint(trimmed, at);
+                        // 화 장 부 권 편 막
+                        if (unit == 0xd654 || unit == 0xc7a5 || unit == 0xbd80 ||
+                            unit == 0xad8c || unit == 0xd3b8 || unit == 0xb9c9)
+                            return true;
+                    }
+                }
+            }
+
+            // 4. English / Western numbered headings
+            const std::string lower = ascii_lower(trimmed);
+            static const char *const numbered_prefixes[] = {
+                "chapter", "ch.", "ch", "part", "book", "volume", "vol.", "vol",
+                "act", "section", "episode", "ep.", "ep"};
+            for (const char *prefix : numbered_prefixes)
+            {
+                const std::size_t len = std::char_traits<char>::length(prefix);
+                if (lower.compare(0, len, prefix) != 0)
+                    continue;
+                std::size_t pos = len;
+                if (pos < lower.size() && lower[pos] == ' ')
+                {
+                    while (pos < lower.size() && lower[pos] == ' ')
+                        ++pos;
+                }
+                else if (prefix[len - 1] == '.')
+                {
+                    while (pos < lower.size() && lower[pos] == ' ')
+                        ++pos;
+                }
+                else
+                    continue;
+                if (pos >= lower.size())
+                    continue;
+                // Parse number token: digits, Roman numeral, or English number word.
+                std::size_t tok_end = pos;
+                while (tok_end < lower.size() &&
+                       (std::isalnum(static_cast<unsigned char>(lower[tok_end])) || lower[tok_end] == '.'))
+                {
+                    if (lower[tok_end] == '.' && tok_end + 1 < lower.size() && lower[tok_end + 1] == ' ')
+                        break;
+                    ++tok_end;
+                }
+                const std::string token = lower.substr(pos, tok_end - pos);
+                bool digits = !token.empty();
+                for (char c : token)
+                    if (!std::isdigit(static_cast<unsigned char>(c)) && c != '.')
+                        digits = false;
+                if (digits && token.find_first_of("0123456789") == std::string::npos)
+                    digits = false;
+                if (!digits && !is_roman_numeral(token) && !is_number_word(token))
+                    continue;
+                while (tok_end < trimmed.size() && trimmed[tok_end] == ' ')
+                    ++tok_end;
+                if (tok_end == trimmed.size() || is_heading_separator(trimmed, tok_end) ||
+                    (tok_end < trimmed.size() && std::isupper(static_cast<unsigned char>(trimmed[tok_end]))))
+                {
+                    // Avoid matching full prose sentences ending with a period.
+                    if (last == '.' && tok_end < trimmed.size() && trimmed.size() - tok_end > 24)
+                        continue;
+                    return true;
+                }
+            }
+
+            // 5. English named structural sections
+            static const char *const named_sections[] = {
+                "prologue", "epilogue", "interlude", "prelude", "introduction",
+                "foreword", "preface", "afterword", "appendix", "side story", "extra"};
+            for (const char *section : named_sections)
+            {
+                const std::size_t len = std::char_traits<char>::length(section);
+                if (lower.compare(0, len, section) != 0)
+                    continue;
+                if (lower.size() == len)
+                    return true;
+                std::size_t pos = len;
+                while (pos < trimmed.size() && trimmed[pos] == ' ')
+                    ++pos;
+                if (pos == trimmed.size())
+                    return true;
+                if (is_heading_separator(trimmed, pos))
+                    return last != '.' || trimmed.size() <= 64;
+                if (std::isdigit(static_cast<unsigned char>(trimmed[pos])))
+                    return true;
+            }
+            return false;
+        }
+
+        std::size_t non_whitespace_bytes(const std::string &text, std::size_t begin, std::size_t end)
+        {
+            std::size_t count = 0;
+            for (std::size_t i = begin; i < end && count < 32; ++i)
+            {
+                const char c = text[i];
+                if (c != ' ' && c != '\n' && c != '\r' && c != '\t')
+                    ++count;
+            }
+            return count;
+        }
+    } // namespace
+
+    std::vector<Chapter> detect_txt_chapters(const std::string &text, const std::string &path)
+    {
+        struct Candidate
+        {
+            std::size_t line_start, line_end;
+            std::string title;
+        };
+        std::vector<Candidate> raw;
+        for (std::size_t pos = 0; pos < text.size();)
+        {
+            const std::size_t nl = text.find('\n', pos);
+            const std::size_t end = nl == std::string::npos ? text.size() : nl;
+            std::size_t first = pos, last = end;
+            while (first < last && (text[first] == ' ' || text[first] == '\t'))
+                ++first;
+            while (last > first && (text[last - 1] == ' ' || text[last - 1] == '\t'))
+                --last;
+            if (last > first && last - first <= 120)
+            {
+                std::string trimmed = text.substr(first, last - first);
+                if (is_txt_chapter_heading(trimmed))
+                {
+                    raw.push_back({pos, nl == std::string::npos ? end : nl + 1, std::move(trimmed)});
+                    if (raw.size() >= max_chapters)
+                        break;
+                }
+            }
+            pos = nl == std::string::npos ? text.size() : nl + 1;
+        }
+        if (raw.empty())
+            return {};
+
+        // Filter out TOC-like clusters where consecutive headings have < 16 non-whitespace body bytes.
+        std::vector<Candidate> valid;
+        valid.reserve(raw.size());
+        for (std::size_t i = 0; i < raw.size(); ++i)
+        {
+            const std::size_t body_end = i + 1 < raw.size() ? raw[i + 1].line_start : text.size();
+            if (non_whitespace_bytes(text, raw[i].line_end, body_end) >= 16)
+                valid.push_back(raw[i]);
+        }
+        if (valid.empty())
+            return {};
+
+        std::vector<Chapter> chapters;
+        const bool has_front_matter = non_whitespace_bytes(text, 0, valid.front().line_start) >= 16;
+        if (has_front_matter)
+            chapters.push_back({"Opening", path, 0, valid.front().line_start, false});
+        for (std::size_t i = 0; i < valid.size() && chapters.size() < max_chapters; ++i)
+        {
+            const std::size_t begin = (!has_front_matter && i == 0) ? 0 : valid[i].line_start;
+            const std::size_t end = i + 1 < valid.size() ? valid[i + 1].line_start : text.size();
+            chapters.push_back({valid[i].title, path, begin, end, begin == valid[i].line_start});
+        }
+        if (chapters.size() < 2)
+            return {};
+        return chapters;
+    }
+
+    bool migrate_txt_progress(const Publication &publication, Progress &progress)
+    {
+        if (publication.epub || publication.online || publication.chapters.size() < 2)
+            return false;
+        const auto &chapters = publication.chapters;
+        const std::size_t total_size = chapters.back().end;
+        if (!total_size)
+            return false;
+        const auto remap = [&](std::size_t &chap, std::size_t &off) -> bool
+        {
+            if (chap != 0 || off < chapters[0].end || off >= total_size)
+                return false;
+            for (std::size_t i = 1; i < chapters.size(); ++i)
+            {
+                if (off >= chapters[i].begin && off < chapters[i].end)
+                {
+                    chap = i;
+                    off -= chapters[i].begin;
+                    return true;
+                }
+            }
+            return false;
+        };
+        bool changed = remap(progress.chapter, progress.offset);
+        if (progress.has_bookmark)
+            changed = remap(progress.bookmark_chapter, progress.bookmark) || changed;
+        for (auto &mark : progress.other_bookmarks)
+            changed = remap(mark.chapter, mark.offset) || changed;
+        return changed;
     }
 
 } // namespace reader

@@ -18,29 +18,45 @@ namespace reader
         int x, y;
         std::string text;
         bool offscreen;
+        FontStyle style = FontStyle::Regular;
     };
     bool capture_font_draws = false;
     std::vector<FontDraw> font_draws;
+    std::vector<CustomFontFamily> mock_custom_fonts;
     struct VitaFonts::Impl
     {
+        std::string active_custom;
     };
-    VitaFonts::VitaFonts(vita2d_pgf *) : impl_(new Impl) {}
+    VitaFonts::VitaFonts(vita2d_pgf *, std::string) : impl_(new Impl) {}
     VitaFonts::~VitaFonts() = default;
     void VitaFonts::finish_frame() const {}
-    int VitaFonts::width(FontRole role, unsigned pixels, const std::string &text) const { return text.size() * pixels / (role == FontRole::Sans ? 3 : 2); }
-    LineMeasure VitaFonts::line_measure(FontRole role, unsigned pixels) const
+    int VitaFonts::width(FontRole role, unsigned pixels, const std::string &text, FontStyle) const { return text.size() * pixels / (role == FontRole::Sans ? 3 : 2); }
+    LineMeasure VitaFonts::line_measure(FontRole role, unsigned pixels, FontStyle style) const
     {
-        return [this, role, pixels](const std::string &source, std::size_t begin, std::size_t end, bool)
-        { return width(role, pixels, source.substr(begin, end - begin)); };
+        return [this, role, pixels, style](const std::string &source, std::size_t begin, std::size_t end, bool)
+        { return width(role, pixels, source.substr(begin, end - begin), style); };
     }
-    void VitaFonts::draw(FontRole role, unsigned pixels, int x, int y, unsigned color, const std::string &text) const
+    void VitaFonts::draw(FontRole role, unsigned pixels, int x, int y, unsigned color, const std::string &text, FontStyle style) const
     {
         if (capture_font_draws)
-            font_draws.push_back({role, pixels, color, x, y, text, test_offscreen_drawing()});
+            font_draws.push_back({role, pixels, color, x, y, text, test_offscreen_drawing(), style});
     }
     bool VitaFonts::complete() const { return true; }
     int VitaFonts::title_width(unsigned pixels, const std::string &text) const { return width(FontRole::Heading, pixels, text); }
     void VitaFonts::draw_title(unsigned pixels, int x, int y, unsigned color, const std::string &text) const { draw(FontRole::Heading, pixels, x, y, color, text); }
+    const std::vector<CustomFontFamily> &VitaFonts::custom_fonts() const { return mock_custom_fonts; }
+    bool VitaFonts::select_custom_font(const std::string &name)
+    {
+        for (const auto &f : mock_custom_fonts)
+            if (f.name == name)
+            {
+                impl_->active_custom = name;
+                return true;
+            }
+        impl_->active_custom.clear();
+        return false;
+    }
+    std::string VitaFonts::active_custom_font() const { return impl_->active_custom; }
 }
 vita2d_texture *decode_texture(const std::string &, std::string &) { return nullptr; }
 vita2d_texture *decode_thumbnail(const std::string &, unsigned, unsigned, std::string &) { return nullptr; }
@@ -967,7 +983,13 @@ namespace
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 10 && app.setting_first_ == 5, "Settings did not scroll down to Blue-light filter");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 10 && app.setting_first_ == 5, "Focus moved below Blue-light filter");
+            check(app.setting_row_ == 11 && app.setting_first_ == 6, "Settings did not scroll down to Text alignment");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 12 && app.setting_first_ == 7, "Settings did not scroll down to Paragraph indent");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 13 && app.setting_first_ == 8, "Settings did not scroll down to Paragraph spacing");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 13 && app.setting_first_ == 8, "Focus moved below Paragraph spacing");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0, "Touch Settings reset failed");
             footer(SCE_CTRL_CIRCLE);
@@ -1927,6 +1949,104 @@ namespace
             test_battery_percent() = 85;
             test_power_tick_count() = 0;
         }
+        static void typography_and_txt_chapters()
+        {
+            vita2d_pgf pgf{};
+            reader::mock_custom_fonts = {{"Bookerly", "Bookerly-Regular.ttf", "Bookerly-Bold.ttf", "Bookerly-Italic.ttf", ""}};
+            const std::string chapters_txt = "auto_chapters.txt";
+            const std::string full_text =
+                "Prologue\n\n"
+                "Long ago the travelers crossed the silent northern plains carrying only a lantern and a worn notebook.\n\n"
+                "Chapter 1: First Dawn\n\n"
+                "The morning mist cleared slowly over the valley as the first bells echoed across the rooftops of the town.\n\n"
+                "Chapter 2: The Crossing\n\n"
+                "By noon they reached the stone bridge where the river split into two rushing channels toward the coast.\n";
+            {
+                std::ofstream out(books_directory + '/' + chapters_txt);
+                out << full_text;
+            }
+            check(reader::save_library(library_path, {chapters_txt}), "Cannot save auto_chapters library");
+            // Seed a legacy single-chapter NRP1 save pointing inside Chapter 2.
+            const std::size_t ch2_global = full_text.find("stone bridge");
+            {
+                std::ofstream legacy(reader::progress_path(progress_directory, chapters_txt));
+                legacy << "NRP1\n" << ch2_global << " 0 0\n";
+            }
+            check(reader::save_settings(settings_path, reader::Settings{}), "Cannot reset settings for typography test");
+
+            {
+                App app(&pgf);
+                app.message_.clear();
+                app.navigate(1);
+                app.filter_ = reader::LibraryFilter::All;
+                app.library_query_.clear();
+                app.refresh_library(chapters_txt);
+                app.open();
+                check(app.screen_ == Screen::Reader, "Multi-chapter TXT did not open in Reader");
+                check(app.publication_.chapters.size() == 3, "TXT auto-chapter detection did not produce 3 chapters");
+                check(app.chapter_ == 2, "Legacy TXT global offset did not migrate to Chapter 2");
+                check(!app.book_.styles.empty() && (app.book_.styles[0].style & reader::Heading) && (app.book_.styles[0].style & reader::Strong),
+                      "Detected TXT chapter heading was not styled as Heading|Strong");
+
+                // L/R shoulders navigate chapters in multi-chapter TXT.
+                app.input(SCE_CTRL_LTRIGGER);
+                check(app.chapter_ == 1, "L shoulder did not go to previous TXT chapter");
+                app.input(SCE_CTRL_RTRIGGER);
+                check(app.chapter_ == 2, "R shoulder did not go to next TXT chapter");
+
+                // True Bold/Italic rendering emits FontStyle (no underline rect or double-draw).
+                app.book_.styles.push_back({app.book_.text.find("stone"), app.book_.text.find("stone") + 5, reader::Emphasis});
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                bool saw_bold = false, saw_italic = false;
+                for (const auto &d : reader::font_draws)
+                {
+                    saw_bold = saw_bold || d.style == reader::FontStyle::Bold;
+                    saw_italic = saw_italic || d.style == reader::FontStyle::Italic;
+                }
+                check(saw_bold && saw_italic, "Reader did not pass true Bold and Italic FontStyle to VitaFonts::draw");
+
+                // Select custom font + Justified + Small indent + Tight paragraph spacing via Settings.
+                app.perform({"Reader Settings", 0, Command::Appearance});
+                check(app.screen_ == Screen::Settings, "Could not open Settings from Reader");
+                app.set_focus(1000);
+                app.input(SCE_CTRL_RIGHT); // Atkinson
+                app.input(SCE_CTRL_RIGHT); // System
+                app.input(SCE_CTRL_RIGHT); // Bookerly (custom)
+                check(app.settings_.reading_font == reader::reading_font_custom && app.settings_.custom_font == "Bookerly",
+                      "Could not select custom font in Settings Typeface row");
+                for (int i = 0; i < 11; ++i)
+                    app.input(SCE_CTRL_DOWN);
+                check(app.setting_row_ == 11, "Did not reach Text alignment row");
+                app.input(SCE_CTRL_RIGHT); // Justified
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_RIGHT); // Small indent
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_LEFT); // Tight paragraph spacing
+                app.input(SCE_CTRL_CROSS); // Apply
+                check(app.screen_ == Screen::Reader, "Settings Apply did not return to Reader");
+                check(app.reading_font() == reader::FontRole::Custom && app.fonts_.active_custom_font() == "Bookerly",
+                      "Custom font was not activated after Apply");
+                const auto saved = reader::load_settings(settings_path);
+                check(saved.reading_font == reader::reading_font_custom && saved.custom_font == "Bookerly" &&
+                          saved.text_align == 1 && saved.paragraph_indent == 1 && saved.paragraph_spacing == 0,
+                      "Typography and custom font settings did not persist");
+                // Verify indented paragraph block exists after reflow.
+                bool has_indented_block = false;
+                for (const auto &b : app.lines_)
+                    if (b.indent > 0)
+                        has_indented_block = true;
+                check(has_indented_block, "First-line paragraph indent did not apply to Reader blocks");
+
+                // Restore defaults.
+                app.settings_ = reader::Settings{};
+                reader::save_settings(settings_path, app.settings_);
+            }
+            reader::mock_custom_fonts.clear();
+            std::remove((books_directory + '/' + chapters_txt).c_str());
+        }
         static void run()
         {
             mkdir(thumbnails_directory.c_str(), 0777);
@@ -2665,6 +2785,7 @@ namespace
             large_text_settings();
             hardware_and_system_polish();
             reading_comfort_and_quick_hud();
+            typography_and_txt_chapters();
         }
     };
 }

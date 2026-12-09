@@ -6,11 +6,17 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.1**.
+**0.9.2**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.2
+
+- **True Bold & Italic faces + custom reading fonts**: Bundled static Bold, Italic, and BoldItalic faces for Literata and Atkinson Hyperlegible Next (with FreeType vector outline synthesis as fallback for single-file fonts), replacing faux double-draw bold and underlined emphasis. Copy any `.ttf` or `.otf` font family into `ux0:data/NovelReader/fonts/` to select it directly in **Settings → Typeface** (companion Regular/Bold/Italic files are grouped automatically by family name).
+- **Text justification, first-line indent & paragraph spacing**: Configure **Text alignment** (`Left`, `Justified`), **Paragraph indent** (`Off`, `Small`, `Medium`), and **Paragraph spacing** (`Tight`, `Normal`, `Relaxed`) with a live two-paragraph styled preview in Settings.
+- **TXT auto-chapter detection**: Structured `.txt` novels (`Chapter 1`, `Prologue`, `Part I`, `第1章`, `제1화`, etc.) automatically split into chapters with a full Chapters TOC, `L/R` chapter navigation, bold accented chapter headings, fast per-chapter reflow, and seamless migration of existing TXT saves and bookmarks.
 
 ## What's new in 0.9.1
 
@@ -102,7 +108,7 @@ Open **Library → Add Book → Online novels**, then choose a source. Use **Squ
 | Sidebar screens | L/R switches Home, Library, Bookmarks, Settings, and About |
 | Library | Left/Right moves across rows, Up/Down moves by row, Cross opens details or Add Book, Square searches, Triangle sorts or filters, and Circle clears an active search or returns Home |
 | Reader | Left/Right turns pages; Up/Down moves by line; Cross opens Chapters; Square toggles a bookmark; Triangle opens Quick-HUD; Select jumps to the newest bookmark |
-| Reader shoulders | L/R changes EPUB/online chapters; for TXT, turns pages |
+| Reader shoulders | L/R changes chapters in EPUB, online, and multi-chapter TXT books; for single-chapter TXT, turns pages |
 | Reader controls | Start opens Reading controls; Circle saves and returns to the originating collection |
 | Settings | Up/Down selects; Left/Right adjusts; Cross applies; Circle cancels; Select resets the preview |
 | Popup menus | Up/Down selects; Cross confirms; Circle goes back/closes; Start closes the menu stack |
@@ -121,7 +127,7 @@ for viewer, online, import, and gesture mappings. Rear touch is not used.
 | Downloaded web novels | App-generated `.nvr` index plus its chapter cache; up to 20,000 chapter entries per novel |
 | Illustrations and covers | PNG and JPEG; image bytes and dimensions are bounded before decoding |
 
-EPUB rendering supports chapter order/navigation, headings, emphasis, paragraphs, and inline images. It does not implement full publisher CSS layout, embedded fonts, or text flowing around images. PDF, encrypted EPUB chapter content, and TXT chapter detection are not supported. Glyph availability depends on the bundled, optional user, and firmware fonts. See [language coverage and custom fallback fonts](assets/fonts/README.md). Menus and offline narration remain English; Arabic shaping, bidirectional layout, and complex-script shaping are not implemented.
+EPUB rendering supports chapter order/navigation, headings, emphasis, paragraphs, and inline images. It does not implement full publisher CSS layout, embedded fonts, or text flowing around images. PDF and encrypted EPUB chapter content are not supported. Structured TXT files automatically detect common English, CJK, and Korean chapter headings. Glyph availability depends on the bundled, optional user, and firmware fonts. See [language coverage and custom fallback fonts](assets/fonts/README.md). Menus and offline narration remain English; Arabic shaping, bidirectional layout, and complex-script shaping are not implemented.
 
 ## Building from source
 
@@ -138,7 +144,7 @@ cmake -S . -B build/vita -DCMAKE_BUILD_TYPE=Release -DNOVELREADER_PROFILE=OFF -D
 cmake --build build/vita -j2
 ```
 
-The package is **`build/vita/NovelReader.vpk`**, with title ID **`NVRD00001`** and package version **`00.91`**. The build checks LiveArea artwork and Vita thread linkage before packaging.
+The package is **`build/vita/NovelReader.vpk`**, with title ID **`NVRD00001`** and package version **`00.92`**. The build checks LiveArea artwork and Vita thread linkage before packaging.
 
 Portable tests require a desktop C/C++ toolchain, CMake, and zlib development files:
 

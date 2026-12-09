@@ -620,6 +620,19 @@ namespace reader
                 line(0, 8, -3, 4);
                 line(-3, 4, 0, -3);
             }
+            else if (kind == Icon::AlignJustify)
+            {
+                for (int i = 0; i < 4; ++i)
+                    line(-11, -8 + i * 5.5f, 11, -8 + i * 5.5f);
+            }
+            else if (kind == Icon::Indent)
+            {
+                line(-11, -8, -6, -8);
+                line(-3, -8, 11, -8);
+                line(-11, -2.5f, 11, -2.5f);
+                line(-11, 3, 11, 3);
+                line(-11, 8.5f, 4, 8.5f);
+            }
             else
             {
                 line(-8, -12, 4, -12);

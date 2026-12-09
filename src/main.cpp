@@ -233,6 +233,7 @@ namespace
             sort_ = static_cast<reader::LibrarySort>(settings_.library_sort);
             filter_ = static_cast<reader::LibraryFilter>(settings_.library_filter);
             immersive_ = settings_.immersive != 0;
+            sync_custom_font();
             previous_settings_ = settings_;
             query_system_params();
             refresh_status(sceKernelGetProcessTimeWide());
@@ -1395,7 +1396,7 @@ namespace
             }
             else
             {
-                if ((publication_.epub || publication_.online) && (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)))
+                if ((publication_.epub || publication_.online || publication_.chapters.size() > 1) && (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)))
                 {
                     if (((pressed & SCE_CTRL_RTRIGGER) && chapter_ + 1 < publication_.chapters.size()) ||
                         ((pressed & SCE_CTRL_LTRIGGER) && chapter_ > 0))
@@ -1922,26 +1923,73 @@ namespace
                 setting_first_ = setting_row_ - reader::ui::settings_visible + 1;
             setting_first_ = std::max(0, std::min(max_first, setting_first_));
         }
+        int typeface_index() const
+        {
+            if (settings_.reading_font == reader::reading_font_custom)
+            {
+                const auto &custom = fonts_.custom_fonts();
+                for (std::size_t i = 0; i < custom.size(); ++i)
+                    if (custom[i].name == settings_.custom_font)
+                        return 3 + static_cast<int>(i);
+                return 0;
+            }
+            return std::max(0, std::min(2, settings_.reading_font));
+        }
+        int typeface_count() const
+        {
+            return 3 + static_cast<int>(fonts_.custom_fonts().size());
+        }
+        void sync_custom_font()
+        {
+            if (settings_.reading_font == reader::reading_font_custom)
+            {
+                if (!fonts_.select_custom_font(settings_.custom_font))
+                {
+                    settings_.reading_font = 0;
+                    settings_.custom_font.clear();
+                }
+            }
+        }
         void adjust_setting(int row, int delta)
         {
             if (row < 0 || row >= reader::ui::settings_count)
                 return;
+            if (row == 0)
+            {
+                const int next = std::max(0, std::min(typeface_count() - 1, typeface_index() + delta));
+                if (next < 3)
+                {
+                    settings_.reading_font = next;
+                    settings_.custom_font.clear();
+                }
+                else
+                {
+                    settings_.reading_font = reader::reading_font_custom;
+                    settings_.custom_font = fonts_.custom_fonts()[static_cast<std::size_t>(next - 3)].name;
+                    sync_custom_font();
+                }
+                return;
+            }
             if (row == 1)
             {
                 set_font_step(settings_.font * 2 + settings_.font_half_step + delta);
                 return;
             }
-            int *value = row == 0 ? &settings_.reading_font : row == 2 ? &settings_.spacing
-                                                          : row == 3   ? &settings_.theme
-                                                          : row == 4   ? &settings_.page_effect
-                                                          : row == 5   ? &settings_.margin
-                                                          : row == 6   ? &settings_.status_bar
-                                                          : row == 7   ? &settings_.confirm_button
-                                                          : row == 8   ? &settings_.rear_touch
-                                                          : row == 9   ? &settings_.night_dimmer
-                                                                       : &settings_.blue_light_warmth;
+            int *value = row == 2 ? &settings_.spacing
+                         : row == 3 ? &settings_.theme
+                         : row == 4 ? &settings_.page_effect
+                         : row == 5 ? &settings_.margin
+                         : row == 6 ? &settings_.status_bar
+                         : row == 7 ? &settings_.confirm_button
+                         : row == 8 ? &settings_.rear_touch
+                         : row == 9 ? &settings_.night_dimmer
+                         : row == 10 ? &settings_.blue_light_warmth
+                         : row == 11 ? &settings_.text_align
+                         : row == 12 ? &settings_.paragraph_indent
+                                     : &settings_.paragraph_spacing;
             const int max_value = row == 3 ? reader::page_theme_count - 1 : row == 9 ? reader::night_dimmer_max
                                                                         : row == 10  ? reader::blue_light_warmth_max
+                                                                        : row == 11  ? 1
                                                                                      : 2;
             *value = std::max(0, std::min(max_value, *value + delta));
         }
@@ -1955,6 +2003,7 @@ namespace
         {
             settings_ = previous_settings_;
             immersive_ = settings_.immersive != 0;
+            sync_custom_font();
         }
         void finish_settings(bool apply)
         {
@@ -2258,15 +2307,20 @@ namespace
         {
             bool applied = true;
             immersive_ = settings_.immersive != 0;
+            sync_custom_font();
             if (!lines_.empty())
             {
                 const auto offset = lines_[top_].offset;
                 try
                 {
                     if (settings_.reading_font != previous_settings_.reading_font ||
+                        settings_.custom_font != previous_settings_.custom_font ||
                         settings_.font != previous_settings_.font || settings_.font_half_step != previous_settings_.font_half_step ||
                         settings_.margin != previous_settings_.margin || settings_.spacing != previous_settings_.spacing ||
-                        settings_.immersive != previous_settings_.immersive)
+                        settings_.immersive != previous_settings_.immersive ||
+                        settings_.text_align != previous_settings_.text_align ||
+                        settings_.paragraph_indent != previous_settings_.paragraph_indent ||
+                        settings_.paragraph_spacing != previous_settings_.paragraph_spacing)
                         reflow(offset);
                 }
                 catch (const std::exception &)
@@ -2480,9 +2534,16 @@ namespace
             reader::Publication publication;
             reader::Book book;
             std::string error;
-            if (reader::open_publication(path, publication, error) && mark.chapter < publication.chapters.size() &&
-                reader::load_chapter(publication, mark.chapter, book, error))
-                return bookmark_quote(book, mark.offset, fallback);
+            if (reader::open_publication(path, publication, error))
+            {
+                reader::Progress tmp{};
+                tmp.chapter = mark.chapter;
+                tmp.offset = mark.offset;
+                reader::migrate_txt_progress(publication, tmp);
+                if (tmp.chapter < publication.chapters.size() &&
+                    reader::load_chapter(publication, tmp.chapter, book, error))
+                    return bookmark_quote(book, tmp.offset, fallback);
+            }
             return fallback;
         }
         void warm_bookmark_previews()
@@ -5324,8 +5385,22 @@ namespace
         int reading_width() const { return 960 - 2 * reading_left(); }
         reader::FontRole reading_font() const
         {
+            if (settings_.reading_font == reader::reading_font_custom && !fonts_.active_custom_font().empty())
+                return reader::FontRole::Custom;
             return settings_.reading_font == 0 ? reader::FontRole::Serif : settings_.reading_font == 1 ? reader::FontRole::Sans
                                                                                                        : reader::FontRole::System;
+        }
+        reader::LayoutOptions layout_options() const
+        {
+            reader::LayoutOptions opts;
+            opts.justify = settings_.text_align == 1;
+            opts.first_line_indent = settings_.paragraph_indent == 1
+                                         ? static_cast<int>(std::lround(reading_pixels() * 1.2f))
+                                         : settings_.paragraph_indent == 2
+                                               ? static_cast<int>(std::lround(reading_pixels() * 2.0f))
+                                               : 0;
+            opts.paragraph_spacing = settings_.paragraph_spacing;
+            return opts;
         }
         int line_height() const { return static_cast<int>(std::lround(reading_pixels() * (1.2f + settings_.spacing * 0.3f))); }
 
@@ -5742,6 +5817,7 @@ namespace
             publication_ = std::move(candidate);
             active_filename_ = filename;
             progress_ = reader::load_progress(reader::progress_path(progress_directory, filename));
+            reader::migrate_txt_progress(publication_, progress_);
             chapter_ = std::min(progress_.chapter, publication_.chapters.size() - 1);
             contents_selected_ = chapter_;
             contents_sections_ = false;
@@ -5803,6 +5879,7 @@ namespace
                     return;
                 }
                 progress_ = reader::load_progress(reader::progress_path(progress_directory, entries_[entry_index].filename));
+                reader::migrate_txt_progress(publication_, progress_);
                 if (progress_.chapter >= publication_.chapters.size())
                 {
                     progress_.chapter = 0;
@@ -5965,7 +6042,7 @@ namespace
                     offset = anchor->second;
                 }
                 auto layout = reader::layout_book(candidate, reading_width(), reading_area().height, line_height(),
-                                                  fonts_.line_measure(reading_font(), reading_pixels()), loading.layout_work());
+                                                  fonts_.line_measure(reading_font(), reading_pixels()), loading.layout_work(), layout_options());
                 const auto position = at_end ? layout.pages.back() : reader::block_at_offset(layout.blocks, offset);
                 if (publication_.chapters[index].title == "Chapter " + std::to_string(index + 1))
                     publication_.chapters[index].title = candidate.title;
@@ -5990,7 +6067,7 @@ namespace
         void reflow(std::size_t offset)
         {
             auto layout = reader::layout_book(book_, reading_width(), reading_area().height, line_height(),
-                                              fonts_.line_measure(reading_font(), reading_pixels()));
+                                              fonts_.line_measure(reading_font(), reading_pixels()), nullptr, layout_options());
             lines_ = std::move(layout.blocks);
             pages_ = std::move(layout.pages);
             page_units_ = reader::page_reading_units(book_.text, lines_, pages_);
@@ -6407,21 +6484,44 @@ namespace
             }
         }
 
-        void draw_line(const reader::LayoutBlock &line, int y, int shift = 0) const
+        static reader::FontStyle font_style_for(unsigned style)
         {
+            const bool italic = (style & reader::Emphasis) != 0;
+            const bool bold = (style & reader::Strong) != 0;
+            if (bold && italic)
+                return reader::FontStyle::BoldItalic;
+            if (bold)
+                return reader::FontStyle::Bold;
+            if (italic)
+                return reader::FontStyle::Italic;
+            return reader::FontStyle::Regular;
+        }
+
+        void draw_styled_line(const reader::LayoutBlock &line, const std::vector<reader::StyleSpan> &styles,
+                              int left_x, int max_width, int y, int shift,
+                              unsigned text_color, unsigned heading_color) const
+        {
+            const auto role = reading_font();
+            const unsigned pixels = reading_pixels();
+            struct StyledRun
+            {
+                std::string text;
+                unsigned color;
+                reader::FontStyle fstyle;
+            };
+            std::vector<StyledRun> runs;
             std::size_t at = 0;
-            int x = reading_left() + shift;
-            auto span = std::lower_bound(book_.styles.begin(), book_.styles.end(), line.offset,
+            auto span = std::lower_bound(styles.begin(), styles.end(), line.offset,
                                          [](const reader::StyleSpan &value, std::size_t offset)
                                          { return value.end <= offset; });
             while (at < line.text.size())
             {
                 const auto absolute = line.offset + at;
-                while (span != book_.styles.end() && span->end <= absolute)
+                while (span != styles.end() && span->end <= absolute)
                     ++span;
                 unsigned style = reader::Plain;
                 auto end = line.text.size();
-                if (span != book_.styles.end())
+                if (span != styles.end())
                 {
                     if (span->begin <= absolute)
                     {
@@ -6431,21 +6531,73 @@ namespace
                     else
                         end = std::min(end, span->begin - line.offset);
                 }
-                const auto run = line.text.substr(at, end - at);
-                const auto color = style & reader::Heading ? palette().accent : palette().text;
-                const auto role = reading_font();
-                fonts_.draw(role, reading_pixels(), x, y, color, run);
-                if (style & reader::Strong)
-                    fonts_.draw(role, reading_pixels(), x + 1, y, color, run);
-                if ((style & reader::Emphasis) || end < line.text.size())
-                {
-                    const auto width = fonts_.width(role, reading_pixels(), run);
-                    if (style & reader::Emphasis)
-                        vita2d_draw_rectangle(x, y + 3, width, 1, color);
-                    x += width;
-                }
+                runs.push_back({line.text.substr(at, end - at),
+                                (style & reader::Heading) ? heading_color : text_color,
+                                font_style_for(style)});
                 at = end;
             }
+            int x = left_x + line.indent + shift;
+            int space_count = 0;
+            if (line.justify)
+            {
+                for (char c : line.text)
+                    if (c == ' ')
+                        ++space_count;
+            }
+            int slack = 0;
+            if (line.justify && space_count > 0)
+            {
+                int natural_width = 0;
+                for (const auto &run : runs)
+                    natural_width += fonts_.width(role, pixels, run.text, run.fstyle);
+                const int avail = std::max(1, max_width - line.indent);
+                const int diff = avail - natural_width;
+                if (diff > 0 && diff <= avail * 35 / 100)
+                    slack = diff;
+            }
+            if (slack > 0)
+            {
+                const int base_extra = slack / space_count;
+                const int rem = slack % space_count;
+                int space_idx = 0;
+                for (const auto &run : runs)
+                {
+                    std::size_t pos = 0;
+                    while (pos < run.text.size())
+                    {
+                        if (run.text[pos] == ' ')
+                        {
+                            const int sw = fonts_.width(role, pixels, " ", run.fstyle);
+                            x += sw + base_extra + (space_idx < rem ? 1 : 0);
+                            ++space_idx;
+                            ++pos;
+                        }
+                        else
+                        {
+                            const auto next_sp = run.text.find(' ', pos);
+                            const auto seg_end = next_sp == std::string::npos ? run.text.size() : next_sp;
+                            const auto word = run.text.substr(pos, seg_end - pos);
+                            fonts_.draw(role, pixels, x, y, run.color, word, run.fstyle);
+                            x += fonts_.width(role, pixels, word, run.fstyle);
+                            pos = seg_end;
+                        }
+                    }
+                }
+                return;
+            }
+            for (std::size_t i = 0; i < runs.size(); ++i)
+            {
+                const auto &run = runs[i];
+                fonts_.draw(role, pixels, x, y, run.color, run.text, run.fstyle);
+                if (i + 1 < runs.size())
+                    x += fonts_.width(role, pixels, run.text, run.fstyle);
+            }
+        }
+
+        void draw_line(const reader::LayoutBlock &line, int y, int shift = 0) const
+        {
+            draw_styled_line(line, book_.styles, reading_left(), reading_width(), y, shift,
+                             palette().text, palette().accent);
         }
 
         void draw_contents() const
@@ -6558,21 +6710,34 @@ namespace
             const char *rear_touches[] = {"Off", "Page turns", "Reversed"};
             const char *dimmer_labels[] = {"Off", "15%", "30%", "45%", "60%", "75%"};
             const char *warmth_labels[] = {"Off", "Warm", "Amber", "Deep"};
+            const char *align_labels[] = {"Left", "Justified"};
+            const char *indent_labels[] = {"Off", "Small", "Medium"};
+            const char *para_space_labels[] = {"Tight", "Normal", "Relaxed"};
             const char *labels[] = {"Typeface", "Font size", "Line spacing", "Page theme", "Page effect", "Margins",
-                                    "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter"};
-            const char *help[] = {"Choose the typeface used for reading.", "Adjust the reading text size.",
+                                    "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
+                                    "Text alignment", "Paragraph indent", "Paragraph spacing"};
+            const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                                   "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                                   "Change the page-turn animation.", "Adjust the space on either side of the page.",
                                   "Show clock, battery, and Wi-Fi status in the top bar.",
                                   "Match Vita system confirm button or override (applies on save).",
                                   "Tap left or right rear touchpad zones to turn pages.",
                                   "Software screen dimmer for comfortable low-light reading.",
-                                  "Apply a warm amber tint to reduce blue light at night."};
-            const std::string values[] = {names[settings_.reading_font], std::to_string(reading_pixels()) + " px", spacing[settings_.spacing],
+                                  "Apply a warm amber tint to reduce blue light at night.",
+                                  "Align text to the left edge or justify both margins.",
+                                  "Indent the first line of each paragraph.",
+                                  "Adjust vertical spacing between paragraphs."};
+            const int tf_idx = typeface_index();
+            const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
+                                                         : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
+            const std::string values[] = {typeface_name, std::to_string(reading_pixels()) + " px", spacing[settings_.spacing],
                                           themes[settings_.theme], effects[settings_.page_effect], margins[settings_.margin],
                                           status_bars[settings_.status_bar], confirms[settings_.confirm_button], rear_touches[settings_.rear_touch],
                                           dimmer_labels[std::max(0, std::min(reader::night_dimmer_max, settings_.night_dimmer))],
-                                          warmth_labels[std::max(0, std::min(reader::blue_light_warmth_max, settings_.blue_light_warmth))]};
+                                          warmth_labels[std::max(0, std::min(reader::blue_light_warmth_max, settings_.blue_light_warmth))],
+                                          align_labels[std::max(0, std::min(1, settings_.text_align))],
+                                          indent_labels[std::max(0, std::min(2, settings_.paragraph_indent))],
+                                          para_space_labels[std::max(0, std::min(2, settings_.paragraph_spacing))]};
             rounded(232, 78, 400, 358, mix(surface, border, 0.42f), 12);
             rounded(233, 79, 398, 356, surface, 11);
             const int last = std::min(reader::ui::settings_count, setting_first_ + reader::ui::settings_visible);
@@ -6603,10 +6768,13 @@ namespace
                                                             : i == 8   ? Icon::Touch
                                                             : i == 9   ? Icon::Sun
                                                             : i == 10  ? Icon::Warmth
+                                                            : i == 11  ? Icon::AlignJustify
+                                                            : i == 12  ? Icon::Indent
+                                                            : i == 13  ? Icon::AlignJustify
                                                                        : Icon::Settings;
                     icon(row_icon, 256, box.y + 35, tint, 0.72f);
                 }
-                text(278, box.y + 22, tint, 0.78f, labels[i], 180);
+                text(278, box.y + 22, tint, 0.78f, labels[i], 192);
                 if (i == 1 || i == 2 || i == 9)
                 {
                     const auto track = reader::ui::settings_slider(i, setting_first_);
@@ -6623,15 +6791,20 @@ namespace
                 }
                 else
                 {
-                    const int value = i == 0 ? settings_.reading_font : i == 3 ? settings_.theme
-                                                                    : i == 4   ? settings_.page_effect
-                                                                    : i == 5   ? settings_.margin
-                                                                    : i == 6   ? settings_.status_bar
-                                                                    : i == 7   ? settings_.confirm_button
-                                                                    : i == 8   ? settings_.rear_touch
-                                                                               : settings_.blue_light_warmth;
-                    const int max_value = i == 3 ? reader::page_theme_count - 1 : i == 10 ? reader::blue_light_warmth_max
-                                                                                          : 2;
+                    const int value = i == 0 ? tf_idx : i == 3 ? settings_.theme
+                                                    : i == 4   ? settings_.page_effect
+                                                    : i == 5   ? settings_.margin
+                                                    : i == 6   ? settings_.status_bar
+                                                    : i == 7   ? settings_.confirm_button
+                                                    : i == 8   ? settings_.rear_touch
+                                                    : i == 10  ? settings_.blue_light_warmth
+                                                    : i == 11  ? settings_.text_align
+                                                    : i == 12  ? settings_.paragraph_indent
+                                                               : settings_.paragraph_spacing;
+                    const int max_value = i == 0 ? typeface_count() - 1 : i == 3 ? reader::page_theme_count - 1
+                                                                      : i == 10  ? reader::blue_light_warmth_max
+                                                                      : i == 11  ? 1
+                                                                                 : 2;
                     const auto chevron = [&](int cx, int direction, unsigned color)
                     {
                         const int cy = box.y + 43;
@@ -6644,8 +6817,9 @@ namespace
                     chevron(424, -1, value > 0 ? tint : mix(surface, border, 0.7f));
                     chevron(604, 1, value < max_value ? tint : mix(surface, border, 0.7f));
                     const unsigned pixels = 20;
-                    const auto width = fonts_.width(reader::FontRole::Interface, pixels, values[i]);
-                    fonts_.draw(reader::FontRole::Interface, pixels, 514 - width / 2, box.y + 50, palette().text, values[i]);
+                    const std::string display_val = fit(values[i], 0.76f, 156, reader::FontRole::Interface);
+                    const auto width = fonts_.width(reader::FontRole::Interface, pixels, display_val);
+                    fonts_.draw(reader::FontRole::Interface, pixels, 514 - width / 2, box.y + 50, palette().text, display_val);
                 }
             }
             if (reader::ui::settings_count > reader::ui::settings_visible)
@@ -6661,19 +6835,27 @@ namespace
             text(656, 99, palette().muted, 0.78f, "Reading preview", 280);
             rounded(656, 114, 280, 312, mix(paper.background, paper.muted, 0.3f), 10);
             rounded(657, 115, 278, 310, paper.background, 9);
-            const std::string sample = "A quiet evening. The next adventure awaits beyond the familiar path. Every story begins with a single page.";
+            reader::Book sample;
+            sample.text = "A quiet evening. The next adventure awaits beyond the familiar path.\n\nEvery story begins with a single page.";
+            sample.styles = {{0, 16, reader::Strong}, {21, 35, reader::Emphasis}};
             const int inset = 12 + 8 * settings_.margin;
-            const auto rows = ui_wrap(sample, 280 - 2 * inset, reading_pixels(), reading_font());
+            const int preview_width = 280 - 2 * inset;
+            auto preview_opts = layout_options();
+            preview_opts.first_line_indent = std::min(preview_opts.first_line_indent, preview_width / 4);
+            const auto preview_layout = reader::layout_book(sample, preview_width, 272, line_height(),
+                                                            fonts_.line_measure(reading_font(), reading_pixels()),
+                                                            nullptr, preview_opts);
             const int top = 134, bottom = 406;
             vita2d_enable_clipping();
             vita2d_set_clip_rectangle(656 + inset, top, 936 - inset, bottom);
-            int y = top + reading_pixels();
-            for (const auto &row : rows)
+            int y = top;
+            for (const auto &block : preview_layout.blocks)
             {
-                if (y > bottom)
+                if (y + reading_pixels() > bottom)
                     break;
-                fonts_.draw(reading_font(), reading_pixels(), 656 + inset, y, paper.text, row.text);
-                y += line_height();
+                if (!block.text.empty())
+                    draw_styled_line(block, sample.styles, 656 + inset, preview_width, y + reading_pixels(), 0, paper.text, paper.accent);
+                y += block.height;
             }
             vita2d_disable_clipping();
             text(232, 456, palette().text, 0.78f, help[setting_row_], 400);

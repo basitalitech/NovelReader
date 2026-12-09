@@ -250,7 +250,7 @@ int main()
             check(settings.reading_font == 0 && settings.font == 2 && settings.library_sort == 2 && settings.library_filter == 1,
                   "Legacy preferences did not migrate to Literata");
             write(settings_path, "NRS3\n1 1 0 0 0 99\n");
-            check(reader::load_settings(settings_path).reading_font == 2, "Reading font not bounded");
+            check(reader::load_settings(settings_path).reading_font == reader::reading_font_custom, "Reading font not bounded");
             check(reader::load_settings(settings_path).immersive == 1, "Legacy settings lost the immersive default");
             write(settings_path, "NRS4\n1 1 0 0 0 0 -99\n");
             check(reader::load_settings(settings_path).immersive == 0, "Negative reading-view preference was not bounded");
@@ -301,8 +301,78 @@ int main()
                   "v0.9.1 dimmer/warmth settings did not round-trip");
             write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 99 -5\n");
             reloaded = reader::load_settings(settings_path);
-            check(reloaded.night_dimmer == reader::night_dimmer_max && reloaded.blue_light_warmth == 0,
-                  "v0.9.1 dimmer/warmth settings were not clamped");
+            check(reloaded.night_dimmer == reader::night_dimmer_max && reloaded.blue_light_warmth == 0 &&
+                      reloaded.text_align == 0 && reloaded.paragraph_indent == 0 &&
+                      reloaded.paragraph_spacing == 1 && reloaded.custom_font.empty(),
+                  "v0.9.1 dimmer/warmth settings were not clamped or did not default v0.9.2 typography");
+
+            // v0.9.2 settings round-trip and clamping for typography & custom font.
+            settings.reading_font = reader::reading_font_custom;
+            settings.text_align = 1;
+            settings.paragraph_indent = 2;
+            settings.paragraph_spacing = 0;
+            settings.custom_font = "Bookerly Serif";
+            check(reader::save_settings(settings_path, settings), "Could not save v0.9.2 settings");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.reading_font == reader::reading_font_custom && reloaded.text_align == 1 &&
+                      reloaded.paragraph_indent == 2 && reloaded.paragraph_spacing == 0 &&
+                      reloaded.custom_font == "Bookerly Serif",
+                  "v0.9.2 typography settings did not round-trip");
+
+            // TXT auto-chapter detection: English, CJK, Korean, front matter, TOC filtering, prose guard.
+            {
+                const std::string novel =
+                    "Title Page\nBy an Author\nPublished in 2026.\n\n"
+                    "Prologue\n\n"
+                    "Before the journey began, the lanterns flickered over the quiet harbor.\n\n"
+                    "Chapter 1: The Departure\n\n"
+                    "Chapter 2 was not yet written in the ledger, so she walked onward.\n"
+                    "Prologue was never her favorite part of any chronicle.\n\n"
+                    "Chapter 2 - Crossing\n\n"
+                    "The wind rose steadily across the ridge as twilight settled.\n\n"
+                    "Part II: Return\n\n"
+                    "Years passed before the bells rang again across the valley.\n\n"
+                    "Epilogue\n\n"
+                    "At last the book closed on a peaceful morning.\n";
+                const auto chapters = reader::detect_txt_chapters(novel, "story.txt");
+                check(chapters.size() == 6 && chapters[0].title == "Opening" &&
+                          chapters[1].title == "Prologue" &&
+                          chapters[2].title == "Chapter 1: The Departure" &&
+                          chapters[3].title == "Chapter 2 - Crossing" &&
+                          chapters[4].title == "Part II: Return" &&
+                          chapters[5].title == "Epilogue",
+                      "English TXT auto-chapter detection missed headings or matched prose false positives");
+
+                // Legacy TXT progress migration from {chapter: 0, offset: global_offset}.
+                reader::Publication pub;
+                pub.path = "story.txt";
+                pub.chapters = chapters;
+                reader::Progress legacy{};
+                legacy.chapter = 0;
+                legacy.offset = chapters[3].begin + 25;
+                legacy.has_bookmark = true;
+                legacy.bookmark_chapter = 0;
+                legacy.bookmark = chapters[4].begin + 10;
+                check(reader::migrate_txt_progress(pub, legacy), "Legacy TXT progress did not migrate");
+                check(legacy.chapter == 3 && legacy.offset == 25 &&
+                          legacy.bookmark_chapter == 4 && legacy.bookmark == 10,
+                      "Legacy TXT progress/bookmark migrated to wrong chapter or offset");
+                check(!reader::migrate_txt_progress(pub, legacy), "Already-migrated TXT progress should not migrate twice");
+
+                // CJK headings + TOC cluster rejection.
+                const std::string cjk_novel =
+                    "\xe7\xac\xac""1\xe7\xab\xa0 \xe5\xa7\x8b\xe3\x81\xbe\xe3\x82\x8a\n"
+                    "\xe7\xac\xac""2\xe7\xab\xa0 \xe6\x97\x85\xe7\xab\x8b\xe3\x81\xa1\n\n"
+                    "\xe7\xac\xac""1\xe7\xab\xa0 \xe5\xa7\x8b\xe3\x81\xbe\xe3\x82\x8a\n\n"
+                    "\xe9\x9d\x99\xe3\x81\x8b\xe3\x81\xaa\xe5\xa4\x9c\xe3\x81\xab\xe6\x98\x9f\xe3\x81\x8c\xe8\xbc\x9d\xe3\x81\x84\xe3\x81\x9f\xe3\x80\x82\xe7\x89\xa9\xe8\xaa\x9e\xe3\x81\x8c\xe5\xa7\x8b\xe3\x81\xbe\xe3\x82\x8b\xe3\x80\x82\n\n"
+                    "\xe7\xac\xac""2\xe7\xab\xa0 \xe6\x97\x85\xe7\xab\x8b\xe3\x81\xa1\n\n"
+                    "\xe6\x9c\x9d\xe9\x9c\xa7\xe3\x81\xae\xe4\xb8\xad\xe3\x82\x92\xe6\xad\xa9\xe3\x81\x8d\xe5\x87\xba\xe3\x81\x97\xe3\x81\x9f\xe3\x80\x82\xe6\x96\xb0\xe3\x81\x97\xe3\x81\x84\xe9\x81\x93\xe3\x81\x8c\xe7\xb6\x9a\xe3\x81\x8f\xe3\x80\x82\n";
+                const auto cjk_chapters = reader::detect_txt_chapters(cjk_novel, "cjk.txt");
+                check(cjk_chapters.size() == 3 && cjk_chapters[0].title == "Opening" &&
+                          cjk_chapters[1].title.find("\xe7\xac\xac""1\xe7\xab\xa0") == 0 &&
+                          cjk_chapters[2].title.find("\xe7\xac\xac""2\xe7\xab\xa0") == 0,
+                      "CJK TXT auto-chapter detection did not skip TOC cluster or detect chapters");
+            }
 
             // Reading time estimation: English, CJK, and formatting edge cases.
             {

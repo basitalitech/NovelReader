@@ -65,23 +65,29 @@ namespace reader
     struct Chapter
     {
         std::string title, path;
+        std::size_t begin = 0, end = 0; // Non-zero end denotes a byte slice of Publication::txt_content.
+        bool heading_first_line = false;
     };
     struct EpubDirectory;
     struct Publication
     {
         std::string title, author, path;
         bool epub = false;
-        std::vector<Chapter> chapters; // OPF spine order; chapter contents load on demand.
+        std::vector<Chapter> chapters; // OPF spine order (or detected TXT chapters); chapter contents load on demand.
         std::string cover_path;
         bool online = false;
         std::vector<ContentsEntry> contents = {};
         std::shared_ptr<const EpubDirectory> epub_directory;
+        std::shared_ptr<const std::string> txt_content;
     };
 
     struct Line
     {
         std::size_t offset;
         std::string text;
+        int indent = 0;
+        bool justify = false;
+        bool paragraph_end = false;
     };
 
     constexpr std::size_t no_illustration = static_cast<std::size_t>(-1);
@@ -93,6 +99,14 @@ namespace reader
         std::size_t illustration = no_illustration;
         int image_width = 0, image_height = 0;
         bool standalone = false;
+        int indent = 0;
+        bool justify = false;
+    };
+    struct LayoutOptions
+    {
+        bool justify = false;
+        int first_line_indent = 0;  // Horizontal pixels for first line of eligible paragraphs.
+        int paragraph_spacing = 1;  // 0 = Tight, 1 = Normal, 2 = Relaxed.
     };
     struct ChapterLayout
     {
@@ -127,6 +141,7 @@ namespace reader
     constexpr int page_theme_count = 5;
     constexpr int night_dimmer_max = 5;      // 0 = Off, 1..5 = 15%..75% darkness.
     constexpr int blue_light_warmth_max = 3; // 0 = Off, 1 = Warm, 2 = Amber, 3 = Deep.
+    constexpr int reading_font_custom = 3;   // 0 = Literata, 1 = Atkinson, 2 = Vita system, 3 = Custom.
     constexpr int default_reading_wpm = 230;
 
     struct Settings
@@ -136,7 +151,7 @@ namespace reader
         int theme = 0;   // Night, paper, sepia, OLED, OLED night.
         int library_sort = 0;
         int library_filter = 0;
-        int reading_font = 0;  // Literata, Atkinson Hyperlegible Next, Vita system.
+        int reading_font = 0;  // Literata, Atkinson Hyperlegible Next, Vita system, Custom.
         int immersive = 0;     // Show the reading chrome by default; immersive remains optional.
         int speech_rate = 175; // Offline narration, words per minute (100–350).
         int page_effect = static_cast<int>(PageEffect::PageCurl);
@@ -148,6 +163,10 @@ namespace reader
         int rear_touch = static_cast<int>(RearTouchMode::Off);
         int night_dimmer = 0;
         int blue_light_warmth = 0;
+        int text_align = 0;        // 0 = Left, 1 = Justified.
+        int paragraph_indent = 0;  // 0 = Off, 1 = Small, 2 = Medium.
+        int paragraph_spacing = 1; // 0 = Tight, 1 = Normal, 2 = Relaxed.
+        std::string custom_font = {};
     };
 
     struct BookmarkPosition
@@ -250,9 +269,9 @@ namespace reader
 
     namespace perf { struct LayoutWork; }
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const Measure &measure,
-                              perf::LayoutWork *work = nullptr);
+                              perf::LayoutWork *work = nullptr, const LayoutOptions &options = {});
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const LineMeasure &measure,
-                              perf::LayoutWork *work = nullptr);
+                              perf::LayoutWork *work = nullptr, const LayoutOptions &options = {});
     std::size_t layout_page_end(const std::vector<LayoutBlock> &blocks, std::size_t start, int page_height);
     std::size_t block_at_offset(const std::vector<LayoutBlock> &blocks, std::size_t offset);
     std::size_t previous_page_start(const std::vector<std::size_t> &pages, std::size_t start);
@@ -269,10 +288,16 @@ namespace reader
     bool open_publication(const std::string &path, Publication &publication, std::string &error);
     bool load_chapter(const Publication &publication, std::size_t index, Book &chapter, std::string &error,
                       bool probe_illustrations = false);
+    std::vector<Chapter> detect_txt_chapters(const std::string &text, const std::string &path);
+    bool migrate_txt_progress(const Publication &publication, Progress &progress);
     std::string title_from_filename(const std::string &name);
     bool load_book(const std::string &path, Book &book, std::string &error);
-    std::vector<Line> wrap_text(const std::string &text, int width, const Measure &measure);
-    std::vector<Line> wrap_text(const std::string &text, int width, const LineMeasure &measure);
+    std::vector<Line> wrap_text(const std::string &text, int width, const Measure &measure,
+                                const LayoutOptions &options = {}, const std::vector<StyleSpan> *styles = nullptr,
+                                std::size_t base_offset = 0);
+    std::vector<Line> wrap_text(const std::string &text, int width, const LineMeasure &measure,
+                                const LayoutOptions &options = {}, const std::vector<StyleSpan> *styles = nullptr,
+                                std::size_t base_offset = 0);
     std::size_t line_at_offset(const std::vector<Line> &lines, std::size_t offset);
     std::string progress_path(const std::string &directory, const std::string &filename);
     Progress load_progress(const std::string &path);
