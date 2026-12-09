@@ -12,7 +12,7 @@
 #include <thread>
 #include <unordered_set>
 
-namespace
+namespace novelreader
 {
     class FileBrowser
     {

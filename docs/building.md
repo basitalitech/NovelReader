@@ -109,7 +109,8 @@ explains per-file configuration.
 
 | Area | Purpose |
 | --- | --- |
-| [src/main.cpp](../src/main.cpp) | Native screens, input dispatch, lifecycle, and resource caches |
+| [src/main.cpp](../src/main.cpp) | PS Vita entrypoint, SDK/power callback init, and hardware input loop |
+| [src/app/](../src/app/app_state.hpp) | Modular frontend: `app_state.hpp`, `app_core.cpp`, `reader_view.cpp`, `library_view.cpp`, `online_views.cpp`, `dialogs.cpp` |
 | [include](../include) | Reader, online, speech, controls, and UI interfaces |
 | [src/epub.cpp](../src/epub.cpp), [src/reader.cpp](../src/reader.cpp), [src/layout.cpp](../src/layout.cpp) | Publication loading, text/persistence, and pagination |
 | [src/online_service.cpp](../src/online_service.cpp), [assets/sources](../assets/sources) | Network worker and packaged Lua adapters |

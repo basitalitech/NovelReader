@@ -1,0 +1,2026 @@
+#include "app/app_state.hpp"
+
+namespace novelreader
+{
+    const std::string root = "ux0:data/NovelReader";
+    const std::string books_directory = root + "/books";
+    const std::string progress_directory = root + "/progress";
+    const std::string thumbnails_directory = root + "/thumbnails";
+    const std::string settings_path = root + "/settings.txt";
+    const std::string library_path = root + "/library.txt";
+
+    const Palette palettes[5] = {
+        {rgb(23, 23, 25), rgb(41, 38, 46), rgb(239, 234, 225),
+         rgb(190, 183, 195), rgb(180, 125, 239)},
+        {rgb(245, 245, 241), rgb(226, 232, 229), rgb(30, 40, 43),
+         rgb(84, 97, 100), rgb(22, 109, 87)},
+        {rgb(239, 226, 199), rgb(224, 207, 174), rgb(64, 49, 33),
+         rgb(113, 90, 61), rgb(115, 66, 36)},
+        {rgb(0, 0, 0), rgb(12, 12, 15), rgb(235, 235, 235),
+         rgb(164, 164, 174), rgb(180, 125, 239)},
+        {rgb(0, 0, 0), rgb(12, 10, 8), rgb(174, 149, 117),
+         rgb(123, 105, 83), rgb(168, 119, 76)}};
+    const Palette menu_palette = {reader::visual::background, reader::visual::surface,
+                                  reader::visual::text, reader::visual::muted, reader::visual::accent};
+
+    App::App(vita2d_pgf *font, reader::speech::Player::AudioFactory audio,
+                 reader::online::Fetch transport, std::uint64_t launched_at)
+        : fonts_(font), speech_(std::move(audio)),
+          online_("app0:", books_directory + "/Online", std::move(transport)),
+          settings_(reader::load_settings(settings_path))
+    {
+#ifdef NOVELREADER_PROFILE
+        startup_started_ = launched_at ? launched_at : reader::perf::now();
+#else
+        (void)launched_at;
+#endif
+        sort_ = static_cast<reader::LibrarySort>(settings_.library_sort);
+        filter_ = static_cast<reader::LibraryFilter>(settings_.library_filter);
+        immersive_ = settings_.immersive != 0;
+        sync_custom_font();
+        previous_settings_ = settings_;
+        query_system_params();
+        refresh_status(sceKernelGetProcessTimeWide());
+        {
+            const reader::perf::Scope timing(reader::perf::Event::Resources);
+            backdrop_.reset(vita2d_load_PNG_file("app0:/sce_sys/pic0.png"));
+            logo_.reset(vita2d_load_PNG_file("app0:/ui/logo.png"));
+        }
+        draw_startup(0.15f, "Loading library");
+        if (!reader::load_library(library_path, library_books_))
+        {
+            SceIoStat state{};
+            library_writable_ = sceIoGetstat(library_path.c_str(), &state) < 0;
+        }
+        draw_startup(0.25f, "Reading book metadata");
+        scan({}, false, true);
+        prepare_startup_views();
+        draw_startup(1.f, "Ready");
+        if (!fonts_.complete())
+            message_ = "Some bundled fonts are unavailable. Using the system font as fallback.";
+    }
+    App::~App()
+    {
+        speech_.stop();
+        online_.cancel();
+        library_assets_.stop();
+        if (ime_active_)
+        {
+            sceImeDialogAbort();
+            sceImeDialogTerm();
+        }
+        release_image();
+#if defined(NOVELREADER_PROFILE) && !defined(NOVELREADER_FRONTEND_TESTS)
+        if (auto *log = std::fopen((root + "/performance.csv").c_str(), "w"))
+        {
+            reader::perf::dump(log);
+            std::fclose(log);
+        }
+#endif
+    }
+    void App::draw()
+    {
+        draw_frame();
+        redraw_ = false;
+        {
+            const reader::perf::Duration timing(pending_reader_load_.frame_time(reader::perf::FrameStage::Present, screen_ == Screen::Reader));
+            present();
+        }
+        if (screen_ == Screen::Reader)
+            pending_reader_load_.presented();
+        else
+            pending_reader_load_ = {};
+#ifdef NOVELREADER_PROFILE
+        record_view_timing();
+        reader::perf::sample_heap();
+#endif
+        schedule_library_assets();
+    }
+    void App::draw_loading()
+    {
+        draw();
+        // The operation will still change screen/content or report an error.
+        redraw_ = true;
+    }
+    void App::draw_startup(float fraction, const std::string &status) const
+    {
+        using namespace reader::visual;
+        vita2d_set_clear_color(background);
+        vita2d_start_drawing();
+        vita2d_clear_screen();
+        if (backdrop_)
+            vita2d_draw_texture_scale(backdrop_.get(), 0, 0,
+                                      960.f / vita2d_texture_get_width(backdrop_.get()), 544.f / vita2d_texture_get_height(backdrop_.get()));
+        else
+            gradient(0, 0, 960, 544, background, surface);
+        vita2d_draw_rectangle(0, 0, 960, 544, 0x30000000u);
+        draw_logo(480, 184, 104, 0xffffffffu);
+        const auto centered = [&](const std::string &value, unsigned pixels, int baseline, unsigned tint)
+        {
+            const auto role = reader::FontRole::Heading;
+            fonts_.draw(role, pixels, 480 - fonts_.width(role, pixels, value) / 2, baseline, tint, value);
+        };
+        centered("NovelReader", 40, 283, 0xffffffffu);
+        centered("by basitalitech", 22, 321, reader::visual::text);
+        progress(320, 365, 320, fraction, 8);
+        centered(status, 20, 407, reader::visual::text);
+        vita2d_end_drawing();
+        vita2d_swap_buffers();
+        vita2d_wait_rendering_done();
+        fonts_.finish_frame();
+    }
+    void App::prepare_startup_views()
+    {
+        draw_startup(0.65f, "Preparing screen resources");
+        std::unique_ptr<vita2d_texture, TextureDeleter> target(
+            vita2d_create_empty_texture_rendertarget(960, 544, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8));
+        const auto saved_filter = filter_;
+        const auto saved_selected = selected_;
+        const auto saved_scroll = library_scroll_;
+        const auto saved_sidebar = sidebar_focus_;
+        auto saved_focus = std::move(focus_memory_);
+        std::vector<std::size_t> saved_order;
+        if (filter_ != reader::LibraryFilter::All)
+        {
+            saved_order = reader::library_order(entries_, sort_, reader::LibraryFilter::All);
+            saved_order.swap(order_);
+            filter_ = reader::LibraryFilter::All;
+        }
+        selected_ = 0;
+        library_scroll_ = library_scroll_drawn_ = 0;
+        const Screen screens[] = {Screen::Library, Screen::Bookmarks, Screen::Settings, Screen::About, Screen::Home};
+        const char *stages[] = {"Preparing library covers", "Preparing bookmark passages",
+                                "Preparing reader settings", "Preparing About", "Preparing Home"};
+        for (std::size_t i = 0; i < 5; ++i)
+        {
+            draw_startup(0.65f + 0.065f * i, stages[i]);
+            screen_ = screens[i];
+            nav_active_ = nav_selected_ = i == 4 ? 0 : static_cast<int>(i) + 1;
+            if (screen_ == Screen::Library)
+                for (auto item = library_first(); item < library_end(); ++item)
+                    warm_cached_cover(entries_[order_[item]]);
+            if (screen_ == Screen::Bookmarks)
+                warm_bookmark_previews();
+            if (screen_ == Screen::Home)
+            {
+                const auto recent = reader::ui::recent_book(entries_);
+                if (recent < entries_.size())
+                    warm_cached_cover(entries_[recent]);
+            }
+            if (target)
+            {
+                draw_frame(target.get());
+                vita2d_wait_rendering_done();
+                fonts_.finish_frame();
+            }
+        }
+        if (filter_ != saved_filter)
+            order_.swap(saved_order);
+        filter_ = saved_filter;
+        selected_ = saved_selected;
+        library_scroll_ = library_scroll_drawn_ = saved_scroll;
+        sidebar_focus_ = saved_sidebar;
+        focus_memory_ = std::move(saved_focus);
+    }
+    bool App::needs_redraw()
+    {
+        tick_browser();
+        if (auto asset = library_assets_.poll())
+        {
+            if (asset->kind != LibraryAsset::Kind::CacheOnly && !asset->discarded)
+            {
+                if (asset->revision == library_assets_revision_)
+                    apply_library_asset(std::move(*asset));
+                redraw_ = true;
+            }
+            if (!redraw_)
+                schedule_library_assets();
+        }
+        const auto now = sceKernelGetProcessTimeWide();
+        tick_power(now);
+        if (!status_polled_ || now >= status_next_poll_)
+            refresh_status(now);
+        if (library_scroll_started_)
+        {
+            const auto elapsed = now >= library_scroll_started_ ? now - library_scroll_started_ : 0;
+            const auto fraction = std::min(1.0f, elapsed / 160000.0f);
+            const auto remaining = 1.0f - fraction;
+            library_scroll_drawn_ = library_scroll_ + static_cast<int>(std::lround((library_scroll_from_ - library_scroll_) * remaining * remaining * remaining));
+            if (fraction == 1.0f || screen_ != Screen::Library || importing_)
+            {
+                library_scroll_started_ = 0;
+                library_scroll_drawn_ = library_scroll_;
+            }
+            redraw_ = true;
+        }
+        if (inspection_hint_until_ && now >= inspection_hint_until_)
+        {
+            inspection_hint_until_ = 0;
+            redraw_ = true;
+        }
+        if (scroll_until_ && (now >= scroll_until_ || screen_ != Screen::Reader))
+        {
+            scroll_until_ = 0;
+            redraw_ = true;
+        }
+        if (bars_until_ && (now >= bars_until_ || screen_ != Screen::Reader))
+        {
+            bars_until_ = 0;
+            redraw_ = true;
+        }
+        if (page_turn_until_ && (now >= page_turn_until_ || screen_ != Screen::Reader || !menu_.empty() || feedback_active()))
+        {
+            page_turn_until_ = 0;
+            page_drag_settle_ = false;
+            redraw_ = true;
+        }
+        if (pressed_until_ && now >= pressed_until_)
+        {
+            pressed_until_ = 0;
+            redraw_ = true;
+        }
+        if (notice_until_ && message_ == notice_ && now >= notice_until_)
+        {
+            message_.clear();
+            notice_until_ = 0;
+            redraw_ = true;
+        }
+        // System dialogs require regular common-dialog updates even without input.
+        return redraw_ || ime_active_ || page_turn_until_ || scroll_until_ || bars_until_;
+    }
+    void App::step_frame()
+    {
+        // Keep ticking timers, animations, and background workers, then
+        // present a clean framebuffer every VBlank so kernel display hooks
+        // (such as PSVshell.skprx) continue rendering even while they mask
+        // controller inputs from the app.
+        needs_redraw();
+        draw();
+    }
+    void App::draw_frame(vita2d_texture *target)
+    {
+        const reader::perf::Scope frame(reader::perf::Event::FrameWork);
+        tick_speech();
+        const reader::perf::Duration timing(pending_reader_load_.frame_time(reader::perf::FrameStage::Draw, !target && screen_ == Screen::Reader));
+        if (message_ == notice_ && sceKernelGetProcessTimeWide() >= notice_until_)
+            message_.clear();
+        if (screen_ == Screen::Reader)
+            sync_inline_images();
+        normalize_focus();
+        if (screen_ == Screen::Novel || screen_ == Screen::OnlineChapters || screen_ == Screen::Contents)
+            update_cover();
+        const auto &color = palette();
+        vita2d_set_clear_color(color.background);
+        if (target)
+            vita2d_start_drawing_advanced(target, 0);
+        else
+            vita2d_start_drawing();
+        vita2d_clear_screen();
+        if (screen_ != Screen::Reader && screen_ != Screen::Image)
+            draw_background();
+        if (has_sidebar())
+            draw_sidebar();
+        if (screen_ == Screen::Home)
+            draw_home();
+        else if (screen_ == Screen::Bookmarks)
+            draw_bookmarks();
+        else if (screen_ == Screen::About)
+            draw_about();
+        else if (is_online_screen())
+            draw_online();
+        else if (screen_ == Screen::Library)
+            draw_library();
+        else if (screen_ == Screen::Book)
+            draw_book();
+        else if (screen_ == Screen::Reader)
+            draw_reader();
+        else if (screen_ == Screen::Contents)
+            draw_contents();
+        else if (screen_ == Screen::Illustrations)
+            draw_illustrations();
+        else if (screen_ == Screen::Image)
+            draw_image();
+        else
+            draw_settings();
+        interface_layer_ = true;
+        if (!inspecting_)
+        {
+            if (screen_ != Screen::Reader || !immersive_)
+                draw_chrome();
+            draw_status_strip();
+            draw_toolbar();
+        }
+        // Curl the captured sheet after composing the incoming page and its
+        // reading bars. Modal feedback remains above the turning sheet.
+        if (screen_ == Screen::Reader && settings_.page_effect == static_cast<int>(reader::PageEffect::PageCurl) &&
+            turn_page_ && menu_.empty() && !quick_hud_open_ && !feedback_active() && page_turn_remaining() > 0)
+            draw_page_curl(page_turn_remaining());
+        if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_)
+            draw_quick_hud();
+        draw_feedback();
+        if (!menu_.empty())
+            draw_menu();
+        draw_focus();
+        interface_layer_ = false;
+        if (screen_ == Screen::Reader && bars_until_ && turn_page_)
+        {
+            const auto alpha = static_cast<unsigned>(255 * animation_remaining(bars_until_, bars_duration));
+            vita2d_draw_texture_tint(turn_page_.get(), 0, 0, (alpha << 24) | 0x00ffffffu);
+        }
+        if (!target)
+            draw_night_overlay();
+        vita2d_end_drawing();
+        if (ime_active_)
+            vita2d_common_dialog_update();
+    }
+    void App::present()
+    {
+        const reader::perf::Scope timing(reader::perf::Event::FramePresent);
+        vita2d_swap_buffers();
+        vita2d_wait_rendering_done();
+        fonts_.finish_frame();
+    }
+    bool App::circle_confirm() const
+    {
+        const int mode = screen_ == Screen::Settings ? previous_settings_.confirm_button : settings_.confirm_button;
+        if (mode == static_cast<int>(reader::ConfirmButtonMode::Circle))
+            return true;
+        if (mode == static_cast<int>(reader::ConfirmButtonMode::Cross))
+            return false;
+        return system_circle_confirm_;
+    }
+    unsigned App::display_button(unsigned logical) const
+    {
+        return circle_confirm() ? reader::controls::swap_buttons(logical, SCE_CTRL_CROSS, SCE_CTRL_CIRCLE) : logical;
+    }
+    bool App::reader_surface_active() const
+    {
+        return screen_ == Screen::Reader && !inspecting_ && !quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_ && !ime_active_;
+    }
+    bool App::keep_awake_active() const
+    {
+        return speech_.status().state == reader::speech::State::Speaking ||
+               (online_busy_ && retry_request_.action == reader::online::Action::Download);
+    }
+    void App::tick_power(std::uint64_t now)
+    {
+        if (keep_awake_active())
+        {
+            if (!keep_awake_next_tick_ || now >= keep_awake_next_tick_)
+            {
+                sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+                keep_awake_next_tick_ = now + 1000000;
+            }
+        }
+        else
+        {
+            keep_awake_next_tick_ = 0;
+        }
+    }
+    void App::handle_power_event(unsigned flags)
+    {
+        const unsigned suspend_mask = SCE_POWER_CB_APP_SUSPEND | SCE_POWER_CB_SYSTEM_SUSPEND |
+                                      SCE_POWER_CB_LOW_BATTERY_SUSPEND | SCE_POWER_CB_THERMAL_SUSPEND;
+        const unsigned resume_mask = SCE_POWER_CB_APP_RESUME | SCE_POWER_CB_SYSTEM_RESUME |
+                                     SCE_POWER_CB_AFTER_SYSTEM_RESUME;
+        if (flags & suspend_mask)
+        {
+            finish_library_drag();
+            cancel_reader_drag();
+            quick_hud_drag_row_ = -1;
+            const auto status = speech_.status();
+            if (status.state == reader::speech::State::Speaking)
+            {
+                speech_.pause(true);
+                if (!lines_.empty() && status.playback_offset != reader::speech::unknown_playback_offset)
+                    top_ = reader::block_at_offset(lines_, status.playback_offset);
+            }
+            flush_quick_hud_settings();
+            save();
+        }
+        if (flags & resume_mask)
+        {
+            query_system_params();
+            status_next_poll_ = 0;
+            refresh_status(sceKernelGetProcessTimeWide());
+            page_turn_until_ = 0;
+            page_drag_settle_ = false;
+            scroll_until_ = 0;
+            bars_until_ = 0;
+            library_scroll_started_ = 0;
+            power_resumed_ = true;
+            redraw_ = true;
+        }
+    }
+    bool App::consume_power_resumed()
+    {
+        const bool resumed = power_resumed_;
+        power_resumed_ = false;
+        return resumed;
+    }
+    bool App::physical_input(unsigned raw_pressed)
+    {
+        const unsigned logical = circle_confirm() ? reader::controls::swap_buttons(raw_pressed, SCE_CTRL_CROSS, SCE_CTRL_CIRCLE) : raw_pressed;
+        return input(logical, true);
+    }
+    bool App::input(unsigned pressed, bool physical)
+    {
+        const reader::perf::InputTimer timing(input_started_, pressed != 0);
+        tick_browser();
+        if (browser_import_busy_)
+            return true;
+        if (pressed)
+        {
+            finish_library_drag();
+            cancel_reader_drag();
+            redraw_ = true;
+            page_turn_until_ = 0;
+            page_drag_settle_ = false;
+            bars_until_ = 0;
+            if (!(pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)))
+                scroll_until_ = 0;
+        }
+        const auto context = input_context();
+        tick_speech();
+        const bool keyboard_was_active = ime_active_;
+        tick_online();
+        tick_book_search();
+        if (keyboard_was_active)
+            return true; // Never reuse the keyboard's dismissing press.
+        if (ime_active_ || input_context() != context)
+            return true;
+        // One action per sample. Cancel wins even when confirm is also pressed.
+        if (physical)
+        {
+            for (const unsigned key : {SCE_CTRL_CIRCLE, SCE_CTRL_START, SCE_CTRL_CROSS,
+                                       SCE_CTRL_TRIANGLE, SCE_CTRL_SQUARE, SCE_CTRL_SELECT, SCE_CTRL_LTRIGGER, SCE_CTRL_RTRIGGER,
+                                       SCE_CTRL_LEFT, SCE_CTRL_RIGHT, SCE_CTRL_UP, SCE_CTRL_DOWN})
+                if (pressed & key)
+                {
+                    pressed = key;
+                    break;
+                }
+        }
+        // Active layers own all input, including START and contextual shortcuts.
+        if (online_busy_)
+        {
+            if (removal_busy_)
+                return true;
+            if (pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_CROSS))
+            {
+                pending_bookmark_ = false;
+                online_.cancel();
+                message_ = "Canceling...";
+            }
+            return true;
+        }
+        if (book_search_.pending())
+        {
+            if (pressed & SCE_CTRL_CIRCLE)
+                perform({"Cancel search", 0, Command::Dismiss});
+            return true;
+        }
+        if (feedback_active() && feedback_pages() > 1 && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)))
+            return perform({"", 0, pressed & SCE_CTRL_LEFT ? Command::FeedbackPrevious : Command::FeedbackNext});
+        if (physical && (!menu_.empty() || feedback_active()))
+        {
+            focus_input(pressed);
+            return focus_result_;
+        }
+        if (screen_ == Screen::Reader && quick_hud_open_)
+            return input_quick_hud(pressed);
+        if (physical && focus_input(pressed))
+            return focus_result_;
+        if (screen_ == Screen::Reader && inspecting_ && pressed)
+        {
+            const bool fit = pressed & (SCE_CTRL_TRIANGLE | SCE_CTRL_CIRCLE);
+            end_inspection();
+            if (fit)
+                return true;
+        }
+        if (pressed & SCE_CTRL_START)
+        {
+            show_more();
+            return true;
+        }
+        if (!menu_.empty())
+            return true;
+        if (physical && has_sidebar() && (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)))
+        {
+            const int step = pressed & SCE_CTRL_RTRIGGER ? 1 : reader::ui::sidebar_count - 1;
+            navigate((nav_active_ + step) % reader::ui::sidebar_count);
+            sidebar_focus_ = false;
+            normalize_focus();
+            return true;
+        }
+        if (screen_ == Screen::Reader && (pressed & SCE_CTRL_SQUARE))
+            return perform({"Bookmark", SCE_CTRL_SQUARE, Command::SaveBookmark});
+        if (screen_ == Screen::Reader && (pressed & SCE_CTRL_TRIANGLE))
+        {
+            open_quick_hud(0);
+            return true;
+        }
+        if ((pressed & SCE_CTRL_TRIANGLE) && screen_ == Screen::Library && !importing_)
+        {
+            show_sort();
+            return true;
+        }
+        if (screen_ == Screen::Home)
+        {
+            if (pressed & SCE_CTRL_LEFT)
+                sidebar_focus_ = true;
+
+            if (pressed & SCE_CTRL_CROSS)
+            {
+                if (reader::ui::recent_book(entries_) < entries_.size())
+                    resume_recent();
+                else
+                {
+                    navigate(1);
+                    sidebar_focus_ = false;
+                }
+            }
+            if (pressed & SCE_CTRL_CIRCLE)
+                sidebar_focus_ = true;
+            return true;
+        }
+        if (screen_ == Screen::Bookmarks)
+        {
+            const auto &marks = bookmarks();
+            if (pressed & SCE_CTRL_LEFT)
+                sidebar_focus_ = true;
+            if ((pressed & SCE_CTRL_UP) && bookmark_selected_)
+                --bookmark_selected_;
+            if ((pressed & SCE_CTRL_DOWN) && bookmark_selected_ + 1 < marks.size())
+                ++bookmark_selected_;
+            if (pressed & SCE_CTRL_CIRCLE)
+            {
+                screen_ = bookmarks_return_;
+                nav_active_ = nav_selected_ = bookmarks_nav_return_;
+                sidebar_focus_ = false;
+                return true;
+            }
+            if ((pressed & SCE_CTRL_CROSS) && bookmark_selected_ < marks.size())
+                open_bookmark(marks[bookmark_selected_]);
+            return true;
+        }
+        if (screen_ == Screen::About)
+        {
+            if (pressed & SCE_CTRL_LEFT)
+                sidebar_focus_ = true;
+            if ((pressed & SCE_CTRL_UP) && about_selected_ > 0)
+                --about_selected_;
+            if ((pressed & SCE_CTRL_DOWN) && about_selected_ < 2)
+                ++about_selected_;
+            if (pressed & SCE_CTRL_CROSS)
+                perform({"", 0, about_selected_ == 0 ? Command::CheckUpdates : about_selected_ == 1 ? Command::Credits
+                                                                                                    : Command::License});
+            if (pressed & SCE_CTRL_CIRCLE)
+                navigate(0);
+            return true;
+        }
+        if (screen_ == Screen::Book)
+        {
+            if (pressed & SCE_CTRL_CIRCLE)
+            {
+                screen_ = Screen::Library;
+                message_.clear();
+            }
+            else if (pressed & SCE_CTRL_CROSS)
+            {
+                open();
+                if (screen_ == Screen::Novel)
+                    resume_online();
+            }
+            return true;
+        }
+        if (is_online_screen())
+            return input_online(pressed);
+        if (screen_ == Screen::Library)
+            return input_library(pressed);
+        else if (screen_ == Screen::Reader)
+            return input_reader(pressed);
+        else if (screen_ == Screen::Contents)
+            return input_contents(pressed);
+        else if (screen_ == Screen::Illustrations)
+        {
+            if ((pressed & SCE_CTRL_UP) && illustration_selected_ > 0)
+                --illustration_selected_;
+            if ((pressed & SCE_CTRL_DOWN) && illustration_selected_ + 1 < book_.illustrations.size())
+                ++illustration_selected_;
+            if ((pressed & SCE_CTRL_LEFT) && !book_.illustrations.empty())
+                illustration_selected_ = illustration_selected_ > list_page ? illustration_selected_ - list_page : 0;
+            if ((pressed & SCE_CTRL_RIGHT) && !book_.illustrations.empty())
+                illustration_selected_ = std::min(illustration_selected_ + list_page, book_.illustrations.size() - 1);
+            if (pressed & SCE_CTRL_CIRCLE)
+            {
+                screen_ = Screen::Contents;
+                message_.clear();
+            }
+            if ((pressed & SCE_CTRL_CROSS) && !book_.illustrations.empty())
+                show_illustration(illustration_selected_, Screen::Illustrations);
+        }
+        else if (screen_ == Screen::Image)
+            return input_image(pressed);
+        else if (screen_ == Screen::Settings)
+        {
+            if (pressed & SCE_CTRL_SELECT)
+                perform({"Reset", 0, Command::ResetSettings});
+            if (pressed & SCE_CTRL_CIRCLE)
+                finish_settings(false);
+        }
+        return true;
+    }
+    std::uint64_t App::input_context() const
+    {
+        // Content identity plus exclusive input layer; no strings or allocation.
+        return folder_revision_ * 1024 + static_cast<unsigned>(screen_) * 64 + (importing_ ? 32 : 0) +
+               (quick_hud_open_ ? 16 : 0) + (!menu_.empty() ? 1 : 0) + (online_busy_ ? 2 : 0) +
+               (feedback_active() ? 4 : 0) + (ime_active_ ? 8 : 0);
+    }
+    unsigned App::repeatable_buttons() const
+    {
+        const unsigned directions = SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT;
+        return directions | ((!menu_.empty() || screen_ == Screen::Reader || screen_ == Screen::Image) ? SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER : 0);
+    }
+    unsigned App::navigation_sticks(unsigned left, unsigned right) const
+    {
+        if (reserve_image_sticks())
+            return 0;
+        const auto directions = left | right;
+        unsigned buttons = 0;
+        if (directions & reader::controls::Left)
+            buttons |= SCE_CTRL_LEFT;
+        if (directions & reader::controls::Right)
+            buttons |= SCE_CTRL_RIGHT;
+        if (directions & reader::controls::Up)
+            buttons |= SCE_CTRL_UP;
+        if (directions & reader::controls::Down)
+            buttons |= SCE_CTRL_DOWN;
+        return buttons;
+    }
+    bool App::can_drag_library() const
+    {
+        return screen_ == Screen::Library && !importing_ && !ime_active_ && menu_.empty() && !feedback_active() && !online_busy_;
+    }
+    bool App::gesture(const reader::controls::Gesture &gesture)
+    {
+        const reader::perf::InputTimer timing(input_started_, gesture.kind != reader::controls::GestureKind::None);
+        tick_browser();
+        if (browser_import_busy_)
+            return true;
+        using reader::controls::GestureKind;
+        if (gesture.kind == GestureKind::None || ime_active_)
+            return true;
+        if (gesture.kind == GestureKind::Cancel)
+        {
+            finish_library_drag();
+            cancel_reader_drag();
+            quick_hud_drag_row_ = -1;
+            return true;
+        }
+        if (inspecting_ && can_pan_image())
+        {
+            if (gesture.kind == GestureKind::Transform)
+                transform_image(gesture);
+            else if (gesture.kind == GestureKind::Tap)
+                end_inspection();
+            return true;
+        }
+        if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_)
+            return gesture_quick_hud(gesture);
+        if (gesture.kind == GestureKind::Drag || gesture.kind == GestureKind::Release)
+        {
+            if (can_drag_library())
+                drag_library(gesture);
+            else if (screen_ == Screen::Reader && menu_.empty() && !feedback_active() && !online_busy_)
+                reader_drag(gesture);
+            else
+                cancel_reader_drag();
+            return true;
+        }
+        page_turn_until_ = 0;
+        page_drag_settle_ = false;
+        bars_until_ = 0;
+        redraw_ = true;
+        const int x = static_cast<int>(gesture.x), y = static_cast<int>(gesture.y);
+        const int start_x = gesture.start_x < 0 ? x : static_cast<int>(gesture.start_x);
+        const int start_y = gesture.start_y < 0 ? y : static_cast<int>(gesture.start_y);
+        if (!menu_.empty())
+        {
+            // A modal owns the entire gesture, including dismissal. Never reuse
+            // an outside tap on the screen that becomes visible underneath it.
+            if (gesture.kind == GestureKind::Tap)
+            {
+                normalize_focus();
+                for (const auto &control : widgets())
+                    if (control.target.enabled && control.target.box.contains(x, y) && control.target.box.contains(start_x, start_y))
+                    {
+                        set_focus(control.target.id);
+                        return activate(control);
+                    }
+                const auto popup = menu_layout();
+                if (!menu_parents_.empty() && popup.back().contains(x, y) && popup.back().contains(start_x, start_y))
+                {
+                    back_menu();
+                    return true;
+                }
+                const auto actions = menu_toolbar();
+                for (std::size_t i = 0; i < actions.size(); ++i)
+                {
+                    const auto hit = footer_touch_rect(toolbar_rect(actions, i), actions[i]);
+                    if (hit.contains(x, y) && hit.contains(start_x, start_y))
+                    {
+                        if (actions[i].button == SCE_CTRL_CIRCLE)
+                            back_menu();
+                        else
+                            for (const auto &control : widgets())
+                                if (control.target.id == 2000 + static_cast<int>(menu_selected_) && control.target.enabled)
+                                    return activate(control);
+                        return true;
+                    }
+                }
+                if (!popup.box.contains(x, y) && !popup.box.contains(start_x, start_y))
+                    close_menu();
+            }
+            return true;
+        }
+        if (gesture.kind == GestureKind::Tap)
+        {
+            normalize_focus();
+            const auto controls = widgets();
+            for (const auto &control : controls)
+                if (control.target.enabled && control.target.box.contains(x, y) && control.target.box.contains(start_x, start_y))
+                {
+                    set_focus(control.target.id);
+                    if (control.kind == WidgetKind::Setting)
+                    {
+                        const int row = control.index;
+                        if (row == 1 || row == 2 || row == 9)
+                        {
+                            const auto track = reader::ui::settings_slider(row, setting_first_);
+                            if (track.contains(x, y))
+                            {
+                                const int steps = row == 1 ? 4 : row == 9 ? reader::night_dimmer_max
+                                                                          : 2;
+                                const int step = std::max(0, std::min(steps, static_cast<int>(std::lround(static_cast<float>(steps) * (x - track.x) / track.width))));
+                                if (row == 1)
+                                    set_font_step(step);
+                                else if (row == 2)
+                                    settings_.spacing = step;
+                                else
+                                    settings_.night_dimmer = step;
+                            }
+                        }
+                        else if (x >= 412)
+                            adjust_setting(row, x < 514 ? -1 : 1);
+                        return true;
+                    }
+                    return activate(control);
+                }
+            // The existing legend and sidebar also serve as touch controls;
+            // keep them out of the D-pad content focus graph.
+            if (!(screen_ == Screen::Reader && immersive_ && menu_.empty() && !feedback_active() && !online_busy_))
+            {
+                const auto actions = !menu_.empty() ? menu_toolbar() : toolbar();
+                for (std::size_t i = 0; i < actions.size(); ++i)
+                {
+                    auto box = !menu_.empty() ? reader::ui::toolbar_button(i, actions.size()) : toolbar_rect(actions, i);
+                    box = footer_touch_rect(box, actions[i]);
+                    if (box.contains(x, y) && box.contains(start_x, start_y) && actions[i].enabled)
+                    {
+                        if (actions[i].command == Command::Button)
+                            return input(actions[i].button);
+                        return perform(actions[i]);
+                    }
+                }
+            }
+            if (!menu_.empty() || feedback_active() || online_busy_)
+                return true;
+            if (has_sidebar())
+                for (int i = 0; i < reader::ui::sidebar_count; ++i)
+                {
+                    const auto box = reader::ui::sidebar_item(i);
+                    if (box.contains(x, y) && box.contains(start_x, start_y))
+                    {
+                        navigate(i);
+                        normalize_focus();
+                        return true;
+                    }
+                }
+            if (screen_ != Screen::Reader && screen_ != Screen::Image)
+                return true;
+        }
+        if (!menu_.empty())
+            return true;
+        if (feedback_active())
+            return true;
+        if (online_busy_)
+            return true;
+        if (gesture.kind == GestureKind::Tap && y >= reader::visual::hint_bar_top && !(screen_ == Screen::Reader && immersive_))
+            return true;
+        if (gesture.kind == GestureKind::Transform)
+        {
+            const reader::ui::Rect image_area{48, reader::ui::image_top, 864, reader::ui::image_height};
+            if (screen_ == Screen::Image && image_area.contains(start_x, start_y) && image_area.contains(x, y))
+                transform_image(gesture);
+            return true;
+        }
+        if (gesture.kind == GestureKind::Hold)
+        {
+            if (screen_ == Screen::Reader && x >= 48 && x < 912 && y >= reading_area().top &&
+                y < reading_area().top + reading_area().height &&
+                reader::ui::Rect{48, reading_area().top, 864, reading_area().height}.contains(start_x, start_y))
+                return perform({"Save bookmark", 0, Command::SaveBookmark});
+            return true;
+        }
+        if (gesture.kind == GestureKind::Swipe)
+        {
+            const int origin_x = gesture.start_x < 0 ? static_cast<int>(gesture.x - gesture.dx) : start_x;
+            const int origin_y = gesture.start_y < 0 ? static_cast<int>(gesture.y - gesture.dy) : start_y;
+            const int left = (screen_ == Screen::Contents || screen_ == Screen::OnlineChapters) ? 288 : has_sidebar()           ? 232
+                                                                                                    : screen_ == Screen::Reader ? 48
+                                                                                                                                : 24;
+            const int top = screen_ == Screen::Reader ? reading_area().top : screen_ == Screen::Settings                                                 ? 80
+                                                                         : (screen_ == Screen::Contents || screen_ == Screen::OnlineChapters)            ? 136
+                                                                         : (screen_ == Screen::Bookmarks || (screen_ == Screen::Library && !importing_)) ? 100
+                                                                                                                                                         : 144;
+            const int bottom = screen_ == Screen::Reader ? reading_area().top + reading_area().height : 480;
+            if (!reader::ui::Rect{left, top, 936 - left, bottom - top}.contains(origin_x, origin_y))
+                return true;
+            const bool horizontal = std::abs(gesture.dx) > std::abs(gesture.dy);
+            const bool forward = horizontal ? gesture.dx < 0 : gesture.dy < 0;
+            if (screen_ == Screen::Reader)
+            {
+                if (std::max(std::abs(gesture.dx), std::abs(gesture.dy)) < 1.5f * std::min(std::abs(gesture.dx), std::abs(gesture.dy)))
+                    return true;
+                if (horizontal)
+                    return input(forward ? SCE_CTRL_RIGHT : SCE_CTRL_LEFT);
+                const auto amount = static_cast<std::size_t>(std::max(1, std::min(6, static_cast<int>(std::abs(gesture.dy) / 40))));
+                step_reading(forward, amount);
+                message_.clear();
+                save();
+            }
+            else if (screen_ == Screen::Novel)
+            {
+                return input(forward ? SCE_CTRL_DOWN : SCE_CTRL_UP);
+            }
+            else if (screen_ == Screen::Settings)
+            {
+                if (horizontal)
+                {
+                    bool row_hit = false;
+                    const int last = std::min(reader::ui::settings_count, setting_first_ + reader::ui::settings_visible);
+                    for (int i = setting_first_; i < last; ++i)
+                        if (reader::ui::settings_row(i, setting_first_).contains(origin_x, origin_y))
+                        {
+                            set_focus(1000 + i);
+                            row_hit = true;
+                            break;
+                        }
+                    if (!row_hit)
+                        return true;
+                }
+                return input(horizontal ? (forward ? SCE_CTRL_RIGHT : SCE_CTRL_LEFT) : (forward ? SCE_CTRL_DOWN : SCE_CTRL_UP));
+            }
+            else if (screen_ == Screen::Library && !importing_)
+            {
+                if (!horizontal)
+                    move_library_row(forward);
+            }
+            else if (screen_ == Screen::Library && importing_)
+            {
+                if (!order_.empty())
+                {
+                    const auto amount = static_cast<std::size_t>(std::max(1, static_cast<int>(std::abs(horizontal ? gesture.dx : gesture.dy) / 80)));
+                    set_item(forward ? std::min(selected_ + amount, order_.size() - 1) : selected_ > amount ? selected_ - amount
+                                                                                                            : 0);
+                    focus_memory_[focus_key()] = 1000 + selected_;
+                }
+            }
+            else if (screen_ == Screen::Contents || screen_ == Screen::Illustrations ||
+                     screen_ == Screen::Catalog || screen_ == Screen::OnlineChapters || screen_ == Screen::Sources || screen_ == Screen::Bookmarks)
+            {
+                turn_collection_page(forward);
+            }
+            return true;
+        }
+        if (gesture.kind != GestureKind::Tap)
+            return true;
+        if (screen_ == Screen::Reader)
+        {
+            const auto area = reading_area();
+            if (!immersive_ && y < area.top && start_y < area.top)
+            {
+                show_more();
+                return true;
+            }
+            if (!immersive_ && reader::ui::reader_progress_strip().contains(x, y) &&
+                reader::ui::reader_progress_strip().contains(start_x, start_y))
+            {
+                open_quick_hud(0);
+                return true;
+            }
+            const reader::ui::Rect body{48, area.top, 864, area.height};
+            if (!body.contains(x, y) || !body.contains(start_x, start_y))
+                return true;
+            int block_y = area.top;
+            for (auto at = top_; at < visible_end(); ++at)
+            {
+                const auto &block = lines_[at];
+                if (block.illustration != reader::no_illustration && y >= block_y && y < block_y + block.height &&
+                    (!block.image_width || std::abs(x - 480) <= block.image_width / 2))
+                {
+                    if (start_y < block_y || start_y >= block_y + block.height || (block.image_width && std::abs(start_x - 480) > block.image_width / 2))
+                        return true;
+                    show_illustration(block.illustration, Screen::Reader);
+                    return true;
+                }
+                block_y += block.height;
+            }
+            const auto zone = [](int px)
+            { return px < 320 ? 0 : px < 640 ? 1
+                                             : 2; };
+            if (zone(x) != zone(start_x))
+                return true;
+            if (x >= 320 && x < 640)
+            {
+                toggle_immersive();
+                return true;
+            }
+            return input(x < 320 ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT);
+        }
+        if (screen_ == Screen::Image)
+        {
+            const reader::ui::Rect body{48, reader::ui::image_top, 864, reader::ui::image_height};
+            if (body.contains(x, y) && body.contains(start_x, start_y))
+            {
+                auto zoom = gesture;
+                zoom.scale = zoom_ > 1 ? 1 / zoom_ : 2;
+                transform_image(zoom);
+            }
+            return true;
+        }
+        return true;
+    }
+    bool App::has_sidebar() const
+    {
+        return screen_ == Screen::Home || (screen_ == Screen::Library && !importing_) ||
+               screen_ == Screen::Bookmarks || screen_ == Screen::Settings || screen_ == Screen::About;
+    }
+    void App::navigate(int destination)
+    {
+        finish_library_drag();
+        if (screen_ == Screen::Library && destination != 1)
+            library_assets_.discard_queued_covers();
+        const reader::perf::Scope timing(reader::perf::Event::Navigation);
+#ifdef NOVELREADER_PROFILE
+        if (destination == 1 && !library_first_presented_)
+            library_started_ = input_started_ ? input_started_ : reader::perf::now();
+#endif
+        redraw_ = true;
+        const auto origin = screen_;
+        const int origin_nav = nav_active_;
+        if (origin == Screen::Settings && destination == 3)
+            return;
+        if (screen_ == Screen::Library && !importing_)
+            library_views_[nav_active_] = {selected_filename(), library_query_, filter_, library_search_active_};
+        if (screen_ == Screen::Settings)
+            cancel_settings();
+        save();
+        if (destination != 3)
+            clear_reading();
+        release_image();
+        message_.clear();
+        nav_selected_ = nav_active_ = destination;
+        if (importing_)
+        {
+            browser_.cancel();
+            browser_loading_ = false;
+            importing_ = false;
+            relink_filename_.clear();
+            scan();
+        }
+        if (destination == 0)
+            screen_ = Screen::Home;
+        else if (destination == 1)
+        {
+            screen_ = Screen::Library;
+            const auto view = library_views_.find(destination);
+            library_query_ = view == library_views_.end() ? "" : view->second.query;
+            library_search_active_ = view != library_views_.end() && view->second.search_active;
+            filter_ = view == library_views_.end() ? reader::LibraryFilter::All : view->second.filter;
+            selected_ = 0;
+            const auto keep = view == library_views_.end() ? "" : view->second.filename;
+            if (collection_dirty_)
+                scan(keep);
+            else
+                ensure_library_order(keep);
+            update_cover();
+            save_library_preferences();
+        }
+        else if (destination == 2)
+        {
+            screen_ = Screen::Bookmarks;
+            bookmarks_return_ = Screen::Home;
+            bookmarks_nav_return_ = 0;
+            bookmark_selected_ = 0;
+        }
+        else if (destination == 3)
+        {
+            previous_settings_ = settings_;
+            settings_return_ = origin == Screen::Settings ? Screen::Home : origin;
+            settings_nav_return_ = origin_nav;
+            settings_sidebar_return_ = true;
+            setting_row_ = 0;
+            setting_first_ = 0;
+            screen_ = Screen::Settings;
+        }
+        else
+            screen_ = Screen::About;
+        ++folder_revision_;
+    }
+#ifdef NOVELREADER_PROFILE
+    void App::record_view_timing()
+    {
+        const auto now = reader::perf::now();
+        if (screen_ == Screen::Home && startup_started_)
+        {
+            reader::perf::record(reader::perf::Event::StartupHome, now - startup_started_);
+            startup_started_ = 0;
+        }
+        if (screen_ != Screen::Library || importing_)
+        {
+            library_started_ = 0;
+            return;
+        }
+        if (!library_started_)
+            return;
+        if (!library_first_presented_)
+        {
+            reader::perf::record(reader::perf::Event::FirstLibrary, now - library_started_);
+            library_first_presented_ = true;
+        }
+        for (auto i = library_first(); i < library_end(); ++i)
+        {
+            const auto &item = entries_[order_[i]];
+            if (!item.cover_path.empty() && std::none_of(covers_.begin(), covers_.end(), [&](const CoverTexture &cover)
+                                                         { return cover.key == item.path; }))
+                return;
+        }
+        reader::perf::record(reader::perf::Event::FirstLibraryCovers, now - library_started_);
+        library_started_ = 0;
+    }
+#endif
+    void App::draw_background() const
+    {
+        const int top = has_sidebar() ? 0 : 44;
+        reader::visual::gradient(0, top, 960, 544 - top, rgb(22, 20, 31), rgb(32, 27, 46));
+        if (screen_ == Screen::Home && backdrop_)
+        {
+            vita2d_draw_texture_scale(backdrop_.get(), 0, 0, 960.f / vita2d_texture_get_width(backdrop_.get()), 544.f / vita2d_texture_get_height(backdrop_.get()));
+        }
+    }
+    void App::draw_sidebar() const
+    {
+        using namespace reader::visual;
+        vita2d_draw_rectangle(0, 0, 208, hint_bar_top, rgb(24, 21, 32));
+        vita2d_draw_line(207, 0, 207, hint_bar_top, rgb(47, 39, 62));
+        this->text(16, 40, palette().text, 0.92f, "NovelReader", 176, reader::FontRole::Heading);
+        const char *names[] = {"Home", "Library", "Bookmarks", "Settings", "About"};
+        const Icon icons[] = {Icon::Home, Icon::Library, Icon::Bookmark, Icon::Settings, Icon::Info};
+        for (int i = 0; i < reader::ui::sidebar_count; ++i)
+        {
+            const auto box = reader::ui::sidebar_item(i);
+            const auto memory = focus_memory_.find(focus_key());
+            const bool focused = memory != focus_memory_.end() && memory->second == 100 + i && menu_.empty() && !feedback_active();
+            if (i == nav_active_ || focused)
+                reader::visual::button(box.x, box.y, box.width, box.height,
+                                       focused ? ButtonState::Focused : ButtonState::Normal);
+            icon(icons[i], 42, box.y + 28, reader::visual::text, 0.85f);
+            this->text(70, box.y + 36, palette().text, 0.92f, names[i], 120);
+        }
+    }
+    void App::query_system_params()
+    {
+        int enter_button = SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
+        if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, &enter_button) >= 0)
+            system_circle_confirm_ = enter_button == SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+        int time_format = SCE_SYSTEM_PARAM_TIME_FORMAT_24HR;
+        if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_TIME_FORMAT, &time_format) >= 0)
+            system_time_24h_ = time_format != SCE_SYSTEM_PARAM_TIME_FORMAT_12HR;
+    }
+    void App::refresh_status(std::uint64_t now)
+    {
+        StatusSnapshot next = status_;
+        SceDateTime local{};
+        if (sceRtcGetCurrentClockLocalTime(&local) >= 0)
+        {
+            next.has_time = true;
+            next.hour = local.hour;
+            next.minute = local.minute;
+        }
+        const int battery = scePowerGetBatteryLifePercent();
+        next.battery_percent = battery >= 0 ? std::min(100, battery) : -1;
+        next.charging = next.battery_percent >= 0 && scePowerIsBatteryCharging() != 0;
+        next.wifi_state = online_.connection_state();
+        if (!status_polled_ || next.has_time != status_.has_time || next.hour != status_.hour ||
+            next.minute != status_.minute || next.battery_percent != status_.battery_percent ||
+            next.charging != status_.charging || next.wifi_state != status_.wifi_state)
+        {
+            status_ = next;
+            if (status_polled_)
+                redraw_ = true;
+        }
+        status_polled_ = true;
+        status_next_poll_ = now + 1000000;
+    }
+    std::string App::format_clock() const
+    {
+        if (!status_.has_time)
+            return {};
+        char buffer[16]{};
+        if (system_time_24h_)
+        {
+            std::snprintf(buffer, sizeof(buffer), "%02u:%02u",
+                          static_cast<unsigned>(status_.hour % 24),
+                          static_cast<unsigned>(status_.minute % 60));
+        }
+        else
+        {
+            const unsigned hour24 = status_.hour % 24;
+            const unsigned hour12 = hour24 % 12 ? hour24 % 12 : 12;
+            std::snprintf(buffer, sizeof(buffer), "%u:%02u %s",
+                          hour12, static_cast<unsigned>(status_.minute % 60),
+                          hour24 >= 12 ? "PM" : "AM");
+        }
+        return buffer;
+    }
+    void App::draw_status_strip() const
+    {
+        if (settings_.status_bar == static_cast<int>(reader::StatusBarMode::Off))
+            return;
+        const bool immersive_reader = screen_ == Screen::Reader && immersive_;
+        if (immersive_reader && settings_.status_bar != static_cast<int>(reader::StatusBarMode::Always))
+            return;
+        const std::string clock_text = format_clock();
+        const bool show_battery = status_.battery_percent >= 0;
+        const bool show_wifi = status_.wifi_state >= 0;
+        if (clock_text.empty() && !show_battery && !show_wifi)
+            return;
+        const unsigned pixels = 18;
+        const int clock_w = clock_text.empty() ? 0 : fonts_.width(reader::FontRole::Interface, pixels, clock_text);
+        const std::string batt_text = show_battery ? std::to_string(status_.battery_percent) + "%" : std::string();
+        const int batt_w = show_battery ? fonts_.width(reader::FontRole::Interface, pixels, batt_text) : 0;
+        int total_w = clock_w;
+        if (show_battery)
+            total_w += (total_w ? 10 : 0) + batt_w + 6 + 24;
+        if (show_wifi)
+            total_w += (total_w ? 10 : 0) + 18;
+        const auto strip = reader::ui::status_strip();
+        const int right = has_sidebar() ? 936 : strip.x + strip.width;
+        const int center_y = strip.y + strip.height / 2;
+        const int baseline = center_y + 6;
+        const unsigned tone = immersive_reader ? palette().muted : reader::visual::muted;
+        const unsigned text_tone = immersive_reader ? palette().muted : reader::visual::text;
+        if (immersive_reader)
+        {
+            const int pad_x = 10;
+            const unsigned pill = (palette().panel & 0x00ffffffu) | 0xb8000000u;
+            reader::visual::rounded(right - total_w - pad_x, strip.y, total_w + pad_x * 2, strip.height, pill, 10);
+        }
+        int cursor = right;
+        if (!clock_text.empty())
+        {
+            cursor -= clock_w;
+            fonts_.draw(reader::FontRole::Interface, pixels, cursor, baseline, text_tone, clock_text);
+        }
+        if (show_battery)
+        {
+            if (!clock_text.empty())
+                cursor -= 10;
+            cursor -= batt_w;
+            fonts_.draw(reader::FontRole::Interface, pixels, cursor, baseline, tone, batt_text);
+            cursor -= 6 + 24;
+            reader::visual::battery_icon(cursor, center_y, status_.battery_percent, status_.charging, tone);
+        }
+        if (show_wifi)
+        {
+            if (!clock_text.empty() || show_battery)
+                cursor -= 10;
+            cursor -= 18;
+            reader::visual::wifi_icon(cursor, center_y, status_.wifi_state == 3, tone);
+        }
+    }
+    void App::draw_chrome() const
+    {
+        if (has_sidebar())
+            return;
+        using namespace reader::visual;
+        gradient(0, 0, 960, 44, rgb(40, 35, 51), rgb(29, 26, 38));
+        this->text(16, 31, palette().text, 0.92f, "NovelReader", 202, reader::FontRole::Heading);
+        if (screen_ == Screen::Reader)
+        {
+            const auto title = fit(publication_.title, 0.96f, 520, reader::FontRole::Interface);
+            const int width = fonts_.width(reader::FontRole::Interface, 25, title);
+            this->text(480 - width / 2, 31, palette().text, 0.96f, title, 520, reader::FontRole::Interface);
+        }
+        vita2d_draw_line(0, 43, 960, 43, rgb(60, 50, 73));
+    }
+    void App::draw_home() const
+    {
+        using namespace reader::visual;
+        this->text(232, 64, palette().text, 1.3f, "Welcome Back", 664, reader::FontRole::Heading);
+        this->text(232, 96, palette().muted, 0.85f, "Pick up your story where you left off.", 664);
+        const auto box = reader::ui::home_continue();
+        reading_card(box.x, box.y, box.width, box.height);
+        const auto recent = reader::ui::recent_book(entries_);
+        icon(Icon::PlayCircle, box.x + 28, box.y + 30, reader::visual::text, 0.9f);
+        this->text(box.x + 54, box.y + 38, palette().text, 0.92f, recent < entries_.size() ? "Continue Reading" : "Browse Library", box.width - 74, reader::FontRole::Heading);
+        if (recent < entries_.size())
+        {
+            const auto &item = entries_[recent];
+            draw_cover(item, box.x + 20, box.y + 64, 100, 152);
+            const int left = box.x + 140, width = box.width - 160;
+            const auto rows = ui_wrap(item.title, width, 25, reader::FontRole::Heading, true);
+            for (std::size_t i = 0; i < std::min<std::size_t>(2, rows.size()); ++i)
+            {
+                auto line = i == 1 ? item.title.substr(rows[i].offset) : rows[i].text;
+                if (fonts_.title_width(25, line) > width)
+                {
+                    while (!line.empty() && fonts_.title_width(25, line + "...") > width)
+                    {
+                        auto last = line.size() - 1;
+                        while (last && (static_cast<unsigned char>(line[last]) & 0xc0) == 0x80)
+                            --last;
+                        line.resize(last);
+                    }
+                    line += "...";
+                }
+                fonts_.draw_title(25, left, box.y + 94 + static_cast<int>(i) * 29, palette().text, line);
+            }
+            this->text(left, box.y + 174, palette().text, 21.f / 26, "Chapter " + std::to_string(item.progress.chapter + 1) + " of " + std::to_string(item.chapters), width);
+            const auto percent = item.progress.percent >= 0 ? std::to_string(item.progress.percent) + "%" : "Started";
+            const int percent_width = fonts_.width(reader::FontRole::Interface, 21, percent);
+            const int percent_x = box.x + box.width - 20 - percent_width;
+            progress(left, box.y + 200, percent_x - left - 14, std::max(0, item.progress.percent) / 100.f, 6);
+            this->text(percent_x, box.y + 210, palette().text, 0.80f, percent, percent_width);
+        }
+        else
+        {
+            this->text(box.x + 24, box.y + 98, palette().text, 1.0f, "Your next chapter awaits.", box.width - 48, reader::FontRole::Heading);
+            this->text(box.x + 24, box.y + 138, palette().muted, 0.85f, "Open Library to find or add your first book.", box.width - 48);
+            this->text(box.x + 24, box.y + 192, palette().accent, 0.92f, "Browse Library  ›", box.width - 48, reader::FontRole::Heading);
+        }
+    }
+    void App::draw_about() const
+    {
+        using namespace reader::visual;
+        const auto centered = [&](int y, unsigned pixels, unsigned color, const std::string &value,
+                                  reader::FontRole role = reader::FontRole::Interface)
+        {
+            const auto width = fonts_.width(role, pixels, value);
+            fonts_.draw(role, pixels, 584 - width / 2, y, color, value);
+        };
+        this->text(232, 54, palette().text, 1.23f, "About", 704, reader::FontRole::Heading);
+        draw_logo(584, 130, 88, 0xffffffffu);
+        centered(212, 32, palette().text, "NovelReader", reader::FontRole::Heading);
+        centered(240, 20, palette().muted, "by basitalitech");
+        centered(266, 20, palette().accent, std::string("v") + reader::online::app_version);
+        centered(299, 20, palette().text, "A simple and comfortable novel reading");
+        centered(323, 20, palette().text, "experience for PS Vita.");
+        const char *labels[] = {"Check for Updates", "Credits", "License"};
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto box = reader::ui::about_action(i);
+            panel(box.x, box.y, box.width, box.height, !sidebar_focus_ && about_selected_ == i);
+            const unsigned pixels = 22;
+            const auto width = fonts_.width(reader::FontRole::Interface, pixels, labels[i]);
+            fonts_.draw(reader::FontRole::Interface, pixels, box.x + (box.width - width) / 2, box.y + 36,
+                        palette().text, labels[i]);
+        }
+    }
+    bool App::perform(const Action &action)
+    {
+        if (!action.enabled)
+            return true;
+        redraw_ = true;
+        pressed_action_ = action.label;
+        pressed_until_ = sceKernelGetProcessTimeWide() + 160000;
+        switch (action.command)
+        {
+        case Command::CloseMenu:
+            close_menu();
+            break;
+        case Command::ReadOnline:
+            resume_online();
+            break;
+        case Command::LocalContents:
+            open_local_contents();
+            break;
+        case Command::OnlineContents:
+            screen_ = Screen::OnlineChapters;
+            online_selected_ = online_saved_chapter_;
+            message_.clear();
+            break;
+        case Command::Dismiss:
+            if (book_search_.pending())
+            {
+                book_search_.cancel();
+                book_search_.matches.clear();
+            }
+            message_.clear();
+            feedback_page_ = 0;
+            break;
+        case Command::FeedbackPrevious:
+            feedback_rows();
+            if (feedback_page_ > 0)
+                --feedback_page_;
+            break;
+        case Command::FeedbackNext:
+            if (feedback_page_ + 1 < feedback_pages())
+                ++feedback_page_;
+            break;
+        case Command::CheckUpdates:
+        {
+            reader::online::Request request;
+            request.action = reader::online::Action::CheckUpdates;
+            start_online(request);
+            break;
+        }
+        case Command::SaveBookmark:
+            if (!lines_.empty())
+            {
+                const auto previous = progress_;
+                const reader::BookmarkPosition mark{chapter_, lines_[top_].offset, publication_.online ? publication_.chapters[chapter_].path : ""};
+                std::size_t index = 0;
+                while (index < progress_.bookmark_count() && !(progress_.bookmark_at(index) == mark))
+                    ++index;
+                const bool removing = action.button == SCE_CTRL_SQUARE && index < progress_.bookmark_count();
+                if (removing)
+                    progress_.remove_bookmark(index);
+                else if (!progress_.add_bookmark(mark))
+                {
+                    message_ = "This book has reached its bookmark limit. Remove a saved passage first.";
+                    break;
+                }
+                if (save())
+                    notify(removing ? "Bookmark removed." : "Bookmark saved. SELECT returns here.");
+                else
+                    progress_ = previous;
+            }
+            break;
+        case Command::LocateBook:
+            if (!order_.empty() && can_locate(entries_[order_[selected_]]))
+            {
+                const auto missing = selected_filename();
+                begin_import();
+                relink_filename_ = missing;
+            }
+            break;
+        case Command::ToggleSections:
+            contents_sections_ = !contents_sections_;
+            contents_selected_ = contents_sections_ ? 0 : chapter_;
+            focus_memory_.erase(focus_key());
+            ++folder_revision_;
+            break;
+        case Command::PageLinks:
+            show_page_links(action.index);
+            break;
+        case Command::FollowLink:
+            if (action.index < book_.links.size())
+            {
+                const auto target = book_.links[action.index].target;
+                const auto origin = std::make_pair(chapter_, lines_[top_].offset);
+                if (open_document_target(target))
+                {
+                    if (link_returns_.size() >= 16)
+                        link_returns_.erase(link_returns_.begin());
+                    link_returns_.push_back(origin);
+                    save();
+                }
+            }
+            break;
+        case Command::ReturnFromLink:
+            if (!link_returns_.empty() && move_to_position(link_returns_.back().first, link_returns_.back().second))
+            {
+                link_returns_.pop_back();
+                save();
+            }
+            break;
+        case Command::FindInBook:
+            show_find();
+            break;
+        case Command::BookSearchKeyboard:
+            book_search_keyboard();
+            break;
+        case Command::SearchResults:
+            show_find(action.index, true);
+            break;
+        case Command::OpenSearchMatch:
+            open_search_match(action.index);
+            break;
+        case Command::PreviousMatch:
+        case Command::NextMatch:
+            if (!book_search_.matches.empty())
+            {
+                const auto count = book_search_.matches.size();
+                const auto next = action.command == Command::NextMatch ? (search_selected_ + 1) % count : (search_selected_ + count - 1) % count;
+                open_search_match(next);
+            }
+            break;
+        case Command::QuickHud:
+            if (screen_ == Screen::Reader)
+            {
+                if (quick_hud_open_)
+                    close_quick_hud(true);
+                else
+                    open_quick_hud(0);
+            }
+            break;
+        case Command::Speech:
+            show_speech();
+            break;
+        case Command::BookmarkActions:
+            focus_memory_.erase(100);
+            menu_title_ = "Bookmarks";
+            menu_ = {{"Save bookmark", 0, Command::SaveBookmark},
+                     {"Go to bookmark", SCE_CTRL_SELECT, Command::Button, progress_.has_bookmark},
+                     {"All bookmarks", 0, Command::Bookmarks}};
+            menu_selected_ = 0;
+            ++folder_revision_;
+            break;
+        case Command::SpeechToggle:
+        {
+            const auto state = speech_.status().state;
+            if (state == reader::speech::State::Speaking)
+                speech_.pause(true);
+            else if (state == reader::speech::State::Paused)
+                speech_.pause(false);
+            else if (!lines_.empty())
+                start_narration();
+            show_speech();
+            break;
+        }
+        case Command::SpeechStop:
+            speech_.stop();
+            speech_deadline_ = 0;
+            save();
+            show_speech();
+            break;
+        case Command::SpeechAutoAdvance:
+            settings_.speech_auto_advance = !settings_.speech_auto_advance;
+            if (!reader::save_settings(settings_path, settings_))
+            {
+                settings_.speech_auto_advance = !settings_.speech_auto_advance;
+                notify("Could not save narration settings. Check storage.");
+            }
+            show_speech();
+            break;
+        case Command::SpeechTimerMenu:
+            menu_title_ = "Sleep timer";
+            menu_ = {{"Off", 0, Command::SpeechTimer},
+                     {"15 minutes", 0, Command::SpeechTimer, true, 15},
+                     {"30 minutes", 0, Command::SpeechTimer, true, 30},
+                     {"60 minutes", 0, Command::SpeechTimer, true, 60}};
+            menu_selected_ = 0;
+            focus_memory_.erase(100);
+            ++folder_revision_;
+            break;
+        case Command::SpeechTimer:
+            speech_deadline_ = action.index ? sceKernelGetProcessTimeWide() + action.index * UINT64_C(60000000) : 0;
+            show_speech();
+            break;
+        case Command::SpeechSlower:
+        case Command::SpeechFaster:
+            settings_.speech_rate = std::max(100, std::min(350, settings_.speech_rate + (action.command == Command::SpeechSlower ? -25 : 25)));
+            speech_.rate(settings_.speech_rate);
+            if (!reader::save_settings(settings_path, settings_))
+                notify("Could not save narration speed. Check storage.");
+            show_speech();
+            break;
+        case Command::AddBook:
+            show_add_book();
+            break;
+        case Command::Online:
+        {
+            const bool restore_collection = importing_;
+            browser_.cancel();
+            browser_loading_ = false;
+            importing_ = false;
+            relink_filename_.clear();
+            if (restore_collection)
+                scan();
+            release_image();
+            screen_ = Screen::Sources;
+            online_selected_ = 0;
+            message_.clear();
+            break;
+        }
+        case Command::ClearSearch:
+            if (library_search_active_)
+            {
+                exit_library_search();
+                break;
+            }
+            library_query_.clear();
+            filter_ = reader::LibraryFilter::All;
+            selected_ = 0;
+            refresh_library("");
+            update_cover();
+            save_library_preferences();
+            break;
+        case Command::PreviousPage:
+            turn_collection_page(false);
+            break;
+        case Command::NextPage:
+            turn_collection_page(true);
+            break;
+        case Command::ApplySettings:
+            finish_settings(true);
+            break;
+        case Command::CancelSettings:
+            finish_settings(false);
+            break;
+        case Command::ResetSettings:
+        {
+            const int sort = settings_.library_sort, filter = settings_.library_filter;
+            settings_ = reader::Settings{};
+            settings_.library_sort = sort;
+            settings_.library_filter = filter;
+            break;
+        }
+        case Command::Illustrations:
+            if (screen_ == Screen::Contents && lines_.empty() && !change_chapter(chapter_, progress_.offset))
+                break;
+            illustration_selected_ = 0;
+            for (std::size_t i = 0; i < book_.illustrations.size() && !lines_.empty(); ++i)
+                if (book_.illustrations[i].offset <= lines_[top_].offset)
+                    illustration_selected_ = i;
+            screen_ = Screen::Illustrations;
+            message_.clear();
+            break;
+
+        case Command::BookBookmark:
+            if (!order_.empty())
+            {
+                auto &item = entries_[order_[selected_]];
+                auto saved = item.progress;
+                if (!item.error.empty())
+                {
+                    message_ = item.error;
+                    break;
+                }
+                if (!saved.add_bookmark({saved.chapter, saved.offset, saved.chapter_id}))
+                {
+                    message_ = "This book has reached its bookmark limit. Remove a saved passage first.";
+                    break;
+                }
+                if (reader::save_progress(reader::progress_path(progress_directory, item.filename), saved))
+                {
+                    item.progress = saved;
+                    bookmarks_dirty_ = true;
+                    if (item.filename == active_filename_)
+                        progress_ = saved;
+                    notify("Reading position bookmarked.");
+                }
+                else
+                    message_ = "Could not save bookmark. Check storage.";
+            }
+            break;
+        case Command::RemoveBook:
+            if (!removal_filename().empty())
+            {
+                menu_title_ = "Remove book and saved data?";
+                menu_ = {{"Remove and delete saved data", 0, Command::ConfirmRemoveBook}, {"Keep book", 0}};
+                menu_selected_ = 1;
+                focus_memory_.erase(100);
+                ++folder_revision_;
+            }
+            break;
+        case Command::ConfirmRemoveBook:
+            if (!library_writable_)
+            {
+                message_ = "Library index is damaged. Restore it before changing the collection.";
+                break;
+            }
+            if (!removal_filename().empty())
+            {
+                auto books = library_books_;
+                const auto filename = removal_filename();
+                books.erase(std::remove(books.begin(), books.end(), filename), books.end());
+                if (reader::save_library(library_path, books))
+                {
+                    library_books_ = std::move(books);
+                    navigate(1);
+                    sidebar_focus_ = false;
+                    scan();
+                    if (reader::is_epub_book(filename) || reader::is_online_book(filename))
+                        thumbnail_generation_[reader::library_book_path(filename, books_directory)] = "";
+                    const auto progress = reader::progress_path(progress_directory, filename);
+                    const bool progress_removed = std::remove(progress.c_str()) == 0 || errno == ENOENT;
+                    if (!progress_removed)
+                    {
+                        message_ = "Removed from Library, but saved progress could not be deleted. Check storage.";
+                        break;
+                    }
+                    if (reader::is_online_book(filename))
+                    {
+                        reader::online::Request request;
+                        request.action = reader::online::Action::Remove;
+                        request.manifest = reader::library_book_path(filename, books_directory);
+                        start_online(request);
+                    }
+                    else
+                        notify("Removed from Library and deleted saved progress.");
+                }
+                else
+                    message_ = "Could not update Library. Check storage.";
+            }
+            break;
+        case Command::Search:
+            search_library();
+            break;
+        case Command::Exit:
+            if (!save())
+                break;
+            online_.cancel();
+            if (screen_ == Screen::Settings)
+                cancel_settings();
+            return false;
+        case Command::Home:
+            navigate(0);
+            sidebar_focus_ = true;
+            break;
+        case Command::Library:
+            navigate(1);
+            sidebar_focus_ = false;
+            break;
+        case Command::Import:
+            begin_import();
+            break;
+        case Command::Bookmarks:
+            bookmarks_return_ = screen_;
+            bookmarks_nav_return_ = nav_active_;
+            save();
+            screen_ = Screen::Bookmarks;
+            bookmark_selected_ = 0;
+            nav_active_ = nav_selected_ = 2;
+            sidebar_focus_ = false;
+            break;
+        case Command::DeleteBookmark:
+            if (!bookmarks().empty())
+            {
+                menu_title_ = "Remove this bookmark?";
+                menu_ = {{"Yes, remove", 0, Command::ConfirmDeleteBookmark}, {"No, keep", 0}};
+                menu_selected_ = 1;
+                focus_memory_.erase(100);
+                ++folder_revision_;
+            }
+            break;
+        case Command::ConfirmDeleteBookmark:
+            delete_bookmark();
+            break;
+        case Command::Credits:
+            retry_available_ = false;
+            message_ = "Credits\nNovelReader by basitalitech.\n"
+                       "Platform: VitaSDK and vita2d; font rendering: FreeType and the Vita system font.\n"
+                       "Interface: Source Sans 3 by Adobe. Reading: Literata and Atkinson Hyperlegible Next project authors.\n"
+                       "EPUB: TinyXML-2 10.0.0, minizip from zlib 1.3.1, and zlib. Images: libpng, libjpeg-turbo and JPEG.\n"
+                       "Online: Lua 5.4.8, curl 8.17.0, Mbed TLS 3.6.5 and Mozilla CA certificates.\n"
+                       "Offline narration: Flite 2.2 by Carnegie Mellon University and contributors, with the CMU SLT English voice.\n"
+                       "Thanks to the Vita homebrew community and all upstream contributors. Books belong to their authors and publishers.";
+            break;
+        case Command::License:
+            retry_available_ = false;
+            message_ = "Licenses and notices\nThird-party licenses apply to their respective components. Books and artwork retain their original copyrights.\n"
+                       "Fonts: Source Sans 3, Literata and Atkinson Hyperlegible Next use SIL Open Font License 1.1. Full notices are in app0:/fonts/.\n"
+                       "TinyXML-2: zlib license. minizip and zlib: zlib-style permissive licenses. Lua: MIT license. curl: curl permission notice.\n"
+                       "Mbed TLS: distributed using its Apache License 2.0 option. Mozilla CA bundle: provenance and license link are in app0:/cacert.pem.\n"
+                       "Flite and CMU SLT: Carnegie Mellon University and contributor permissive licenses, with additional notices in Flite COPYING and ACKNOWLEDGEMENTS.\n"
+                       "Full bundled notices: app0:/licenses/ contains tinyxml2-LICENSE.txt, minizip-LICENSE.txt, lua-readme.html, curl-COPYING.txt, mbedtls-LICENSE.txt, flite-COPYING.txt and flite-ACKNOWLEDGEMENTS.txt.\n"
+                       "VitaSDK, vita2d, FreeType, libpng, JPEG and libjpeg-turbo retain their upstream licenses. Source and dependency references: github.com/basitalitech/NovelReader.";
+            break;
+        case Command::More:
+            show_more();
+            break;
+        case Command::DownloadAll:
+            download_online(true);
+            break;
+        case Command::DownloadRange:
+            if (action.index)
+                download_online(false, action.index);
+            else
+            {
+                menu_title_ = "Download from current chapter";
+                menu_ = {{"Next 5 chapters", 0, Command::DownloadRange, true, 5},
+                         {"Next 10 chapters", 0, Command::DownloadRange, true, 10},
+                         {"Next 25 chapters", 0, Command::DownloadRange, true, 25}};
+                menu_selected_ = 0;
+                focus_memory_.erase(100);
+                ++folder_revision_;
+            }
+            break;
+        case Command::ClearOnlineCache:
+            menu_title_ = "Clear downloaded chapters?";
+            menu_ = {{"Clear chapters", 0, Command::ConfirmClearOnlineCache}, {"Keep downloads", 0}};
+            menu_selected_ = 1;
+            focus_memory_.erase(100);
+            ++folder_revision_;
+            break;
+        case Command::ConfirmClearOnlineCache:
+        {
+            reader::online::Request request;
+            request.action = reader::online::Action::ClearCache;
+            request.manifest = online_manifest_;
+            start_online(request);
+            break;
+        }
+        case Command::Sort:
+            show_sort();
+            break;
+        case Command::Jump:
+            jump_to_chapter();
+            break;
+        case Command::Immersive:
+            toggle_immersive();
+            break;
+        case Command::Resume:
+            resume_recent();
+            break;
+        case Command::Details:
+            if (!order_.empty())
+            {
+                if (reader::is_online_book(selected_filename()))
+                    open();
+                else
+                {
+                    screen_ = Screen::Book;
+                    update_cover();
+                    ++folder_revision_;
+                }
+            }
+            break;
+        case Command::Appearance:
+            if (screen_ != Screen::Settings)
+            {
+                settings_return_ = screen_;
+                previous_settings_ = settings_;
+                settings_nav_return_ = nav_active_;
+                settings_sidebar_return_ = sidebar_focus_;
+            }
+            setting_row_ = 0;
+            setting_first_ = 0;
+            screen_ = Screen::Settings;
+            nav_active_ = nav_selected_ = 3;
+            sidebar_focus_ = false;
+            break;
+        case Command::Retry:
+            online_read_in_place_ = retry_in_place_;
+            pending_bookmark_ = retry_bookmark_;
+            start_online(retry_request_);
+            break;
+        case Command::SortTitle:
+        case Command::SortRecent:
+        case Command::SortProgress:
+        {
+            const auto keep = selected_filename();
+            sort_ = action.command == Command::SortTitle ? reader::LibrarySort::Title : action.command == Command::SortRecent ? reader::LibrarySort::Recent
+                                                                                                                              : reader::LibrarySort::Progress;
+            refresh_library(keep);
+            update_cover();
+            save_library_preferences();
+            break;
+        }
+        case Command::FilterAll:
+        case Command::FilterReading:
+        case Command::FilterFinished:
+            filter_ = action.command == Command::FilterAll ? reader::LibraryFilter::All : action.command == Command::FilterReading ? reader::LibraryFilter::Reading
+                                                                                                                                   : reader::LibraryFilter::Finished;
+            selected_ = 0;
+            refresh_library("");
+            update_cover();
+            save_library_preferences();
+            break;
+        case Command::Button:
+            return input(action.button, false);
+        }
+        return true;
+    }
+    void App::resume_recent()
+    {
+        const auto recent = reader::ui::recent_book(entries_);
+        if (recent == entries_.size())
+        {
+            notify("Open a book to start your reading journey.");
+            return;
+        }
+        const auto filename = entries_[recent].filename;
+        library_query_.clear();
+        library_search_active_ = false;
+        filter_ = reader::LibraryFilter::All;
+        refresh_library(filename);
+        save_library_preferences();
+        update_cover();
+        open();
+        if (screen_ == Screen::Novel)
+            resume_online();
+    }
+    void App::panel(int x, int y, int width, int height, bool selected, bool enabled, bool pressed) const
+    {
+        bool interactive = false;
+        const auto memory = focus_memory_.find(focus_key());
+        bool focused = false;
+        for (const auto &control : widgets())
+        {
+            const auto &box = control.target.box;
+            if (box.x == x && box.y == y && box.width == width && box.height == height)
+            {
+                interactive = true;
+                enabled = enabled && control.target.enabled;
+                focused = memory != focus_memory_.end() && control.target.id == memory->second;
+                pressed = pressed || (control.action.label == pressed_action_ && sceKernelGetProcessTimeWide() < pressed_until_);
+                break;
+            }
+        }
+        if (interactive)
+        {
+            using reader::visual::ButtonState;
+            reader::visual::button(x, y, width, height, !enabled ? ButtonState::Disabled : pressed           ? ButtonState::Pressed
+                                                                                       : focused || selected ? ButtonState::Focused
+                                                                                                             : ButtonState::Normal);
+        }
+        else
+            reader::visual::panel(x, y, width, height, false);
+    }
+    int App::button_hint_width(unsigned button) const
+    {
+        return reader::visual::controller_icon_width(controller_key(button));
+    }
+    void App::draw_logo(int x, int y, int size, unsigned tint) const
+    {
+        if (logo_)
+        {
+            const float scale = static_cast<float>(size) / vita2d_texture_get_width(logo_.get());
+            vita2d_draw_texture_tint_scale(logo_.get(), x - size / 2.f, y - size / 2.f, scale, scale, tint);
+        }
+        else
+            reader::visual::icon(reader::visual::Icon::Book, x, y, tint, size / 28.f);
+    }
+    void App::button_hint(int x, int y, const Action &action) const
+    {
+        const auto c = action.enabled ? palette().text : rgb(118, 108, 131);
+        const unsigned shown = display_button(action.button);
+        if (shown == SCE_CTRL_CROSS || shown == SCE_CTRL_CIRCLE || shown == SCE_CTRL_TRIANGLE || shown == SCE_CTRL_SQUARE)
+        {
+            for (int i = 0; i < 32; ++i)
+            {
+                const float a = i * 6.2831853f / 32, b = (i + 1) * 6.2831853f / 32;
+                vita2d_draw_line(x + 13 * std::cos(a), y + 13 * std::sin(a), x + 13 * std::cos(b), y + 13 * std::sin(b), c);
+            }
+        }
+        if (shown == SCE_CTRL_CROSS)
+        {
+            vita2d_draw_line(x - 8, y - 8, x + 8, y + 8, c);
+            vita2d_draw_line(x - 8, y + 8, x + 8, y - 8, c);
+        }
+        else if (shown == SCE_CTRL_CIRCLE)
+        {
+            for (int i = 0; i < 20; ++i)
+            {
+                const float a = i * 6.2831853f / 20, b = (i + 1) * 6.2831853f / 20;
+                vita2d_draw_line(x + 8 * std::cos(a), y + 8 * std::sin(a), x + 8 * std::cos(b), y + 8 * std::sin(b), c);
+            }
+        }
+        else if (action.button == SCE_CTRL_TRIANGLE)
+        {
+            vita2d_draw_line(x, y - 11, x - 11, y + 9, c);
+            vita2d_draw_line(x - 11, y + 9, x + 11, y + 9, c);
+            vita2d_draw_line(x + 11, y + 9, x, y - 11, c);
+        }
+        else if (action.button == SCE_CTRL_SQUARE)
+        {
+            vita2d_draw_line(x - 9, y - 9, x + 9, y - 9, c);
+            vita2d_draw_line(x + 9, y - 9, x + 9, y + 9, c);
+            vita2d_draw_line(x + 9, y + 9, x - 9, y + 9, c);
+            vita2d_draw_line(x - 9, y + 9, x - 9, y - 9, c);
+        }
+        else if (action.button == SCE_CTRL_SELECT)
+        {
+            text(x - 21, y + 5, c, 0.48f, "SELECT", 48);
+        }
+        else if (action.button == SCE_CTRL_START)
+        {
+            reader::visual::rounded(x - 24, y - 11, 48, 22, c, 10);
+            reader::visual::rounded(x - 22, y - 9, 44, 18, palette().panel, 8);
+            text(x - 20, y + 5, c, 0.55f, "START", 42);
+        }
+        else if (action.button == SCE_CTRL_LTRIGGER || action.button == SCE_CTRL_RTRIGGER)
+        {
+            text(x - 8, y + 6, c, 0.65f, action.button == SCE_CTRL_LTRIGGER ? "L" : "R", 20);
+        }
+    }
+    void App::button(const reader::ui::Rect &box, const Action &action, bool focused) const
+    {
+        const bool pressed = action.label == pressed_action_ && sceKernelGetProcessTimeWide() < pressed_until_;
+        panel(box.x, box.y, box.width, box.height, focused, action.enabled, pressed);
+        auto c = !action.enabled ? reader::visual::mix(reader::visual::surface, reader::visual::muted, 0.6f) : palette().text;
+        const bool hint = action.button && box.width >= fonts_.width(reader::FontRole::Interface, 24, action.label) + button_hint_width(action.button) + 40;
+        const int hint_width = hint ? button_hint_width(action.button) : 0;
+        if (hint)
+            button_hint(box.x + 12 + hint_width / 2, box.y + box.height / 2, action);
+        const int left = box.x + (hint ? hint_width + 20 : 12), available = box.width - (hint ? hint_width + 28 : 24);
+        const auto lines = ui_wrap(action.label, available, 24, reader::FontRole::Interface);
+        const auto count = std::min<std::size_t>(2, lines.size());
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto &line = lines[i].text;
+            const auto width = fonts_.width(reader::FontRole::Interface, 24, line);
+            text(left + (available - width) / 2, box.y + box.height / 2 + 8 + (static_cast<int>(i) * 26 - static_cast<int>(count - 1) * 13), c, 24.f / 26, line, available);
+        }
+    }
+    void App::draw_pager(std::size_t selected, std::size_t count) const
+    {
+        const auto limit = page_limit();
+        text(752, 102, palette().muted, 0.8f, "Page " + std::to_string(count ? selected / limit + 1 : 0) + " / " + std::to_string((count + limit - 1) / limit), 184);
+    }
+    void App::list_row(int y, const std::string &title, const std::string &subtitle, bool selected, bool reading) const
+    {
+        const int width = reader::ui::list_right - reader::ui::list_left;
+        const int text_width = reader::ui::list_right - 76;
+        panel(reader::ui::list_left, y, width, reader::ui::library_row_height, selected);
+        if (reading)
+            vita2d_draw_fill_circle(42, y + 24, 5, palette().accent);
+        text(56, y + 31, palette().text, 1.0f, title, text_width);
+        text(56, y + 62, reading ? palette().accent : palette().muted, 0.85f, subtitle, text_width);
+    }
+    std::string App::fit(std::string text, float scale, int width, reader::FontRole role) const
+    {
+        const auto pixels = std::max(20u, static_cast<unsigned>(std::lround(26 * scale)));
+        const auto key = std::make_tuple(width, pixels, role, text);
+        const auto cached = fit_cache_.find(key);
+        if (cached != fit_cache_.end())
+            return cached->second;
+        if (fonts_.width(role, pixels, text) > width)
+        {
+            while (!text.empty() && fonts_.width(role, pixels, text + "...") > width)
+            {
+                auto last = text.size() - 1;
+                while (last > 0 && (static_cast<unsigned char>(text[last]) & 0xc0) == 0x80)
+                    --last;
+                text.resize(last);
+            }
+            text += "...";
+        }
+        if (std::get<3>(key).size() <= 1024)
+        {
+            if (fit_cache_.size() >= 128)
+                fit_cache_.clear();
+            fit_cache_.emplace(key, text);
+        }
+        return text;
+    }
+    std::vector<reader::Line> App::ui_wrap(const std::string &value, int width, unsigned pixels, reader::FontRole role, bool title) const
+    {
+        const auto key = std::make_tuple(width, pixels, role, title, value);
+        const auto cached = wrap_cache_.find(key);
+        if (cached != wrap_cache_.end())
+            return cached->second;
+        auto lines = reader::wrap_text(value, width, [&](const std::string &text)
+                                       { return title ? fonts_.title_width(pixels, text) : fonts_.width(role, pixels, text); });
+        if (value.size() <= 4096)
+        {
+            if (wrap_cache_.size() >= 32)
+                wrap_cache_.clear();
+            wrap_cache_.emplace(key, lines);
+        }
+        return lines;
+    }
+    void App::text(int x, int y, unsigned color, float scale, const std::string &value, int width,
+              reader::FontRole role) const
+    {
+        const auto clipped = fit(value, scale, width, role);
+        fonts_.draw(role, std::max(20u, static_cast<unsigned>(std::lround(26 * scale))), x, y, color, clipped);
+    }
+    void App::heading(const std::string &title, const std::string &subtitle) const
+    {
+        text(24, 96, palette().text, 1.15f, title, 688, reader::FontRole::Heading);
+        text(24, 125, palette().muted, 0.80f, subtitle, 912);
+    }
+    void App::draw_night_overlay() const
+    {
+        const int warmth = std::max(0, std::min(reader::blue_light_warmth_max, settings_.blue_light_warmth));
+        if (warmth > 0)
+        {
+            static constexpr unsigned warmth_alpha[] = {0x00u, 0x1cu, 0x32u, 0x48u};
+            // Warm amber tint (R=255, G=140, B=30 in ABGR: 0xAA1e8cff).
+            vita2d_draw_rectangle(0, 0, 960, 544, (warmth_alpha[warmth] << 24) | 0x001e8cffu);
+        }
+        const int dimmer = std::max(0, std::min(reader::night_dimmer_max, settings_.night_dimmer));
+        if (dimmer > 0)
+        {
+            const unsigned alpha = static_cast<unsigned>(std::lround(dimmer * 0.15f * 255.0f));
+            vita2d_draw_rectangle(0, 0, 960, 544, alpha << 24);
+        }
+    }
+} // namespace novelreader

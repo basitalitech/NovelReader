@@ -1,0 +1,707 @@
+#pragma once
+
+#include "reader.hpp"
+#include "vita_images.hpp"
+#include "vita_fonts.hpp"
+#include "controls.hpp"
+#include "online.hpp"
+#include "ui.hpp"
+#include "vita_ui.hpp"
+#include "vita_hints.hpp"
+#include "speech.hpp"
+#include "performance.hpp"
+#include "page_curl.hpp"
+
+#ifdef NOVELREADER_FRONTEND_TESTS
+#include "vita_frontend_stubs.hpp"
+#else
+#include <psp2/ctrl.h>
+#include <psp2/io/dirent.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/touch.h>
+#include <psp2/ime_dialog.h>
+#include <psp2/apputil.h>
+#include <psp2/power.h>
+#include <psp2/rtc.h>
+#include <psp2/system_param.h>
+#endif
+#include <vita2d.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <cmath>
+#include <ctime>
+#include <cctype>
+#include <memory>
+#include <map>
+#include <string>
+#include <vector>
+#include <tuple>
+#include <unordered_set>
+#include <unordered_map>
+#include <cstdio>
+#include <cerrno>
+#include "file_browser.hpp"
+#include "book_search.hpp"
+#include "file_io.hpp"
+#include "library_assets.hpp"
+#include "thumbnail_store.hpp"
+
+
+#ifdef NOVELREADER_FRONTEND_TESTS
+struct FrontendTest;
+#endif
+
+namespace novelreader
+{
+    extern const std::string root;
+    extern const std::string books_directory;
+    extern const std::string progress_directory;
+    extern const std::string thumbnails_directory;
+    extern const std::string settings_path;
+    extern const std::string library_path;
+
+    struct Palette
+    {
+        unsigned background, panel, text, muted, accent;
+    };
+    constexpr unsigned rgb(unsigned r, unsigned g, unsigned b)
+    {
+        return r | (g << 8) | (b << 16) | 0xff000000u;
+    }
+    extern const Palette palettes[5];
+    extern const Palette menu_palette;
+
+    constexpr std::size_t list_page = reader::ui::page_size;
+
+    enum class Screen
+    {
+        Home,
+        Library,
+        Book,
+        Reader,
+        Settings,
+        Contents,
+        Illustrations,
+        Image,
+        Sources,
+        Catalog,
+        Novel,
+        OnlineChapters,
+        Bookmarks,
+        About
+    };
+    enum class Command
+    {
+        Button,
+        More,
+        Sort,
+        Jump,
+        Immersive,
+        Resume,
+        Retry,
+        Appearance,
+        Details,
+        DownloadAll,
+        DownloadRange,
+        ClearOnlineCache,
+        ConfirmClearOnlineCache,
+        SortTitle,
+        SortRecent,
+        SortProgress,
+        FilterAll,
+        FilterReading,
+        FilterFinished,
+        Exit,
+        Home,
+        Library,
+        Bookmarks,
+        Import,
+        DeleteBookmark,
+        Credits,
+        License,
+        Search,
+        BookBookmark,
+        RemoveBook,
+        ConfirmRemoveBook,
+        Online,
+        ClearSearch,
+        PreviousPage,
+        NextPage,
+        ApplySettings,
+        CancelSettings,
+        ResetSettings,
+        Illustrations,
+        AddBook,
+        Speech,
+        SpeechToggle,
+        SpeechStop,
+        SpeechSlower,
+        SpeechFaster,
+        SpeechAutoAdvance,
+        SpeechTimerMenu,
+        SpeechTimer,
+        SaveBookmark,
+        Dismiss,
+        CloseMenu,
+        ReadOnline,
+        OnlineContents,
+        LocalContents,
+        ConfirmDeleteBookmark,
+        CheckUpdates,
+        FeedbackPrevious,
+        FeedbackNext,
+        BookmarkActions,
+        LocateBook,
+        ToggleSections,
+        PageLinks,
+        FollowLink,
+        ReturnFromLink,
+        FindInBook,
+        BookSearchKeyboard,
+        SearchResults,
+        OpenSearchMatch,
+        PreviousMatch,
+        NextMatch,
+        QuickHud
+    };
+    enum class KeyboardPurpose
+    {
+        OnlineSearch,
+        LibrarySearch,
+        BookSearch,
+        ChapterJump
+    };
+    struct Action
+    {
+        std::string label;
+        unsigned button;
+        Command command;
+        bool enabled;
+        std::size_t index;
+        Action(std::string name, unsigned key = 0, Command action = Command::Button, bool available = true, std::size_t target = 0)
+            : label(std::move(name)), button(key), command(action), enabled(available), index(target) {}
+    };
+    struct TextureDeleter
+    {
+        void operator()(vita2d_texture *texture) const { vita2d_free_texture(texture); }
+    };
+    struct InlineTexture
+    {
+        std::size_t illustration;
+        std::unique_ptr<vita2d_texture, TextureDeleter> texture;
+        std::string error;
+    };
+    struct CoverTexture
+    {
+        std::string key;
+        std::unique_ptr<vita2d_texture, TextureDeleter> texture;
+    };
+    struct BookmarkPreview
+    {
+        std::string key, quote;
+    };
+
+    class App
+    {
+#ifdef NOVELREADER_FRONTEND_TESTS
+        friend struct ::FrontendTest;
+#endif
+    public:
+        explicit App(vita2d_pgf *font, reader::speech::Player::AudioFactory audio = reader::speech::platform_audio,
+                     reader::online::Fetch transport = {}, std::uint64_t launched_at = 0);
+        ~App();
+
+        void draw();
+        void draw_loading();
+        void draw_startup(float fraction, const std::string &status) const;
+        void prepare_startup_views();
+        bool needs_redraw();
+        void step_frame();
+        void draw_frame(vita2d_texture *target = nullptr);
+
+        void present();
+
+        bool circle_confirm() const;
+        unsigned display_button(unsigned logical) const;
+        const char *confirm_label() const { return circle_confirm() ? "Circle" : "Cross"; }
+        bool rear_touch_enabled() const { return settings_.rear_touch != static_cast<int>(reader::RearTouchMode::Off); }
+        bool rear_touch_reversed() const { return settings_.rear_touch == static_cast<int>(reader::RearTouchMode::Reversed); }
+        bool reader_surface_active() const;
+        bool keep_awake_active() const;
+        void tick_power(std::uint64_t now);
+        void handle_power_event(unsigned flags);
+        bool consume_power_resumed();
+        bool physical_input(unsigned raw_pressed);
+
+        bool input(unsigned pressed, bool physical = true);
+
+        Screen screen() const { return screen_; }
+        std::uint64_t input_context() const;
+        unsigned repeatable_buttons() const;
+        std::size_t visible_illustration() const;
+        bool image_controls() const;
+        bool reserve_image_sticks() const;
+        unsigned navigation_sticks(unsigned left, unsigned right) const;
+        bool can_pan_image() const { return reserve_image_sticks() && image_controls(); }
+        bool inspecting_image() const { return inspecting_; }
+        reader::ui::Rect image_area() const;
+        void end_inspection();
+        void image_sticks(float x, float y, float zoom_axis, float seconds);
+        void pan_image(float dx, float dy);
+        void transform_image(const reader::controls::Gesture &gesture);
+
+        bool can_drag_library() const;
+        bool gesture(const reader::controls::Gesture &gesture);
+
+    private:
+        bool input_library(unsigned pressed);
+
+        bool input_reader(unsigned pressed);
+
+        bool input_contents(unsigned pressed);
+
+        bool input_image(unsigned pressed);
+
+        enum class WidgetKind
+        {
+            Action,
+            Sidebar,
+            Item,
+            Setting,
+            Menu,
+            Close,
+            Dismiss,
+            Description
+        };
+        struct Widget
+        {
+            reader::ui::FocusTarget target;
+            Action action;
+            WidgetKind kind;
+            int index;
+        };
+        int focus_key() const;
+        bool feedback_active() const { return !message_.empty() && message_ != notice_ && !online_busy_; }
+        std::size_t page_count() const;
+        std::size_t page_limit() const;
+        std::size_t page_selection() const;
+        bool paged_screen() const;
+        static constexpr int library_viewport = reader::ui::grid_bottom - reader::ui::grid_top;
+        int max_library_scroll() const;
+        void ensure_library_visible(bool animate = false);
+        std::size_t library_first() const;
+        std::size_t library_end() const;
+        void finish_library_drag();
+        void drag_library(const reader::controls::Gesture &gesture);
+        void move_library_row(bool forward);
+        void focus_library_book(std::size_t index);
+        void set_item(std::size_t index, bool animate = false);
+        void turn_collection_page(bool next);
+        std::vector<Widget> widgets() const;
+        void normalize_focus();
+        void set_focus(int id);
+        void ensure_setting_visible();
+        int typeface_index() const;
+        int typeface_count() const;
+        void sync_custom_font();
+        void adjust_setting(int row, int delta);
+        void set_font_step(int step);
+        void cancel_settings();
+        void finish_settings(bool apply);
+        bool activate(const Widget &control);
+        bool focus_input(unsigned pressed);
+        void draw_focus() const;
+
+        bool has_sidebar() const;
+        void begin_import();
+        void finish_import(std::string restore);
+        bool apply_settings();
+        void navigate(int destination);
+        void clear_reading();
+        void clear_reader_navigation();
+        struct BookmarkRow
+        {
+            std::size_t entry, index;
+        };
+        const std::vector<BookmarkRow> &bookmarks() const;
+        void open_bookmark(BookmarkRow row);
+        void delete_bookmark();
+        std::string bookmark_key(const reader::LibraryItem &item, const reader::BookmarkPosition &mark) const;
+        static std::string bookmark_quote(const reader::Book &book, std::size_t offset, const std::string &fallback);
+        static std::string load_bookmark_preview(const std::string &path, const reader::BookmarkPosition &mark, const std::string &fallback);
+        void warm_bookmark_previews();
+        void remember_bookmark(const reader::LibraryItem &item);
+        void sync_bookmark_previews();
+        void schedule_library_assets();
+        void defer_thumbnail(const reader::LibraryItem &item);
+        void warm_cached_cover(const reader::LibraryItem &item);
+        void sync_covers();
+        LibraryAssets::Task cover_task(const std::string &path, const std::string &cover_path, LibraryAsset::Kind kind) const;
+        void queue_library_asset(LibraryAsset asset, LibraryAssets::Load load);
+        void queue_library_assets(std::vector<LibraryAssets::Task> tasks);
+        void apply_library_asset(LibraryAsset asset);
+#ifdef NOVELREADER_PROFILE
+        void record_view_timing();
+#endif
+        void draw_cover(const reader::LibraryItem &item, int x, int y, int width, int height, bool selected = false) const;
+        void draw_background() const;
+        void draw_sidebar() const;
+        void query_system_params();
+        void refresh_status(std::uint64_t now);
+        std::string format_clock() const;
+        void draw_status_strip() const;
+        void draw_chrome() const;
+        void draw_home() const;
+        void draw_bookmarks() const;
+        void draw_about() const;
+        bool is_online_screen() const;
+        std::size_t online_size() const;
+        reader::ui::ReadingArea reading_area() const { return reader::ui::reading_area(immersive_); }
+        void notify(const std::string &value);
+        reader::ui::Popup menu_layout() const { return {static_cast<int>(menu_.size()), static_cast<int>(menu_selected_)}; }
+        void close_menu();
+        void back_menu();
+        void show_add_book();
+        void show_sort();
+        void show_speech();
+        void tick_speech();
+        void show_more();
+        bool perform(const Action &action);
+        void toggle_immersive();
+
+        bool in_library() const;
+        std::string removal_filename() const;
+        void resume_recent();
+        void resume_online();
+        void jump_to_chapter();
+        std::vector<Action> menu_toolbar() const;
+        std::vector<Action> toolbar() const;
+
+        void start_online(reader::online::Request request);
+        void browse_online(const std::string &url = "", const std::string &query = "");
+        void refresh_online_novel();
+        void begin_online_read(std::size_t chapter);
+        void download_online(bool all, std::size_t count = 0);
+        void search_online();
+        void exit_library_search();
+        void apply_library_search(const std::string &query);
+        void search_library();
+        void show_find(std::size_t first = 0, bool results = false);
+        void book_search_keyboard();
+        void open_keyboard(KeyboardPurpose purpose, const char16_t *title);
+        void begin_book_search(const std::string &query);
+        void tick_book_search();
+        void open_search_match(std::size_t index);
+        void open_online_reader(std::size_t chapter);
+        void refresh_online_summary();
+        void tick_online();
+        bool input_online(unsigned pressed);
+        void refresh_online_library_item(const std::string &path);
+        std::vector<reader::Line> description_lines() const;
+        reader::ui::Rect details_description(const std::string &title, bool online) const;
+        std::size_t description_visible() const { return std::max(1, (details_description(online_novel_.title, true).height - 20) / 26); }
+        void panel(int x, int y, int width, int height, bool selected = false, bool enabled = true, bool pressed = false) const;
+        int button_hint_width(unsigned button) const;
+        void draw_logo(int x, int y, int size, unsigned tint) const;
+        void button_hint(int x, int y, const Action &action) const;
+        void button(const reader::ui::Rect &box, const Action &action, bool focused = false) const;
+        void draw_pager(std::size_t selected, std::size_t count) const;
+        void list_row(int y, const std::string &title, const std::string &subtitle, bool selected, bool reading = false) const;
+        void draw_online() const;
+        reader::ui::Rect toolbar_rect(const std::vector<Action> &actions, int index) const;
+        void draw_toolbar() const;
+        reader::visual::ControllerButton controller_key(unsigned button) const;
+        reader::ui::Rect footer_hint_rect(const reader::ui::Rect &box, const Action &action) const;
+        reader::ui::Rect footer_touch_rect(const reader::ui::Rect &box, const Action &action) const;
+        void draw_footer_action(const reader::ui::Rect &box, const Action &action) const;
+        void draw_menu() const;
+        static bool menu_opens_submenu(Command command);
+        bool menu_option_active(Command command) const;
+        std::vector<reader::Line> feedback_rows() const;
+        std::size_t feedback_pages() const;
+        reader::ui::Rect feedback_page_action(int index) const;
+        reader::ui::Rect feedback_box() const { return {224, 128, 512, 288}; }
+        reader::ui::Rect feedback_action(bool retry) const;
+        void draw_feedback() const;
+
+        std::size_t visible_end() const { return reader::layout_page_end(lines_, top_, reading_area().height); }
+        float animation_remaining(std::uint64_t until, std::uint64_t duration) const;
+        float scroll_displacement() const;
+        struct ReadingWindow
+        {
+            std::size_t first, end;
+            int y;
+        };
+        ReadingWindow reading_window() const;
+        void step_reading(bool forward, std::size_t amount = 1);
+
+        void cancel_reader_drag();
+        void reader_drag(const reader::controls::Gesture &gesture);
+
+        void sync_inline_images();
+
+        void draw_inline_image(const reader::LayoutBlock &block, int y, int shift = 0) const;
+
+        void save_library_preferences();
+        void release_image();
+        std::string selected_filename() const;
+        void refresh_library(const std::string &keep);
+        void ensure_library_order(const std::string &keep);
+        void restore_library_selection(const std::string &keep);
+
+        void update_cover();
+        static bool load_cover_bytes(const std::string &path, const std::string &cover_path, std::string &bytes, std::string &error);
+
+        float fit_scale(float width, float height) const;
+        void clamp_pan();
+
+        void show_illustration(std::size_t index, Screen return_to);
+        const Palette &palette() const { return screen_ == Screen::Reader && !interface_layer_ ? palettes[settings_.theme] : menu_palette; }
+        unsigned reading_pixels() const { return 22 + settings_.font * 4 + settings_.font_half_step * 2; }
+        int reading_left() const { return 32 + settings_.margin * 16; }
+        int reading_width() const { return 960 - 2 * reading_left(); }
+        reader::FontRole reading_font() const;
+        reader::LayoutOptions layout_options() const;
+        int line_height() const { return static_cast<int>(std::lround(reading_pixels() * (1.2f + settings_.spacing * 0.3f))); }
+
+        std::string fit(std::string text, float scale, int width, reader::FontRole role) const;
+        std::vector<reader::Line> ui_wrap(const std::string &value, int width, unsigned pixels, reader::FontRole role, bool title = false) const;
+
+        void text(int x, int y, unsigned color, float scale, const std::string &value, int width = 864,
+                  reader::FontRole role = reader::FontRole::Interface) const;
+
+        void heading(const std::string &title, const std::string &subtitle) const;
+
+        void browse_folder(const std::string &folder, const std::string &restore = {});
+
+        void import_selection();
+        bool can_locate(const reader::LibraryItem &item) const;
+        void locate_book(const reader::LibraryItem &replacement);
+        void tick_browser();
+
+        bool add_to_library(const std::string &filename);
+
+        void scan(const std::string &restore = {}, bool force_refresh = false, bool startup = false);
+        void invalidate_book_assets(const reader::LibraryItem &item);
+        static void load_library_item(reader::LibraryItem &item);
+
+        void open_local_contents();
+        void open();
+
+        bool move_to_position(std::size_t chapter, std::size_t offset);
+
+        bool open_document_target(const reader::DocumentTarget &target);
+
+        std::vector<std::size_t> page_links() const;
+
+        void show_page_links(std::size_t first);
+
+        void start_narration();
+
+        bool change_chapter(std::size_t index, std::size_t offset, bool at_end = false, const std::string &fragment = {}, bool allow_fetch = true,
+                            const reader::perf::ReaderLoad *book_load = nullptr);
+
+        void reflow(std::size_t offset);
+
+        bool save();
+
+        void draw_library() const;
+        void draw_book() const;
+        void draw_book_details(const reader::LibraryItem &item, bool online) const;
+        void capture_reader_frame();
+        void capture_turn_page(bool dragging = false);
+        void start_page_turn(bool forward);
+        std::uint64_t turn_duration() const;
+        float page_turn_remaining() const;
+        void draw_page_curl(float remaining) const;
+        void draw_reader() const;
+
+        static reader::FontStyle font_style_for(unsigned style);
+
+        void draw_styled_line(const reader::LayoutBlock &line, const std::vector<reader::StyleSpan> &styles,
+                              int left_x, int max_width, int y, int shift,
+                              unsigned text_color, unsigned heading_color) const;
+
+        void draw_line(const reader::LayoutBlock &line, int y, int shift = 0) const;
+
+        void draw_contents() const;
+        void draw_chapters(bool online) const;
+        void draw_illustrations() const;
+        void draw_image() const;
+        void draw_settings() const;
+
+        std::size_t current_page_index() const;
+        reader::ReadingEstimate current_reading_estimate() const;
+        void open_quick_hud(int initial_row = 0);
+        void flush_quick_hud_settings();
+        void close_quick_hud(bool commit = true);
+        void scrub_to_page(std::size_t target_page);
+        void activate_quick_hud_action(int index);
+        bool input_quick_hud(unsigned pressed);
+        bool gesture_quick_hud(const reader::controls::Gesture &gesture);
+        void draw_quick_hud() const;
+        void draw_night_overlay() const;
+
+        struct LibraryView
+        {
+            std::string filename, query;
+            reader::LibraryFilter filter;
+            bool search_active;
+        };
+        std::map<int, LibraryView> library_views_;
+        std::map<int, int> focus_memory_;
+        bool focus_result_ = true, settings_sidebar_return_ = false;
+        int settings_nav_return_ = 0, bookmarks_nav_return_ = 0;
+        std::size_t import_selected_ = 0, source_selected_ = 0, catalog_selected_ = 0;
+        reader::LibraryFilter import_filter_ = reader::LibraryFilter::All;
+        std::string import_query_;
+        reader::VitaFonts fonts_;
+        mutable std::map<std::tuple<int, unsigned, reader::FontRole, std::string>, std::string> fit_cache_;
+        mutable std::map<std::tuple<int, unsigned, reader::FontRole, bool, std::string>, std::vector<reader::Line>> wrap_cache_;
+        std::unique_ptr<vita2d_texture, TextureDeleter> backdrop_;
+        std::unique_ptr<vita2d_texture, TextureDeleter> logo_;
+        std::vector<CoverTexture> covers_;
+        reader::LibraryItem online_detail_item_;
+        std::vector<BookmarkPreview> bookmark_previews_;
+        mutable std::vector<BookmarkRow> bookmark_indices_;
+        mutable bool bookmarks_dirty_ = true;
+        bool library_order_dirty_ = true, ordered_importing_ = false;
+        reader::LibrarySort ordered_sort_ = reader::LibrarySort::Title;
+        reader::LibraryFilter ordered_filter_ = reader::LibraryFilter::All;
+        std::string ordered_query_;
+        int nav_selected_ = 0, nav_active_ = 0, about_selected_ = 0;
+        bool sidebar_focus_ = true, pending_bookmark_ = false;
+        reader::BookmarkPosition pending_bookmark_position_;
+        std::size_t bookmark_selected_ = 0;
+        KeyboardPurpose ime_purpose_ = KeyboardPurpose::OnlineSearch;
+        reader::BookSearch book_search_;
+        std::size_t search_selected_ = 0;
+        bool library_search_active_ = false, add_book_menu_ = false;
+        int library_scroll_ = 0, library_scroll_drawn_ = 0, library_scroll_from_ = 0, library_drag_origin_ = 0;
+        std::uint64_t library_scroll_started_ = 0;
+        bool library_scrolling_down_ = true, library_dragging_ = false;
+        std::string library_query_;
+        Screen settings_return_ = Screen::Home, bookmarks_return_ = Screen::Home;
+        bool interface_layer_ = false;
+        bool redraw_ = true;
+        static constexpr std::uint64_t page_turn_duration = 180000;
+        static constexpr std::uint64_t scroll_duration = 160000, bars_duration = 240000;
+        std::uint64_t scroll_until_ = 0, bars_until_ = 0, page_turn_span_ = page_turn_duration;
+        float scroll_from_ = 0, page_turn_from_ = 1, page_turn_to_ = 0, curl_touch_y_ = 0.5f;
+        int drag_axis_ = 0;
+        std::size_t drag_origin_top_ = 0;
+        float drag_progress_ = 0, drag_scroll_ = 0;
+        bool reuse_turn_capture_ = false;
+        bool page_drag_settle_ = false;
+        std::uint64_t page_turn_until_ = 0;
+        bool page_turn_forward_ = true;
+        std::unique_ptr<vita2d_texture, TextureDeleter> turn_page_;
+        std::string pressed_action_;
+        std::uint64_t pressed_until_ = 0;
+        std::size_t description_row_ = 0;
+        bool immersive_ = true, library_initialized_ = false;
+        std::vector<Action> menu_;
+        struct MenuParent
+        {
+            std::vector<Action> actions;
+            std::string title;
+            std::size_t selected;
+            bool add_book;
+        };
+        std::vector<MenuParent> menu_parents_;
+        std::string menu_title_, notice_;
+        std::size_t menu_selected_ = 0;
+        std::uint64_t notice_until_ = 0;
+        bool retry_available_ = false, retry_in_place_ = false, retry_bookmark_ = false, online_started_ = false;
+        reader::online::Request retry_request_;
+        std::vector<bool> offline_chapters_;
+        std::size_t offline_count_ = 0, online_saved_chapter_ = 0, download_completed_ = 0, download_total_ = 0;
+        reader::speech::Player speech_{reader::speech::platform_audio};
+        reader::speech::State speech_seen_ = reader::speech::State::Idle;
+        std::size_t speech_offset_ = 0;
+        std::uint64_t speech_deadline_ = 0;
+        reader::online::Service online_{"app0:", books_directory + "/Online"};
+        reader::online::Result online_catalog_;
+        reader::online::Novel online_novel_;
+        std::string online_source_, online_manifest_, online_browse_url_, online_query_;
+        std::size_t online_selected_ = 0, pending_offset_ = 0;
+        bool online_busy_ = false, removal_busy_ = false, online_read_in_place_ = false, pending_end_ = false, ime_active_ = false, online_from_library_ = false;
+        SceWChar16 ime_input_[65]{}, ime_initial_[1]{};
+        reader::Settings settings_;
+        reader::Settings previous_settings_;
+        reader::Book book_;
+        reader::Publication publication_;
+        reader::Progress progress_;
+        std::vector<reader::LibraryItem> entries_;
+        std::vector<reader::LibraryItem> collection_entries_;
+        bool collection_suspended_ = false, collection_dirty_ = false;
+        bool library_preferences_pending_ = false;
+        reader::Progress persisted_progress_;
+        std::string persisted_filename_;
+        std::vector<std::string> library_books_;
+        bool importing_ = false, library_writable_ = true;
+        std::vector<std::size_t> order_;
+        reader::LibrarySort sort_ = reader::LibrarySort::Title;
+        reader::LibraryFilter filter_ = reader::LibraryFilter::All;
+        vita2d_texture *image_ = nullptr;
+        std::string cover_key_;
+        float zoom_ = 1, pan_x_ = 0, pan_y_ = 0;
+        bool inspecting_ = false;
+        std::uint64_t inspection_hint_until_ = 0;
+        std::size_t illustration_selected_ = 0;
+        std::vector<reader::LayoutBlock> lines_;
+        std::vector<std::size_t> pages_;
+        std::vector<std::size_t> page_units_;
+        std::vector<InlineTexture> inline_images_;
+        std::string active_filename_, message_;
+        mutable std::string feedback_message_;
+        mutable std::size_t feedback_page_ = 0;
+        std::string current_folder_;
+        std::string last_import_folder_;
+        std::string relink_filename_;
+        FileBrowser browser_{books_directory, library_path};
+        std::map<std::string, reader::LibraryItem> import_marks_;
+        bool browser_loading_ = false, browser_import_busy_ = false;
+        std::size_t browser_progress_ = 0;
+        std::size_t browser_first_ = 0;
+        std::string browser_error_;
+        std::size_t folder_revision_ = 0;
+        std::size_t selected_ = 0, top_ = 0;
+        std::size_t chapter_ = 0, contents_selected_ = 0;
+        bool contents_sections_ = false;
+        std::vector<std::pair<std::size_t, std::size_t>> link_returns_;
+        bool contents_from_details_ = false;
+        struct StatusSnapshot
+        {
+            bool has_time = false, charging = false;
+            std::uint16_t hour = 0, minute = 0;
+            int battery_percent = -1;
+            int wifi_state = -1;
+        };
+        int setting_row_ = 0, setting_first_ = 0;
+        bool system_circle_confirm_ = false, system_time_24h_ = true;
+        StatusSnapshot status_;
+        bool status_polled_ = false;
+        std::uint64_t status_next_poll_ = 0;
+        std::uint64_t keep_awake_next_tick_ = 0;
+        bool power_resumed_ = false;
+        bool quick_hud_open_ = false;
+        int quick_hud_row_ = 0, quick_hud_action_ = 0, quick_hud_drag_row_ = -1;
+        bool quick_hud_settings_dirty_ = false, quick_hud_scrubbed_ = false;
+        std::size_t quick_hud_origin_chapter_ = 0, quick_hud_origin_top_ = 0;
+        Screen screen_ = Screen::Home;
+        std::uint64_t input_started_ = 0;
+        std::uint64_t library_assets_revision_ = 0;
+        LibraryAssets library_assets_;
+        std::map<std::string, std::string> thumbnail_generation_;
+#ifdef NOVELREADER_PROFILE
+        std::uint64_t startup_started_ = 0, library_started_ = 0;
+        bool library_first_presented_ = false;
+#endif
+        reader::perf::ReaderLoad pending_reader_load_;
+        Screen image_return_ = Screen::Illustrations;
+    };
+} // namespace novelreader

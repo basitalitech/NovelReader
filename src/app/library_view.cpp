@@ -1,0 +1,1582 @@
+#include "app/app_state.hpp"
+
+namespace novelreader
+{
+    bool App::input_library(unsigned pressed)
+    {
+        if (!pressed)
+            return true; // Idle controller polls must leave the touch viewport alone.
+        if (pressed & SCE_CTRL_CIRCLE)
+        {
+            if (!importing_ && library_search_active_)
+            {
+                exit_library_search();
+            }
+            else if (importing_ && !current_folder_.empty())
+            {
+                const auto child = current_folder_;
+                std::string parent;
+                if (child.back() != '/')
+                {
+                    const auto slash = child.find_last_of('/'), colon = child.find(':');
+                    parent = child.substr(0, slash == colon + 1 ? colon + 2 : slash);
+                }
+                browse_folder(parent, child);
+            }
+            else if (importing_)
+            {
+                finish_import(relink_filename_);
+            }
+            else
+            {
+                navigate(0);
+                sidebar_focus_ = true;
+            }
+            return true;
+        }
+        if (!importing_)
+        {
+            if ((pressed & SCE_CTRL_UP) && selected_ >= 4)
+                selected_ -= 4;
+            if ((pressed & SCE_CTRL_DOWN) && (selected_ / 4 + 1) * 4 < order_.size())
+                selected_ = std::min(selected_ + 4, order_.size() - 1);
+            if (pressed & SCE_CTRL_LEFT)
+            {
+                if (selected_ > 0)
+                    --selected_;
+            }
+            if ((pressed & SCE_CTRL_RIGHT) && selected_ + 1 < order_.size())
+                ++selected_;
+        }
+        else
+        {
+            if ((pressed & SCE_CTRL_UP) && selected_ > 0)
+                --selected_;
+            if ((pressed & SCE_CTRL_DOWN) && selected_ + 1 < order_.size())
+                ++selected_;
+            if ((pressed & SCE_CTRL_LEFT) && !order_.empty())
+                selected_ = selected_ > list_page ? selected_ - list_page : 0;
+            if ((pressed & SCE_CTRL_RIGHT) && !order_.empty())
+                selected_ = std::min(selected_ + list_page, order_.size() - 1);
+        }
+        if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN))
+            ensure_library_visible(true);
+        if (pressed & SCE_CTRL_SQUARE)
+        {
+            if (importing_)
+                import_selection();
+            else
+                perform({"Search", 0, Command::Search});
+            return true;
+        }
+        if (pressed & SCE_CTRL_TRIANGLE)
+        {
+            if (!importing_)
+            {
+                importing_ = true;
+                browse_folder("");
+            }
+            else
+                scan({}, true);
+        }
+        update_cover();
+        if ((pressed & SCE_CTRL_CROSS) && !order_.empty())
+        {
+            if (importing_)
+                open();
+            else
+                perform({"Details", 0, Command::Details});
+        }
+        return true;
+    }
+    int App::max_library_scroll() const
+    {
+        const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
+        const auto rows = (order_.size() + columns - 1) / columns;
+        return std::max(0, (static_cast<int>(rows) - 1) * reader::ui::grid_pitch + reader::ui::grid_height - library_viewport);
+    }
+    void App::ensure_library_visible(bool animate)
+    {
+        if (importing_)
+        {
+            if (selected_ < browser_first_)
+                browser_first_ = selected_;
+            if (selected_ >= browser_first_ + list_page)
+                browser_first_ = selected_ - list_page + 1;
+            return;
+        }
+        if (order_.empty())
+        {
+            library_scroll_ = library_scroll_drawn_ = 0;
+            library_scroll_started_ = 0;
+            return;
+        }
+        const int top = static_cast<int>(selected_ / reader::ui::grid_columns) * reader::ui::grid_pitch;
+        const int minimum = top + reader::ui::grid_height - library_viewport;
+        const int next = std::max(0, std::min(max_library_scroll(), std::max(minimum, std::min(top, library_scroll_))));
+        if (animate && next == library_scroll_)
+            return;
+        if (next != library_scroll_)
+        {
+            library_scrolling_down_ = next > library_scroll_;
+            if (screen_ == Screen::Library)
+                library_assets_.discard_queued_covers();
+        }
+        library_scroll_ = next;
+        library_scroll_from_ = library_scroll_drawn_;
+        library_scroll_started_ = animate && library_scroll_drawn_ != next ? std::max<std::uint64_t>(1, sceKernelGetProcessTimeWide()) : 0;
+        if (!library_scroll_started_)
+            library_scroll_drawn_ = next;
+    }
+    std::size_t App::library_first() const
+    {
+        return (library_scroll_drawn_ + reader::ui::grid_pitch - reader::ui::grid_height) / reader::ui::grid_pitch * reader::ui::grid_columns;
+    }
+    std::size_t App::library_end() const
+    {
+        const auto rows = (library_scroll_drawn_ + library_viewport + reader::ui::grid_pitch - 1) / reader::ui::grid_pitch;
+        return std::min(order_.size(), static_cast<std::size_t>(rows * reader::ui::grid_columns));
+    }
+    void App::finish_library_drag()
+    {
+        if (!library_dragging_)
+            return;
+        library_dragging_ = false;
+        if (order_.empty() || screen_ != Screen::Library || importing_)
+            return;
+        const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
+        const auto row = (library_scroll_drawn_ + library_viewport / 2) / reader::ui::grid_pitch;
+        selected_ = std::min(row * columns + selected_ % columns, order_.size() - 1);
+        focus_memory_[focus_key()] = 1000 + selected_;
+        redraw_ = true;
+    }
+    void App::drag_library(const reader::controls::Gesture &gesture)
+    {
+        if (gesture.kind == reader::controls::GestureKind::Release)
+        {
+            finish_library_drag();
+            return;
+        }
+        if (!library_dragging_)
+        {
+            if (!reader::ui::Rect{232, reader::ui::grid_top, 704, library_viewport}.contains(gesture.start_x, gesture.start_y) ||
+                std::abs(gesture.dy) <= std::abs(gesture.dx) || !max_library_scroll())
+                return;
+            library_dragging_ = true;
+            library_scroll_started_ = 0;
+            library_drag_origin_ = library_scroll_drawn_;
+        }
+        const auto position = std::max(0, std::min(max_library_scroll(), library_drag_origin_ - static_cast<int>(std::lround(gesture.dy))));
+        if (position != library_scroll_drawn_)
+        {
+            library_scrolling_down_ = position > library_scroll_drawn_;
+            if (position / reader::ui::grid_pitch != library_scroll_drawn_ / reader::ui::grid_pitch)
+                library_assets_.discard_queued_covers();
+        }
+        library_scroll_drawn_ = library_scroll_ = position;
+        redraw_ = true;
+    }
+    void App::move_library_row(bool forward)
+    {
+        if (order_.empty())
+            return;
+        const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
+        auto next = selected_;
+        if (forward && (selected_ / columns + 1) * columns < order_.size())
+            next = std::min(selected_ + columns, order_.size() - 1);
+        if (!forward && selected_ >= columns)
+            next = selected_ - columns;
+        focus_library_book(next);
+    }
+    void App::focus_library_book(std::size_t index)
+    {
+        set_item(index, true);
+        focus_memory_[focus_key()] = 1000 + selected_;
+    }
+    void App::set_item(std::size_t index, bool animate)
+    {
+        if (screen_ == Screen::Library)
+        {
+            if (selected_ == index && !importing_)
+                return;
+            selected_ = index;
+            ensure_library_visible(animate);
+            update_cover();
+        }
+        else if (screen_ == Screen::Contents)
+            contents_selected_ = index;
+        else if (screen_ == Screen::Illustrations)
+            illustration_selected_ = index;
+        else if (screen_ == Screen::Bookmarks)
+            bookmark_selected_ = index;
+        else
+            online_selected_ = index;
+    }
+    void App::turn_collection_page(bool next)
+    {
+        if (screen_ == Screen::Library && !importing_)
+        {
+            move_library_row(next);
+            return;
+        }
+        const auto count = page_count(), limit = page_limit(), selected = page_selection();
+        if (!count)
+            return;
+        const auto first = selected / limit * limit, column = selected % limit;
+        if (next && first + limit < count)
+            set_item(std::min(first + limit + column, count - 1));
+        else if (!next && first >= limit)
+            set_item(first - limit + column);
+        // Keep focus on the selected book when paging from a shoulder shortcut.
+        auto &id = focus_memory_[focus_key()];
+        if (id >= 1000)
+            id = 1000 + static_cast<int>(page_selection());
+    }
+    void App::ensure_setting_visible()
+    {
+        setting_row_ = std::max(0, std::min(reader::ui::settings_count - 1, setting_row_));
+        const int max_first = std::max(0, reader::ui::settings_count - reader::ui::settings_visible);
+        if (setting_row_ < setting_first_)
+            setting_first_ = setting_row_;
+        else if (setting_row_ >= setting_first_ + reader::ui::settings_visible)
+            setting_first_ = setting_row_ - reader::ui::settings_visible + 1;
+        setting_first_ = std::max(0, std::min(max_first, setting_first_));
+    }
+    int App::typeface_index() const
+    {
+        if (settings_.reading_font == reader::reading_font_custom)
+        {
+            const auto &custom = fonts_.custom_fonts();
+            for (std::size_t i = 0; i < custom.size(); ++i)
+                if (custom[i].name == settings_.custom_font)
+                    return 3 + static_cast<int>(i);
+            return 0;
+        }
+        return std::max(0, std::min(2, settings_.reading_font));
+    }
+    int App::typeface_count() const
+    {
+        return 3 + static_cast<int>(fonts_.custom_fonts().size());
+    }
+    void App::sync_custom_font()
+    {
+        if (settings_.reading_font == reader::reading_font_custom)
+        {
+            if (!fonts_.select_custom_font(settings_.custom_font))
+            {
+                settings_.reading_font = 0;
+                settings_.custom_font.clear();
+            }
+        }
+    }
+    void App::adjust_setting(int row, int delta)
+    {
+        if (row < 0 || row >= reader::ui::settings_count)
+            return;
+        if (row == 0)
+        {
+            const int next = std::max(0, std::min(typeface_count() - 1, typeface_index() + delta));
+            if (next < 3)
+            {
+                settings_.reading_font = next;
+                settings_.custom_font.clear();
+            }
+            else
+            {
+                settings_.reading_font = reader::reading_font_custom;
+                settings_.custom_font = fonts_.custom_fonts()[static_cast<std::size_t>(next - 3)].name;
+                sync_custom_font();
+            }
+            return;
+        }
+        if (row == 1)
+        {
+            set_font_step(settings_.font * 2 + settings_.font_half_step + delta);
+            return;
+        }
+        int *value = row == 2 ? &settings_.spacing
+                     : row == 3 ? &settings_.theme
+                     : row == 4 ? &settings_.page_effect
+                     : row == 5 ? &settings_.margin
+                     : row == 6 ? &settings_.status_bar
+                     : row == 7 ? &settings_.confirm_button
+                     : row == 8 ? &settings_.rear_touch
+                     : row == 9 ? &settings_.night_dimmer
+                     : row == 10 ? &settings_.blue_light_warmth
+                     : row == 11 ? &settings_.text_align
+                     : row == 12 ? &settings_.paragraph_indent
+                                 : &settings_.paragraph_spacing;
+        const int max_value = row == 3 ? reader::page_theme_count - 1 : row == 9 ? reader::night_dimmer_max
+                                                                    : row == 10  ? reader::blue_light_warmth_max
+                                                                    : row == 11  ? 1
+                                                                                 : 2;
+        *value = std::max(0, std::min(max_value, *value + delta));
+    }
+    void App::set_font_step(int step)
+    {
+        step = std::max(0, std::min(4, step));
+        settings_.font = step / 2;
+        settings_.font_half_step = step % 2;
+    }
+    void App::cancel_settings()
+    {
+        settings_ = previous_settings_;
+        immersive_ = settings_.immersive != 0;
+        sync_custom_font();
+    }
+    void App::finish_settings(bool apply)
+    {
+        const bool applied = apply && apply_settings();
+        if (!apply)
+            cancel_settings();
+        if (apply && settings_return_ != Screen::Reader)
+        {
+            screen_ = Screen::Settings;
+            nav_active_ = nav_selected_ = 3;
+            sidebar_focus_ = false;
+            if (applied)
+                previous_settings_ = settings_;
+        }
+        else
+        {
+            screen_ = settings_return_;
+            nav_active_ = nav_selected_ = settings_nav_return_;
+            sidebar_focus_ = settings_sidebar_return_;
+        }
+        if (applied && (message_.empty() || message_ == notice_))
+        {
+            retry_available_ = false;
+            message_ = "Settings applied.";
+        }
+    }
+    void App::begin_import()
+    {
+        if (screen_ == Screen::Settings)
+            cancel_settings();
+        import_selected_ = selected_;
+        import_filter_ = filter_;
+        import_query_ = library_query_;
+        save();
+        clear_reading();
+        release_image();
+        screen_ = Screen::Library;
+        importing_ = true;
+        sidebar_focus_ = false;
+        import_marks_.clear();
+        browse_folder(last_import_folder_);
+    }
+    void App::finish_import(std::string restore)
+    {
+        browser_.cancel();
+        browser_loading_ = false;
+        importing_ = false;
+        relink_filename_.clear();
+        filter_ = import_filter_;
+        library_query_ = import_query_;
+        scan(restore);
+        if (restore.empty())
+            selected_ = order_.empty() ? 0 : std::min(import_selected_, order_.size() - 1);
+        focus_memory_[static_cast<int>(Screen::Library)] = 200;
+        update_cover();
+    }
+    bool App::apply_settings()
+    {
+        bool applied = true;
+        immersive_ = settings_.immersive != 0;
+        sync_custom_font();
+        if (!lines_.empty())
+        {
+            const auto offset = lines_[top_].offset;
+            try
+            {
+                if (settings_.reading_font != previous_settings_.reading_font ||
+                    settings_.custom_font != previous_settings_.custom_font ||
+                    settings_.font != previous_settings_.font || settings_.font_half_step != previous_settings_.font_half_step ||
+                    settings_.margin != previous_settings_.margin || settings_.spacing != previous_settings_.spacing ||
+                    settings_.immersive != previous_settings_.immersive ||
+                    settings_.text_align != previous_settings_.text_align ||
+                    settings_.paragraph_indent != previous_settings_.paragraph_indent ||
+                    settings_.paragraph_spacing != previous_settings_.paragraph_spacing)
+                    reflow(offset);
+            }
+            catch (const std::exception &)
+            {
+                settings_ = previous_settings_;
+                immersive_ = settings_.immersive != 0;
+                message_ = "Layout too large. Previous settings restored.";
+                applied = false;
+            }
+            save();
+        }
+        if (settings_.page_effect != static_cast<int>(reader::PageEffect::PageCurl))
+        {
+            vita2d_wait_rendering_done();
+            turn_page_.reset();
+        }
+        if (!reader::save_settings(settings_path, settings_))
+        {
+            message_ = "Could not save settings. Check storage.";
+            applied = false;
+        }
+        return applied;
+    }
+    const std::vector<App::BookmarkRow> &App::bookmarks() const
+    {
+        if (bookmarks_dirty_)
+        {
+            bookmark_indices_.clear();
+            for (std::size_t i = 0; i < entries_.size(); ++i)
+                if (!entries_[i].directory)
+                    for (std::size_t mark = 0; mark < entries_[i].progress.bookmark_count(); ++mark)
+                        bookmark_indices_.push_back({i, mark});
+            bookmarks_dirty_ = false;
+        }
+        return bookmark_indices_;
+    }
+    void App::open_bookmark(BookmarkRow row)
+    {
+        const auto filename = entries_[row.entry].filename;
+        const auto mark = entries_[row.entry].progress.bookmark_at(row.index);
+        library_query_.clear();
+        library_search_active_ = false;
+        filter_ = reader::LibraryFilter::All;
+        refresh_library(filename);
+        update_cover();
+        if (!active_filename_.empty())
+            save();
+        open();
+        if (screen_ == Screen::Reader)
+        {
+            if (move_to_position(mark.chapter, mark.offset))
+                save();
+        }
+        else if (screen_ == Screen::Novel)
+        {
+            pending_bookmark_ = true;
+            pending_bookmark_position_ = mark;
+            online_read_in_place_ = false;
+            begin_online_read(mark.chapter);
+        }
+    }
+    void App::delete_bookmark()
+    {
+        const auto &marks = bookmarks();
+        if (bookmark_selected_ >= marks.size())
+            return;
+        const auto row = marks[bookmark_selected_];
+        auto &item = entries_[row.entry];
+        auto saved = item.progress;
+        saved.remove_bookmark(row.index);
+        if (!reader::save_progress(reader::progress_path(progress_directory, item.filename), saved))
+        {
+            message_ = "Could not remove bookmark. Check storage.";
+            return;
+        }
+        item.progress = saved;
+        bookmarks_dirty_ = true;
+        if (active_filename_ == item.filename)
+            progress_ = saved;
+        if (bookmark_selected_ && bookmark_selected_ + 1 == marks.size())
+            --bookmark_selected_;
+        notify("Bookmark removed.");
+    }
+    std::string App::bookmark_key(const reader::LibraryItem &item, const reader::BookmarkPosition &mark) const
+    {
+        return item.path + ":" + std::to_string(mark.chapter) + ":" + std::to_string(mark.offset);
+    }
+    std::string App::bookmark_quote(const reader::Book &book, std::size_t offset, const std::string &fallback)
+    {
+        auto at = std::min(offset, book.text.size());
+        while (at < book.text.size() && (static_cast<unsigned char>(book.text[at]) & 0xc0) == 0x80)
+            ++at;
+        auto end = std::min(at + 240, book.text.size());
+        while (end < book.text.size() && end > at && (static_cast<unsigned char>(book.text[end]) & 0xc0) == 0x80)
+            --end;
+        auto quote = book.text.substr(at, end - at);
+        for (auto &c : quote)
+            if (c == '\n' || c == '\r' || c == '\t')
+                c = ' ';
+        return quote.empty() ? fallback : "“" + quote + "”";
+    }
+    std::string App::load_bookmark_preview(const std::string &path, const reader::BookmarkPosition &mark, const std::string &fallback)
+    {
+        const reader::perf::Scope timing(reader::perf::Event::BookmarkPreview);
+        reader::Publication publication;
+        reader::Book book;
+        std::string error;
+        if (reader::open_publication(path, publication, error))
+        {
+            reader::Progress tmp{};
+            tmp.chapter = mark.chapter;
+            tmp.offset = mark.offset;
+            reader::migrate_txt_progress(publication, tmp);
+            if (tmp.chapter < publication.chapters.size() &&
+                reader::load_chapter(publication, tmp.chapter, book, error))
+                return bookmark_quote(book, tmp.offset, fallback);
+        }
+        return fallback;
+    }
+    void App::warm_bookmark_previews()
+    {
+        const auto &marks = bookmarks();
+        for (std::size_t i = 0; i < std::min<std::size_t>(3, marks.size()); ++i)
+        {
+            const auto &item = entries_[marks[i].entry];
+            const auto mark = item.progress.bookmark_at(marks[i].index);
+            try
+            {
+                bookmark_previews_.push_back({bookmark_key(item, mark), load_bookmark_preview(item.path, mark, item.title)});
+            }
+            catch (const std::exception &)
+            { /* Missing previews can still load on demand. */
+            }
+        }
+    }
+    void App::remember_bookmark(const reader::LibraryItem &item)
+    {
+        if (!progress_.has_bookmark || progress_.bookmark_chapter != chapter_)
+            return;
+        const auto key = bookmark_key(item, progress_.bookmark_at(0));
+        for (auto &preview : bookmark_previews_)
+            if (preview.key == key)
+            {
+                preview.quote = bookmark_quote(book_, progress_.bookmark, item.title);
+                return;
+            }
+        if (bookmark_previews_.size() >= 24)
+            bookmark_previews_.erase(bookmark_previews_.begin());
+        bookmark_previews_.push_back({key, bookmark_quote(book_, progress_.bookmark, item.title)});
+    }
+    void App::sync_bookmark_previews()
+    {
+        if (screen_ != Screen::Bookmarks || library_assets_.busy())
+            return;
+        const auto &marks = bookmarks();
+        const auto first = bookmark_selected_ / 3 * 3;
+        for (auto i = first; i < marks.size() && i < first + 3; ++i)
+        {
+            const auto &item = entries_[marks[i].entry];
+            const auto mark = item.progress.bookmark_at(marks[i].index);
+            const auto key = bookmark_key(item, mark);
+            const auto found = std::find_if(bookmark_previews_.begin(), bookmark_previews_.end(), [&](const BookmarkPreview &preview)
+                                            { return preview.key == key; });
+            if (found != bookmark_previews_.end())
+            {
+                std::rotate(found, found + 1, bookmark_previews_.end());
+                continue;
+            }
+            queue_library_asset({LibraryAsset::Kind::Bookmark, key, library_assets_revision_, item.title},
+                                [path = item.path, mark](LibraryAsset &asset)
+                                {
+                                    asset.quote = load_bookmark_preview(path, mark, asset.quote);
+                                });
+            return;
+        }
+    }
+    void App::schedule_library_assets()
+    {
+        if (library_assets_.busy())
+            return;
+        sync_covers();
+        sync_bookmark_previews();
+        if (!library_assets_.busy() && !thumbnail_generation_.empty())
+        {
+            const auto next = thumbnail_generation_.begin();
+            const auto task = next->second.empty()
+                                  ? LibraryAssets::Task{{LibraryAsset::Kind::CacheOnly, next->first, library_assets_revision_}, [](LibraryAsset &asset)
+                                                        { std::remove(reader::thumbnails::cache_path(thumbnails_directory, asset.key).c_str()); }}
+                                  : cover_task(next->first, next->second, LibraryAsset::Kind::CacheOnly);
+            thumbnail_generation_.erase(next);
+            queue_library_assets({task});
+        }
+    }
+    void App::defer_thumbnail(const reader::LibraryItem &item)
+    {
+        if (!item.cover_path.empty())
+            thumbnail_generation_[item.path] = item.cover_path;
+    }
+    void App::warm_cached_cover(const reader::LibraryItem &item)
+    {
+        if (item.cover_path.empty() || std::any_of(covers_.begin(), covers_.end(), [&](const CoverTexture &cover)
+                                                   { return cover.key == item.path; }))
+            return;
+        try
+        {
+            const auto &source = reader::is_online_book(item.path) ? item.cover_path : item.path;
+            const auto cache = reader::thumbnails::cache_path(thumbnails_directory, item.path);
+            const auto revision = reader::thumbnails::source_revision(source, item.cover_path);
+            auto pixels = reader::thumbnails::load(cache, revision);
+            if (auto *texture = upload_thumbnail(pixels))
+                covers_.push_back({item.path, std::unique_ptr<vita2d_texture, TextureDeleter>(texture)});
+        }
+        catch (const std::exception &)
+        { /* A cold or damaged thumbnail is rebuilt after the screen opens. */
+        }
+    }
+    void App::sync_covers()
+    {
+        if (library_assets_.busy() || (screen_ != Screen::Home && (screen_ != Screen::Library || importing_)))
+            return;
+        std::vector<LibraryAssets::Task> tasks;
+        const auto add = [&](const reader::LibraryItem &entry)
+        {
+            if (entry.cover_path.empty() || tasks.size() >= LibraryAssets::batch_size)
+                return;
+            const auto found = std::find_if(covers_.begin(), covers_.end(), [&](const CoverTexture &cover)
+                                            { return cover.key == entry.path; });
+            if (found != covers_.end())
+            {
+                std::rotate(found, found + 1, covers_.end());
+                return;
+            }
+            thumbnail_generation_.erase(entry.path);
+            tasks.push_back(cover_task(entry.path, entry.cover_path, LibraryAsset::Kind::Cover));
+        };
+        if (screen_ == Screen::Home)
+        {
+            const auto recent = reader::ui::recent_book(entries_);
+            if (recent < entries_.size())
+                add(entries_[recent]);
+        }
+        else
+        {
+            const auto first = library_first(), end = library_end();
+            for (auto i = first; i < end; ++i)
+                add(entries_[order_[i]]);
+            // Warm at most one adjacent row without evicting the visible grid.
+            if (end - first <= 8)
+            {
+                const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
+                const auto ahead = library_scrolling_down_ ? end : first - std::min(columns, first);
+                const auto limit = library_scrolling_down_ ? std::min(ahead + columns, order_.size()) : first;
+                for (auto i = ahead; i < limit; ++i)
+                    add(entries_[order_[i]]);
+            }
+        }
+        queue_library_assets(std::move(tasks));
+    }
+    LibraryAssets::Task App::cover_task(const std::string &path, const std::string &cover_path, LibraryAsset::Kind kind) const
+    {
+        return {{kind, path, library_assets_revision_}, [path, cover_path, kind](LibraryAsset &asset)
+                {
+                    const auto stamp_source = reader::is_online_book(path) ? cover_path : path;
+                    const auto cache = reader::thumbnails::cache_path(thumbnails_directory, path);
+                    const auto revision = reader::thumbnails::source_revision(stamp_source, cover_path);
+                    auto pixels = reader::thumbnails::load(cache, revision);
+                    if (pixels.rgba.empty())
+                    {
+                        const reader::perf::Scope timing(reader::perf::Event::CoverDecode);
+                        std::string bytes, error;
+                        if (!load_cover_bytes(path, cover_path, bytes, error))
+                            return;
+                        pixels = decode_thumbnail_pixels(bytes, reader::thumbnails::width, reader::thumbnails::height, error);
+                        if (!pixels.rgba.empty() && !revision.empty() &&
+                            revision == reader::thumbnails::source_revision(stamp_source, cover_path))
+                            reader::thumbnails::save(cache, revision, pixels);
+                    }
+                    if (kind == LibraryAsset::Kind::Cover)
+                        asset.pixels = std::move(pixels);
+                }};
+    }
+    void App::queue_library_asset(LibraryAsset asset, LibraryAssets::Load load)
+    {
+        queue_library_assets({{std::move(asset), std::move(load)}});
+    }
+    void App::queue_library_assets(std::vector<LibraryAssets::Task> tasks)
+    {
+        if (tasks.empty())
+            return;
+        try
+        {
+            library_assets_.start(tasks);
+        }
+        catch (const std::exception &)
+        {
+            for (auto &task : tasks)
+                if (task.asset.kind != LibraryAsset::Kind::CacheOnly)
+                    apply_library_asset(std::move(task.asset));
+            redraw_ = true;
+        }
+    }
+    void App::apply_library_asset(LibraryAsset asset)
+    {
+        if (asset.kind == LibraryAsset::Kind::Cover)
+        {
+            // 12 RGBA thumbnails of at most 144x200: <= 1.4 MiB plus padding.
+            CoverTexture cover{std::move(asset.key), {}};
+            cover.texture.reset(upload_thumbnail(asset.pixels));
+            if (covers_.size() >= 12)
+                covers_.erase(covers_.begin());
+            covers_.push_back(std::move(cover));
+            return;
+        }
+        if (std::any_of(bookmark_previews_.begin(), bookmark_previews_.end(), [&](const BookmarkPreview &preview)
+                        { return preview.key == asset.key; }))
+            return;
+        if (bookmark_previews_.size() >= 24)
+            bookmark_previews_.erase(bookmark_previews_.begin());
+        bookmark_previews_.push_back({std::move(asset.key), std::move(asset.quote)});
+    }
+    void App::draw_cover(const reader::LibraryItem &item, int x, int y, int width, int height, bool selected) const
+    {
+        using namespace reader::visual;
+        const bool grid = screen_ == Screen::Library && !importing_;
+        if (grid && (y + height <= reader::ui::grid_top || y >= reader::ui::grid_bottom))
+            return;
+        if (grid)
+            reader::visual::panel(x, y, width, height, false);
+        else
+            panel(x, y, width, height, selected);
+        vita2d_texture *texture = nullptr;
+        for (const auto &cover : covers_)
+            if (cover.key == item.path)
+            {
+                texture = cover.texture.get();
+                break;
+            }
+        if ((screen_ == Screen::Book || screen_ == Screen::Novel || screen_ == Screen::Contents || screen_ == Screen::OnlineChapters) && image_)
+            texture = image_;
+        vita2d_enable_clipping();
+        vita2d_set_clip_rectangle(x + 3, grid ? std::max(y + 3, reader::ui::grid_top) : y + 3,
+                                  x + width - 3, grid ? std::min(y + height - 3, reader::ui::grid_bottom) : y + height - 3);
+        if (texture)
+        {
+            const float scale = std::max(float(width - 6) / vita2d_texture_get_width(texture), float(height - 6) / vita2d_texture_get_height(texture));
+            vita2d_draw_texture_scale(texture, x + width / 2 - vita2d_texture_get_width(texture) * scale / 2,
+                                      y + height / 2 - vita2d_texture_get_height(texture) * scale / 2, scale, scale);
+        }
+        else
+        {
+            const int pixels = width > 100 ? 24 : 20, pitch = pixels + 2;
+            const auto rows = ui_wrap(item.title, width - 20, pixels, reader::FontRole::Interface);
+            const auto count = std::min<std::size_t>(rows.size(), 3);
+            int ty = y + (height - (static_cast<int>(count) - 1) * pitch) / 2 + pixels / 3;
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const auto w = fonts_.width(reader::FontRole::Interface, pixels, rows[i].text);
+                fonts_.draw(reader::FontRole::Interface, pixels, x + (width - w) / 2, ty, reader::visual::text, rows[i].text);
+                ty += pitch;
+            }
+        }
+        if (grid)
+            vita2d_set_clip_rectangle(232, reader::ui::grid_top, 936, reader::ui::grid_bottom);
+        else
+            vita2d_disable_clipping();
+    }
+    void App::draw_bookmarks() const
+    {
+        using namespace reader::visual;
+        this->text(232, 64, palette().text, 1.15f, "Bookmarks", 580, reader::FontRole::Heading);
+        const auto &marks = bookmarks();
+        this->text(232, 88, palette().muted, 0.68f, std::to_string(marks.size()) + " saved passages", 560);
+        const auto first = bookmark_selected_ / 3 * 3;
+        for (auto i = first; i < marks.size() && i < first + 3; ++i)
+        {
+            const auto &item = entries_[marks[i].entry];
+            const auto mark = item.progress.bookmark_at(marks[i].index);
+            const int y = reader::ui::bookmark_row(i - first).y;
+            panel(232, y, 704, 96, !sidebar_focus_ && i == bookmark_selected_);
+            icon(Icon::BookmarkFilled, 256, y + 48, palette().accent, 1.35f);
+            std::string quote = item.title;
+            const auto key = bookmark_key(item, mark);
+            for (const auto &preview : bookmark_previews_)
+                if (preview.key == key)
+                {
+                    quote = preview.quote;
+                    break;
+                }
+            this->text(278, y + 29, palette().text, 0.79f, quote, 625, reader::FontRole::Interface);
+            this->text(278, y + 57, palette().muted, 0.74f, item.title, 618);
+            this->text(278, y + 80, palette().accent, 0.65f, "Chapter " + std::to_string(mark.chapter + 1) + (item.error.empty() ? " · Continue from this bookmark" : " · Book unavailable"), 618);
+        }
+        if (marks.empty())
+        {
+            const int center_x = 232 + 704 / 2;
+            const auto centered = [&](int y, unsigned pixels, unsigned color, const std::string &value,
+                                      reader::FontRole role = reader::FontRole::Interface)
+            {
+                const auto line = fit(value, pixels / 26.f, 656, role);
+                fonts_.draw(role, pixels, center_x - fonts_.width(role, pixels, line) / 2, y, color, line);
+            };
+            icon(Icon::Bookmark, center_x, 255, palette().accent, 2);
+            centered(325, 26, palette().text, "Keep a favorite passage.", reader::FontRole::Heading);
+            centered(363, 21, palette().muted, "Reading controls → Bookmarks → Save bookmark keeps your place.");
+        }
+    }
+    void App::save_library_preferences()
+    {
+        if (!library_preferences_pending_ && settings_.library_sort == static_cast<int>(sort_) && settings_.library_filter == static_cast<int>(filter_))
+            return;
+        settings_.library_sort = static_cast<int>(sort_);
+        settings_.library_filter = static_cast<int>(filter_);
+        library_preferences_pending_ = !reader::save_settings(settings_path, settings_);
+        if (library_preferences_pending_)
+            message_ = "Could not save library preferences.";
+    }
+    std::string App::selected_filename() const
+    {
+        return order_.empty() ? "" : entries_[order_[selected_]].filename;
+    }
+    void App::refresh_library(const std::string &keep)
+    {
+        const reader::perf::Scope timing(reader::perf::Event::LibraryOrder);
+        bookmarks_dirty_ = true;
+        order_ = reader::library_order(entries_, sort_, importing_ ? reader::LibraryFilter::All : filter_);
+        if (!importing_ && !library_query_.empty())
+        {
+            auto query = library_query_;
+            const auto lower = [](unsigned char c)
+            { return static_cast<char>(std::tolower(c)); };
+            std::transform(query.begin(), query.end(), query.begin(), lower);
+            order_.erase(std::remove_if(order_.begin(), order_.end(), [&](std::size_t i)
+                                        {
+            auto title=entries_[i].title; std::transform(title.begin(),title.end(),title.begin(),lower);
+            return title.find(query)==std::string::npos; }),
+                         order_.end());
+        }
+        ordered_sort_ = sort_;
+        ordered_filter_ = filter_;
+        ordered_query_ = library_query_;
+        ordered_importing_ = importing_;
+        library_order_dirty_ = false;
+        restore_library_selection(keep);
+        release_image();
+    }
+    void App::ensure_library_order(const std::string &keep)
+    {
+        if (library_order_dirty_ || ordered_sort_ != sort_ || ordered_filter_ != filter_ ||
+            ordered_query_ != library_query_ || ordered_importing_ != importing_)
+            refresh_library(keep);
+        else
+            restore_library_selection(keep);
+    }
+    void App::restore_library_selection(const std::string &keep)
+    {
+        selected_ = order_.empty() ? 0 : std::min(selected_, order_.size() - 1);
+        for (std::size_t i = 0; i < order_.size(); ++i)
+            if (entries_[order_[i]].filename == keep)
+            {
+                selected_ = i;
+                break;
+            }
+        ensure_library_visible();
+    }
+    void App::update_cover()
+    {
+        // Details and chapter lists share one full-size cover texture. Import,
+        // Home and Reader never decode it on focus/activation.
+        if (screen_ != Screen::Book && screen_ != Screen::Novel && screen_ != Screen::OnlineChapters && screen_ != Screen::Contents)
+        {
+            release_image();
+            return;
+        }
+        if (screen_ == Screen::Book && order_.empty())
+        {
+            release_image();
+            return;
+        }
+        const reader::LibraryItem *item = nullptr;
+        if (screen_ == Screen::Novel || screen_ == Screen::OnlineChapters)
+            item = &online_detail_item_;
+        else if (screen_ == Screen::Contents)
+        {
+            for (const auto &candidate : entries_)
+                if (candidate.filename == active_filename_)
+                {
+                    item = &candidate;
+                    break;
+                }
+            if (!item && publication_.online)
+                item = &online_detail_item_;
+        }
+        else
+            item = &entries_[order_[selected_]];
+        if (!item)
+        {
+            release_image();
+            return;
+        }
+        const auto &entry = *item;
+        const auto key = entry.path + ":" + entry.cover_path;
+        if (cover_key_ == key)
+            return;
+        release_image();
+        cover_key_ = key;
+        if (entry.cover_path.empty())
+            return;
+        const reader::perf::Scope timing(reader::perf::Event::CoverDecode);
+        try
+        {
+            std::string bytes, error;
+            if (load_cover_bytes(entry.path, entry.cover_path, bytes, error))
+                image_ = decode_texture(bytes, error);
+        }
+        catch (const std::exception &)
+        {
+            // Optional artwork failures leave the details placeholder visible.
+        }
+    }
+    bool App::load_cover_bytes(const std::string &path, const std::string &cover_path, std::string &bytes, std::string &error)
+    {
+        return reader::is_online_book(path) ? reader::online::load_cover(path, bytes, error) : reader::load_epub_image(path, cover_path, bytes, error);
+    }
+    void App::browse_folder(const std::string &folder, const std::string &restore)
+    {
+        release_image();
+        order_.clear();
+        selected_ = 0;
+        browser_first_ = 0;
+        current_folder_ = folder;
+        if (restore.empty() && !folder.empty() && folder.compare(0, 5, "ux0:/") == 0)
+            last_import_folder_ = folder;
+        ++folder_revision_;
+        scan(restore);
+    }
+    void App::import_selection()
+    {
+        if (browser_loading_ || browser_import_busy_ || import_marks_.empty())
+            return;
+        if (!library_writable_)
+        {
+            browser_error_ = "Library index is unreadable. Restore it before importing.";
+            return;
+        }
+        std::vector<reader::LibraryItem> items;
+        for (const auto &marked : import_marks_)
+            items.push_back(marked.second);
+        browser_error_.clear();
+        browser_import_busy_ = true;
+        browser_.import(std::move(items), library_books_, load_library_item);
+    }
+    bool App::can_locate(const reader::LibraryItem &item) const
+    {
+        return item.missing && !reader::is_online_book(item.filename);
+    }
+    void App::locate_book(const reader::LibraryItem &replacement)
+    {
+        auto books = library_books_;
+        const auto old = std::find(books.begin(), books.end(), relink_filename_);
+        const auto identity = replacement.filename;
+        if (!library_writable_ || old == books.end())
+        {
+            browser_error_ = "Could not update Library. Check the library index.";
+            return;
+        }
+        if (reader::is_text_book(*old) != reader::is_text_book(identity) || reader::is_online_book(identity) ||
+            std::find(books.begin(), books.end(), identity) != books.end())
+        {
+            browser_error_ = "Choose a file of the same format that is outside your Library.";
+            return;
+        }
+        reader::Publication publication;
+        reader::Book text;
+        if (!reader::open_publication(replacement.path, publication, browser_error_) ||
+            (!publication.epub && !reader::load_book(replacement.path, text, browser_error_)))
+            return;
+        const auto old_save = reader::progress_path(progress_directory, *old);
+        const auto new_save = reader::progress_path(progress_directory, identity);
+        SceIoStat state{};
+        const bool has_progress = sceIoGetstat(old_save.c_str(), &state) >= 0;
+        const bool target_has_progress = sceIoGetstat(new_save.c_str(), &state) >= 0;
+        bool copied = false;
+        try
+        {
+            constexpr std::size_t max_progress_bytes = 256 * 1024;
+            const auto bytes = has_progress ? reader::online::read_file(old_save, max_progress_bytes) : std::string{};
+            // An interrupted transfer can leave the same save at both paths. That copy is safe to reuse.
+            if (new_save == old_save || (target_has_progress &&
+                                         (!has_progress || bytes != reader::online::read_file(new_save, max_progress_bytes))))
+            {
+                browser_error_ = "This file already has different reading progress.";
+                return;
+            }
+            if (has_progress && !target_has_progress)
+            {
+                if (!reader::detail::atomic_write(new_save, bytes))
+                    throw std::runtime_error("Could not copy reading progress.");
+                copied = true;
+            }
+        }
+        catch (const std::exception &)
+        {
+            browser_error_ = "Could not transfer reading progress. Check storage.";
+            return;
+        }
+        *old = identity;
+        if (!reader::save_library(library_path, books))
+        {
+            if (copied)
+                std::remove(new_save.c_str());
+            browser_error_ = "Could not update Library. Check storage.";
+            return;
+        }
+        library_books_ = std::move(books);
+        if (has_progress)
+            std::remove(old_save.c_str());
+        finish_import(identity);
+        if (library_search_active_ && selected_filename() != identity)
+        {
+            exit_library_search();
+            refresh_library(identity);
+            update_cover();
+        }
+        notify("Book located. Your reading position and bookmarks are available.");
+    }
+    void App::tick_browser()
+    {
+        auto result = browser_.poll();
+        if (!result)
+        {
+            if (browser_import_busy_)
+            {
+                const auto done = browser_.completed.load();
+                if (done != browser_progress_)
+                {
+                    browser_progress_ = done;
+                    redraw_ = true;
+                }
+            }
+            return;
+        }
+        if (!importing_)
+            return;
+        redraw_ = true;
+        ++folder_revision_;
+        if (!result->importing)
+        {
+            browser_loading_ = false;
+            browser_error_ = result->error;
+            if (result->refresh)
+            {
+                std::unordered_map<std::string, reader::LibraryItem *> cached;
+                for (auto &item : collection_entries_)
+                    cached.emplace(item.filename, &item);
+                for (const auto &item : result->items)
+                {
+                    const auto found = cached.find(item.filename);
+                    if (!item.directory && found != cached.end())
+                    {
+                        invalidate_book_assets(*found->second);
+                        *found->second = item;
+                    }
+                }
+            }
+            entries_ = std::move(result->items);
+            order_ = std::move(result->order);
+            ordered_sort_ = sort_;
+            ordered_filter_ = filter_;
+            ordered_query_ = library_query_;
+            ordered_importing_ = true;
+            library_order_dirty_ = false;
+            restore_library_selection(result->restore);
+            focus_memory_.erase(focus_key());
+            return;
+        }
+        browser_import_busy_ = false;
+        if (!result->saved)
+        {
+            browser_error_ = result->error;
+            return;
+        }
+        const auto added = result->items.size();
+        library_books_ = std::move(result->books);
+        for (auto &item : result->items)
+        {
+            defer_thumbnail(item);
+            collection_entries_.push_back(std::move(item));
+        }
+        const std::unordered_set<std::string> known(library_books_.begin(), library_books_.end());
+        for (auto it = import_marks_.begin(); it != import_marks_.end();)
+        {
+            if (known.count(it->first))
+                it = import_marks_.erase(it);
+            else
+                ++it;
+        }
+        if (added)
+        {
+            bookmarks_dirty_ = true;
+            collection_dirty_ = true;
+        }
+        browser_error_ = std::to_string(added) + " imported, " + std::to_string(result->skipped) + " already in Library";
+        if (result->failed)
+            browser_error_ += ", " + std::to_string(result->failed) + " unavailable (selected for retry)";
+        browser_error_ += ". Keep browsing or Back to finish.";
+    }
+    bool App::add_to_library(const std::string &filename)
+    {
+        if (!library_writable_)
+        {
+            message_ = "Library index is unreadable. Restore library.txt before adding books.";
+            return false;
+        }
+        if (std::find(library_books_.begin(), library_books_.end(), filename) != library_books_.end())
+        {
+            notify("Already in your library.");
+            return true;
+        }
+        auto updated = library_books_;
+        updated.push_back(filename);
+        if (!reader::save_library(library_path, updated))
+        {
+            message_ = "Could not save library. Check free storage.";
+            return false;
+        }
+        library_books_ = std::move(updated);
+        collection_dirty_ = true;
+        if (!importing_)
+            scan();
+        for (const auto &item : entries_)
+            if (item.filename == filename)
+            {
+                defer_thumbnail(item);
+                break;
+            }
+        notify("Added to library.");
+        return true;
+    }
+    void App::scan(const std::string &restore, bool force_refresh, bool startup)
+    {
+        const reader::perf::Scope timing(reader::perf::Event::Scan);
+        const auto keep = restore.empty() ? selected_filename() : restore;
+        release_image();
+        order_.clear();
+        bookmarks_dirty_ = true;
+        library_order_dirty_ = true;
+        message_.clear();
+        if (importing_)
+        {
+            // The browser owns a temporary list. Keep the collection and its
+            // progress alive so canceling import needs no metadata reload.
+            if (!collection_suspended_)
+            {
+                collection_entries_ = std::move(entries_);
+                collection_suspended_ = true;
+            }
+            entries_.clear();
+            browser_error_.clear();
+            browser_loading_ = true;
+            browser_.list(current_folder_, keep, force_refresh ? library_books_ : std::vector<std::string>{}, load_library_item);
+        }
+        else
+        {
+            if (collection_suspended_)
+            {
+                entries_ = std::move(collection_entries_);
+                collection_suspended_ = false;
+            }
+            const std::unordered_set<std::string> membership(library_books_.begin(), library_books_.end());
+            entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const reader::LibraryItem &item)
+                                          {
+            if(item.guide || membership.count(item.filename))return false;
+            invalidate_book_assets(item);return true; }),
+                           entries_.end());
+            std::unordered_set<std::string> known;
+            for (const auto &item : entries_)
+                known.insert(item.filename);
+            std::size_t loaded = 0;
+            auto last_progress = sceKernelGetProcessTimeWide();
+            for (const auto &filename : library_books_)
+            {
+                if (known.count(filename))
+                    continue;
+                reader::LibraryItem item;
+                item.filename = filename;
+                item.path = reader::library_book_path(filename, books_directory);
+                item.title = reader::title_from_filename(filename.substr(filename.find_last_of('/') + 1));
+                SceIoStat state{};
+                item.missing = sceIoGetstat(item.path.c_str(), &state) < 0 || !SCE_S_ISREG(state.st_mode);
+                if (item.missing)
+                    item.error = reader::is_online_book(filename) ? "File missing. Restore it to its imported location."
+                                                                  : "File missing. Locate it to keep your reading progress.";
+                load_library_item(item);
+                entries_.push_back(std::move(item));
+                ++loaded;
+                if (startup)
+                {
+                    const auto now = sceKernelGetProcessTimeWide();
+                    // Keep large libraries responsive without adding a frame per book.
+                    if (now - last_progress >= 100000)
+                    {
+                        draw_startup(0.25f + 0.4f * loaded / library_books_.size(),
+                                     "Reading book metadata (" + std::to_string(loaded) + "/" + std::to_string(library_books_.size()) + ")");
+                        last_progress = now;
+                    }
+                }
+            }
+            if (!library_writable_)
+                message_ = "Library index is unreadable. Restore library.txt from backup.";
+        }
+        // Bundled guide is always available without modifying the user's library.
+        if (!importing_ && std::none_of(entries_.begin(), entries_.end(), [](const reader::LibraryItem &item)
+                                        { return item.guide; }))
+        {
+            reader::LibraryItem guide;
+            guide.filename = "@welcome";
+            guide.title = "Welcome to NovelReader";
+            guide.path = "app0:/welcome.txt";
+            guide.guide = true;
+            load_library_item(guide);
+            entries_.push_back(std::move(guide));
+        }
+        if (!importing_)
+            collection_dirty_ = false;
+        refresh_library(keep);
+        if (!library_initialized_ && !importing_)
+        {
+            const auto recent = reader::ui::recent_book(entries_);
+            if (recent < entries_.size())
+                restore_library_selection(entries_[recent].filename);
+            library_initialized_ = true;
+        }
+        update_cover();
+    }
+    void App::invalidate_book_assets(const reader::LibraryItem &item)
+    {
+        ++library_assets_revision_;
+        thumbnail_generation_.erase(item.path);
+        covers_.erase(std::remove_if(covers_.begin(), covers_.end(), [&](const CoverTexture &cover)
+                                     { return cover.key == item.path; }),
+                      covers_.end());
+        const auto prefix = item.path + ":";
+        bookmark_previews_.erase(std::remove_if(bookmark_previews_.begin(), bookmark_previews_.end(), [&](const BookmarkPreview &preview)
+                                                { return preview.key.compare(0, prefix.size(), prefix) == 0; }),
+                                 bookmark_previews_.end());
+    }
+    void App::load_library_item(reader::LibraryItem &item)
+    {
+        item.progress = reader::load_progress(reader::progress_path(progress_directory, item.filename));
+        if (item.error.empty() && (reader::is_epub_book(item.filename) || reader::is_online_book(item.filename)))
+        {
+            reader::Publication metadata;
+            if (reader::open_publication(item.path, metadata, item.error))
+            {
+                if (metadata.online)
+                    reader::online::restore_progress(metadata, item.progress);
+                item.title = metadata.title;
+                item.author = metadata.author;
+                item.cover_path = metadata.cover_path;
+                item.chapters = metadata.chapters.size();
+            }
+        }
+    }
+    void App::draw_library() const
+    {
+        if (importing_)
+        {
+            const bool locating = !relink_filename_.empty();
+            heading(locating ? "Locate file" : "Import books", current_folder_.empty() ? "Storage devices" : current_folder_);
+            const auto first = browser_first_;
+            for (auto i = first; i < order_.size() && i < first + list_page; ++i)
+            {
+                const auto &item = entries_[order_[i]];
+                const bool marked = import_marks_.count(item.filename) > 0;
+                const bool imported = std::find(library_books_.begin(), library_books_.end(), item.filename) != library_books_.end();
+                list_row(reader::ui::library_top + static_cast<int>(i - first) * reader::ui::library_pitch,
+                         item.directory ? item.title + "/" : std::string(locating ? "" : marked ? "[x] "
+                                                                                                : "[ ] ") +
+                                                                 item.path.substr(item.path.find_last_of('/') + 1),
+                         item.directory ? "Folder" : imported ? "Already in Library"
+                                                 : marked     ? "Selected for import"
+                                                 : locating   ? std::string(confirm_label()) + " to locate"
+                                                              : std::string("Book — ") + confirm_label() + " to select",
+                         false);
+            }
+            if (order_.empty())
+                text(40, 196, palette().muted, 0.92f, browser_loading_ ? "Loading folder..." : "No visible supported books or folders.", 880);
+            const auto status = browser_import_busy_ ? "Importing " + std::to_string(browser_.completed.load()) + " / " + std::to_string(browser_.total.load()) : browser_error_.empty() ? (locating ? "Select the moved or renamed book." : std::to_string(import_marks_.size()) + " selected — " + confirm_label() + ": open/select, Square: import")
+                                                                                                                                                                                         : browser_error_;
+            text(24, 477, palette().muted, 0.7f, status, 912);
+            text(752, 102, palette().muted, 0.8f, std::to_string(order_.empty() ? 0 : selected_ + 1) + " / " + std::to_string(order_.size()), 184);
+            if (order_.size() > list_page)
+            {
+                const float height = std::max(12.f, 316.f * list_page / order_.size());
+                const float y = 144 + (316 - height) * first / (order_.size() - list_page);
+                vita2d_draw_rectangle(946, 144, 4, 316, palette().panel);
+                vita2d_draw_rectangle(946, y, 4, height, palette().accent);
+            }
+            return;
+        }
+        const char *filters[] = {"All books", "Reading", "Finished"};
+        text(232, 44, palette().text, 1.23f, "Library", 440, reader::FontRole::Heading);
+        std::string subtitle = std::to_string(entries_.size()) + " books  /  " + filters[static_cast<int>(filter_)];
+        if (library_search_active_)
+            subtitle += "  /  Search: " + library_query_;
+        text(232, 66, palette().muted, 0.78f, subtitle, 440);
+        const auto add = reader::ui::library_action(0);
+        panel(add.x, add.y, add.width, add.height);
+        const int add_cy = add.y + add.height / 2;
+        vita2d_draw_line(add.x + 17, add_cy, add.x + 33, add_cy, palette().text);
+        vita2d_draw_line(add.x + 25, add_cy - 8, add.x + 25, add_cy + 8, palette().text);
+        text(add.x + 45, add_cy + 8, palette().text, 0.92f, "Add Book", add.width - 53);
+        const auto focus = focus_memory_.find(focus_key());
+        const int focused_book = can_drag_library() && focus != focus_memory_.end() ? focus->second - 1000 : -1;
+        vita2d_enable_clipping();
+        vita2d_set_clip_rectangle(232, reader::ui::grid_top, 936, reader::ui::grid_bottom);
+        for (auto i = library_first(); i < library_end(); ++i)
+        {
+            const auto box = reader::ui::grid_book(i, library_scroll_drawn_);
+            const auto &item = entries_[order_[i]];
+            reader::visual::panel(box.x, box.y, box.width, box.height, false);
+            draw_cover(item, box.x, box.y, box.width, reader::ui::grid_cover_height);
+            const auto title = ui_wrap(item.title, box.width - 16, 22, reader::FontRole::Heading);
+            for (std::size_t line = 0; line < std::min<std::size_t>(title.size(), 2); ++line)
+            {
+                const auto label = title[line].text + (line == 1 && title.size() > 2 ? "..." : "");
+                text(box.x + 8, box.y + 232 + static_cast<int>(line) * 24, palette().text, 22.f / 26, label, box.width - 16, reader::FontRole::Heading);
+            }
+            text(box.x + 8, box.y + 288, palette().muted, 0.80f, item.progress.percent >= 0 ? std::to_string(item.progress.percent) + "% read" : "Not started", box.width - 16);
+            if (static_cast<int>(i) == focused_book)
+                reader::visual::button_focus(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
+        }
+        vita2d_disable_clipping();
+        const int content_height = order_.empty() ? 0 : static_cast<int>((order_.size() + 3) / 4 - 1) * reader::ui::grid_pitch + reader::ui::grid_height;
+        const int viewport = reader::ui::grid_bottom - reader::ui::grid_top;
+        if (content_height > viewport)
+        {
+            const int thumb = std::max(24, viewport * viewport / content_height);
+            const int offset = library_scroll_drawn_ * (viewport - thumb) / (content_height - viewport);
+            reader::visual::rounded(946, reader::ui::grid_top, 3, viewport, reader::visual::border, 1);
+            reader::visual::rounded(946, reader::ui::grid_top + offset, 3, thumb, palette().accent, 1);
+        }
+        if (order_.empty())
+        {
+            text(280, 260, palette().text, 1.05f, library_query_.empty() && filter_ == reader::LibraryFilter::All ? "A new story starts here." : "No matching books.", 620, reader::FontRole::Heading);
+            text(280, 299, palette().muted, 0.85f, "Add a book or explore online novels above.", 620);
+            if (!library_query_.empty() || filter_ != reader::LibraryFilter::All)
+                button({400, 328, 336, 56}, {library_search_active_ ? "Clear search" : "Show all books", 0, Command::ClearSearch});
+        }
+    }
+    void App::draw_book() const
+    {
+        if (order_.empty())
+            return;
+        draw_book_details(entries_[order_[selected_]], false);
+    }
+    void App::draw_book_details(const reader::LibraryItem &item, bool online) const
+    {
+        const auto cover = reader::ui::details_cover();
+        draw_cover(item, cover.x, cover.y, cover.width, cover.height);
+        const auto title = ui_wrap(item.title, 412, 30, reader::FontRole::Heading);
+        int y = 90;
+        for (std::size_t i = 0; i < std::min<std::size_t>(title.size(), 3); ++i)
+        {
+            text(288, y, palette().text, 1.15f, title[i].text, 412, reader::FontRole::Heading);
+            y += 34;
+        }
+        text(288, y + 2, palette().muted, 0.82f, item.author.empty() ? (online ? "Online novel" : "Local book") : item.author, 412);
+        const auto type = online ? "Online" : reader::is_epub_book(item.filename) ? "EPUB"
+                                                                                  : "TXT";
+        const auto area = details_description(item.title, online);
+        const auto description = item.error.empty() ? "Your place is saved automatically. Settle in and enjoy your next chapter." : item.error;
+        const auto rows = online ? description_lines() : ui_wrap(description, area.width, 22, reader::FontRole::Interface);
+        const auto first = online ? std::min(description_row_, rows.size()) : 0;
+        const auto visible = online ? description_visible() : static_cast<std::size_t>(area.height / 26);
+        for (std::size_t i = first; i < rows.size() && i < first + visible; ++i)
+            text(area.x, area.y + 22 + static_cast<int>(i - first) * 26, palette().text, 22.f / 26, rows[i].text, area.width);
+        if (online && rows.size() > visible)
+            text(area.x, area.y + area.height, palette().muted, 0.7f, "Up/Down: scroll description", area.width);
+        const auto read_label = (online ? online_started_ : reader::reading_started(item.progress)) ? "Continue Reading" : "Start Reading";
+        button(reader::ui::details_primary(online), !online && can_locate(item) ? Action{"Locate file", 0, Command::LocateBook}
+                                                                                : Action{read_label, 0, online ? Command::ReadOnline : Command::Button, item.error.empty()});
+        if (online)
+        {
+            button(reader::ui::details_secondary(true), {"Chapters", 0, Command::OnlineContents, item.error.empty()});
+            button(reader::ui::details_utility(0), {"Download all", 0, Command::DownloadAll});
+            button(reader::ui::details_utility(1), {"Refresh chapters", SCE_CTRL_TRIANGLE});
+        }
+        else
+            button(reader::ui::details_secondary(false), {"Chapters", 0, Command::LocalContents, item.error.empty()});
+        panel(710, 72, 222, 380);
+        text(730, 107, palette().muted, 0.7f, "Progress", 120);
+        text(867, 107, palette().text, 0.7f, std::to_string(std::max(0, item.progress.percent)) + "%", 58);
+        reader::visual::progress(730, 123, 180, std::max(0, item.progress.percent) / 100.f, 6);
+        vita2d_draw_line(730, 150, 912, 150, rgb(62, 50, 77));
+        text(730, 181, palette().muted, 0.68f, "Last Read", 180);
+        std::string last = "Not started";
+        if (item.progress.last_read)
+        {
+            const auto stamp = static_cast<std::time_t>(item.progress.last_read);
+            const auto *date = std::localtime(&stamp);
+            char buffer[48]{};
+            if (date)
+            {
+                std::strftime(buffer, sizeof(buffer), "%b %d, %I:%M %p", date);
+                last = buffer;
+            }
+        }
+        text(730, 207, palette().text, 0.68f, last, 180);
+        text(730, 251, palette().muted, 0.68f, "Chapters", 180);
+        text(730, 279, palette().text, 0.84f, std::to_string(item.chapters), 180);
+        text(730, 322, palette().muted, 0.68f, online ? "Available offline" : "Format", 180);
+        text(730, 350, palette().accent, 0.8f, online ? std::to_string(offline_count_) : type, 180);
+        if (online)
+            text(730, 421, palette().muted, 0.7f, in_library() ? "In library" : "Not saved", 180);
+        else
+            text(24, 475, palette().muted, 0.66f, item.filename, 880);
+    }
+    void App::draw_settings() const
+    {
+        using namespace reader::visual;
+        text(232, 54, palette().text, 1.23f, "Settings", 704, reader::FontRole::Heading);
+        const char *names[] = {"Literata", "Atkinson", "Vita system"};
+        const char *spacing[] = {"1.2", "1.5", "1.8"};
+        const char *themes[] = {"Night", "Paper", "Sepia", "OLED", "OLED Night"};
+        const char *effects[] = {"Page Curl", "Slide and Fade", "None"};
+        const char *margins[] = {"Narrow", "Normal", "Wide"};
+        const char *status_bars[] = {"Standard", "Always", "Off"};
+        const char *confirms[] = {"Auto", "Cross", "Circle"};
+        const char *rear_touches[] = {"Off", "Page turns", "Reversed"};
+        const char *dimmer_labels[] = {"Off", "15%", "30%", "45%", "60%", "75%"};
+        const char *warmth_labels[] = {"Off", "Warm", "Amber", "Deep"};
+        const char *align_labels[] = {"Left", "Justified"};
+        const char *indent_labels[] = {"Off", "Small", "Medium"};
+        const char *para_space_labels[] = {"Tight", "Normal", "Relaxed"};
+        const char *labels[] = {"Typeface", "Font size", "Line spacing", "Page theme", "Page effect", "Margins",
+                                "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
+                                "Text alignment", "Paragraph indent", "Paragraph spacing"};
+        const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
+                              "Adjust the space between lines.", "Choose a page color for comfortable reading.",
+                              "Change the page-turn animation.", "Adjust the space on either side of the page.",
+                              "Show clock, battery, and Wi-Fi status in the top bar.",
+                              "Match Vita system confirm button or override (applies on save).",
+                              "Tap left or right rear touchpad zones to turn pages.",
+                              "Software screen dimmer for comfortable low-light reading.",
+                              "Apply a warm amber tint to reduce blue light at night.",
+                              "Align text to the left edge or justify both margins.",
+                              "Indent the first line of each paragraph.",
+                              "Adjust vertical spacing between paragraphs."};
+        const int tf_idx = typeface_index();
+        const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
+                                                     : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
+        const std::string values[] = {typeface_name, std::to_string(reading_pixels()) + " px", spacing[settings_.spacing],
+                                      themes[settings_.theme], effects[settings_.page_effect], margins[settings_.margin],
+                                      status_bars[settings_.status_bar], confirms[settings_.confirm_button], rear_touches[settings_.rear_touch],
+                                      dimmer_labels[std::max(0, std::min(reader::night_dimmer_max, settings_.night_dimmer))],
+                                      warmth_labels[std::max(0, std::min(reader::blue_light_warmth_max, settings_.blue_light_warmth))],
+                                      align_labels[std::max(0, std::min(1, settings_.text_align))],
+                                      indent_labels[std::max(0, std::min(2, settings_.paragraph_indent))],
+                                      para_space_labels[std::max(0, std::min(2, settings_.paragraph_spacing))]};
+        rounded(232, 78, 400, 358, mix(surface, border, 0.42f), 12);
+        rounded(233, 79, 398, 356, surface, 11);
+        const int last = std::min(reader::ui::settings_count, setting_first_ + reader::ui::settings_visible);
+        for (int i = setting_first_; i < last; ++i)
+        {
+            const auto box = reader::ui::settings_row(i, setting_first_);
+            const bool focused = setting_row_ == i;
+            if (focused)
+                rounded(box.x, box.y, box.width, box.height, mix(surface, accent, 0.14f), 9);
+            if (i + 1 < last)
+                vita2d_draw_rectangle(248, box.y + box.height + 1, 360, 1, mix(surface, border, 0.45f));
+            const auto tint = focused ? palette().text : palette().muted;
+            if (i < 2)
+                text(245, box.y + 43, tint, 0.82f, "Aa", 28, reader::FontRole::Heading);
+            else if (i == 2)
+            {
+                for (int line = 0; line < 3; ++line)
+                {
+                    vita2d_draw_fill_circle(247, box.y + 26 + line * 8, 1.5f, tint);
+                    rounded(253, box.y + 25 + line * 8, 14, 2, tint, 1);
+                }
+            }
+            else
+            {
+                const Icon row_icon = i == 3 ? Icon::Moon : i == 5 ? Icon::Grid
+                                                        : i == 6   ? Icon::Clock
+                                                        : i == 7   ? Icon::Gamepad
+                                                        : i == 8   ? Icon::Touch
+                                                        : i == 9   ? Icon::Sun
+                                                        : i == 10  ? Icon::Warmth
+                                                        : i == 11  ? Icon::AlignJustify
+                                                        : i == 12  ? Icon::Indent
+                                                        : i == 13  ? Icon::AlignJustify
+                                                                   : Icon::Settings;
+                icon(row_icon, 256, box.y + 35, tint, 0.72f);
+            }
+            text(278, box.y + 22, tint, 0.78f, labels[i], 192);
+            if (i == 1 || i == 2 || i == 9)
+            {
+                const auto track = reader::ui::settings_slider(i, setting_first_);
+                const int steps = i == 1 ? 4 : i == 9 ? reader::night_dimmer_max
+                                                      : 2;
+                const int step = i == 1 ? settings_.font * 2 + settings_.font_half_step : i == 9 ? settings_.night_dimmer
+                                                                                                : settings_.spacing;
+                const int cy = track.y + track.height / 2, knob = track.x + track.width * step / steps;
+                progress(track.x, cy - 3, track.width, static_cast<float>(step) / steps, 6);
+                vita2d_draw_fill_circle(knob, cy, 10, mix(accent, background, 0.3f));
+                vita2d_draw_fill_circle(knob, cy, 8, accent);
+                vita2d_draw_fill_circle(knob - 2, cy - 2, 2, mix(accent, palette().text, 0.35f));
+                text(534, box.y + 51, palette().text, 0.84f, values[i], 76, reader::FontRole::Heading);
+            }
+            else
+            {
+                const int value = i == 0 ? tf_idx : i == 3 ? settings_.theme
+                                                : i == 4   ? settings_.page_effect
+                                                : i == 5   ? settings_.margin
+                                                : i == 6   ? settings_.status_bar
+                                                : i == 7   ? settings_.confirm_button
+                                                : i == 8   ? settings_.rear_touch
+                                                : i == 10  ? settings_.blue_light_warmth
+                                                : i == 11  ? settings_.text_align
+                                                : i == 12  ? settings_.paragraph_indent
+                                                           : settings_.paragraph_spacing;
+                const int max_value = i == 0 ? typeface_count() - 1 : i == 3 ? reader::page_theme_count - 1
+                                                                  : i == 10  ? reader::blue_light_warmth_max
+                                                                  : i == 11  ? 1
+                                                                             : 2;
+                const auto chevron = [&](int cx, int direction, unsigned color)
+                {
+                    const int cy = box.y + 43;
+                    for (int stroke = 0; stroke < 2; ++stroke)
+                    {
+                        vita2d_draw_line(cx - direction * 4, cy - 6 + stroke, cx + direction * 2, cy + stroke, color);
+                        vita2d_draw_line(cx + direction * 2, cy + stroke, cx - direction * 4, cy + 6 + stroke, color);
+                    }
+                };
+                chevron(424, -1, value > 0 ? tint : mix(surface, border, 0.7f));
+                chevron(604, 1, value < max_value ? tint : mix(surface, border, 0.7f));
+                const unsigned pixels = 20;
+                const std::string display_val = fit(values[i], 0.76f, 156, reader::FontRole::Interface);
+                const auto width = fonts_.width(reader::FontRole::Interface, pixels, display_val);
+                fonts_.draw(reader::FontRole::Interface, pixels, 514 - width / 2, box.y + 50, palette().text, display_val);
+            }
+        }
+        if (reader::ui::settings_count > reader::ui::settings_visible)
+        {
+            const int track_top = 88, track_height = 338;
+            const int max_first = reader::ui::settings_count - reader::ui::settings_visible;
+            const int thumb_height = std::max(28, track_height * reader::ui::settings_visible / reader::ui::settings_count);
+            const int thumb_y = track_top + (track_height - thumb_height) * setting_first_ / max_first;
+            rounded(624, track_top, 4, track_height, mix(surface, border, 0.45f), 2);
+            rounded(624, thumb_y, 4, thumb_height, accent, 2);
+        }
+        const auto &paper = palettes[settings_.theme];
+        text(656, 99, palette().muted, 0.78f, "Reading preview", 280);
+        rounded(656, 114, 280, 312, mix(paper.background, paper.muted, 0.3f), 10);
+        rounded(657, 115, 278, 310, paper.background, 9);
+        reader::Book sample;
+        sample.text = "A quiet evening. The next adventure awaits beyond the familiar path.\n\nEvery story begins with a single page.";
+        sample.styles = {{0, 16, reader::Strong}, {21, 35, reader::Emphasis}};
+        const int inset = 12 + 8 * settings_.margin;
+        const int preview_width = 280 - 2 * inset;
+        auto preview_opts = layout_options();
+        preview_opts.first_line_indent = std::min(preview_opts.first_line_indent, preview_width / 4);
+        const auto preview_layout = reader::layout_book(sample, preview_width, 272, line_height(),
+                                                        fonts_.line_measure(reading_font(), reading_pixels()),
+                                                        nullptr, preview_opts);
+        const int top = 134, bottom = 406;
+        vita2d_enable_clipping();
+        vita2d_set_clip_rectangle(656 + inset, top, 936 - inset, bottom);
+        int y = top;
+        for (const auto &block : preview_layout.blocks)
+        {
+            if (y + reading_pixels() > bottom)
+                break;
+            if (!block.text.empty())
+                draw_styled_line(block, sample.styles, 656 + inset, preview_width, y + reading_pixels(), 0, paper.text, paper.accent);
+            y += block.height;
+        }
+        vita2d_disable_clipping();
+        text(232, 456, palette().text, 0.78f, help[setting_row_], 400);
+    }
+} // namespace novelreader

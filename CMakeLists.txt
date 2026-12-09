@@ -19,6 +19,13 @@ add_library(reader_speech src/speech.cpp src/speech_audio.cpp src/speech_buffer.
 target_include_directories(reader_speech PUBLIC include)
 target_link_libraries(reader_speech PRIVATE flite_slt)
 target_compile_options(reader_speech PRIVATE -Wall -Wextra -Wpedantic)
+set(NOVELREADER_APP_SOURCES
+    src/app/app_core.cpp
+    src/app/reader_view.cpp
+    src/app/library_view.cpp
+    src/app/online_views.cpp
+    src/app/dialogs.cpp)
+
 if(NOVELREADER_HOST_TESTS)
     find_package(Threads REQUIRED)
     target_link_libraries(reader_speech PRIVATE Threads::Threads)
@@ -30,6 +37,13 @@ add_library(epub_dependencies STATIC third_party/tinyxml2/tinyxml2.cpp
     third_party/minizip/unzip.c third_party/minizip/ioapi.c)
 target_include_directories(epub_dependencies PUBLIC third_party/tinyxml2 third_party/minizip)
 target_compile_definitions(epub_dependencies PRIVATE USE_FILE32API NOUNCRYPT)
+set(NOVELREADER_APP_SOURCES
+    src/app/app_core.cpp
+    src/app/reader_view.cpp
+    src/app/library_view.cpp
+    src/app/online_views.cpp
+    src/app/dialogs.cpp)
+
 if(NOVELREADER_HOST_TESTS)
     find_package(ZLIB REQUIRED)
     target_link_libraries(epub_dependencies PUBLIC ZLIB::ZLIB)
@@ -49,6 +63,13 @@ add_library(reader_online src/online_html.cpp src/online_adapter.cpp src/online_
 target_include_directories(reader_online PUBLIC include)
 target_link_libraries(reader_online PUBLIC reader_core PRIVATE novel_lua CURL::libcurl)
 target_compile_options(reader_online PRIVATE -Wall -Wextra -Wpedantic)
+set(NOVELREADER_APP_SOURCES
+    src/app/app_core.cpp
+    src/app/reader_view.cpp
+    src/app/library_view.cpp
+    src/app/online_views.cpp
+    src/app/dialogs.cpp)
+
 if(NOVELREADER_HOST_TESTS)
     target_link_libraries(reader_online PRIVATE Threads::Threads)
 else()
@@ -58,6 +79,13 @@ else()
     target_link_libraries(reader_online PRIVATE -Wl,--whole-archive pthread -Wl,--no-whole-archive
         SceNet_stub SceNetCtl_stub SceSysmodule_stub)
 endif()
+
+set(NOVELREADER_APP_SOURCES
+    src/app/app_core.cpp
+    src/app/reader_view.cpp
+    src/app/library_view.cpp
+    src/app/online_views.cpp
+    src/app/dialogs.cpp)
 
 if(NOVELREADER_HOST_TESTS)
     enable_testing()
@@ -123,8 +151,9 @@ if(NOVELREADER_HOST_TESTS)
     target_include_directories(firmware_font_tests PRIVATE tests/firmware_stubs)
     target_compile_options(firmware_font_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME firmware_font_coverage COMMAND firmware_font_tests)
-    add_executable(frontend_tests tests/frontend_tests.cpp src/vita_ui.cpp src/vita_hints.cpp)
-    target_include_directories(frontend_tests PRIVATE tests/frontend_stubs)
+    add_executable(frontend_tests tests/frontend_tests.cpp ${NOVELREADER_APP_SOURCES} src/vita_ui.cpp src/vita_hints.cpp)
+    target_compile_definitions(frontend_tests PRIVATE NOVELREADER_FRONTEND_TESTS)
+    target_include_directories(frontend_tests PRIVATE src tests/frontend_stubs)
     target_link_libraries(frontend_tests PRIVATE reader_online reader_speech)
     target_compile_options(frontend_tests PRIVATE -Wall -Wextra -Wpedantic)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/ux0:data/NovelReader/progress")
@@ -141,8 +170,8 @@ else()
     if(NOT NOVELREADER_FREETYPE_INCLUDE)
         message(FATAL_ERROR "VitaSDK FreeType headers are required for bundled fonts")
     endif()
-    add_executable(novelreader src/main.cpp src/vita_images.cpp src/vita_fonts.cpp src/vita_ui.cpp src/vita_hints.cpp)
-    target_include_directories(novelreader PRIVATE "${NOVELREADER_FREETYPE_INCLUDE}")
+    add_executable(novelreader src/main.cpp ${NOVELREADER_APP_SOURCES} src/vita_images.cpp src/vita_fonts.cpp src/vita_ui.cpp src/vita_hints.cpp)
+    target_include_directories(novelreader PRIVATE src "${NOVELREADER_FREETYPE_INCLUDE}")
     # Leave space for vita-elf-create's import metadata between load segments,
     # and allow VitaSDK's libturbojpeg/libz duplicate z_errmsg symbol.
     target_link_options(novelreader PRIVATE -Wl,--defsym=__sce_headroom=0x10000 -Wl,--allow-multiple-definition)

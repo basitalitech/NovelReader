@@ -1,13 +1,17 @@
 // Exercise the native screen registry, input dispatch and return state. Only
 // platform drawing, keyboard and directory calls are mocked; reader/layout,
 // settings, library and online service logic are the normal host implementations.
+#ifndef NOVELREADER_FRONTEND_TESTS
 #define NOVELREADER_FRONTEND_TESTS
-#include "../src/main.cpp"
+#endif
+#include "app/app_state.hpp"
 #include <fstream>
 #include <iostream>
 #include <chrono>
 #include <thread>
 #include <unistd.h>
+
+using namespace novelreader;
 
 namespace reader
 {
@@ -78,8 +82,9 @@ namespace
         if (!value)
             throw std::runtime_error(message);
     }
-    struct FrontendTest
-    {
+}
+struct FrontendTest
+{
         static void large_text_settings()
         {
             const auto filename = books_directory + "/large-unicode.txt";
@@ -2787,8 +2792,7 @@ namespace
             reading_comfort_and_quick_hud();
             typography_and_txt_chapters();
         }
-    };
-}
+};
 int main(int argc, char **argv)
 {
     try
