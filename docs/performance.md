@@ -41,11 +41,12 @@ EPUB archive or decoding the original image. PNG generation keeps only sampled
 rows and JPEG generation uses scaled decoding. The original cover stays available
 for Book Details.
 
-Unchanged screens keep the displayed frame while the main loop polls input and
-waits for VBlank. Input, timers, keyboard activity, downloads, narration, and
-animations request redraws. Page Curl reuses an outgoing-page texture and bounded
-geometry; its [geometry builder](../src/page_curl.cpp) uses 24 curved bands.
-Allocation failure uses the existing transition fallbacks.
+The main loop presents clean VSync-paced frames even on unchanged screens so
+kernel display-hook overlays (such as `PSVshell.skprx`) can render and update
+while intercepting controller input. Cached layout, text metrics, glyph atlases,
+covers, and gradients keep repeated frame draws lightweight. Page Curl reuses an
+outgoing-page texture and bounded geometry; its [geometry builder](../src/page_curl.cpp)
+uses 24 curved bands. Allocation failure uses the existing transition fallbacks.
 
 ## Known synchronous work
 
@@ -92,9 +93,9 @@ durations. Heap samples report newlib allocations after draws, excluding GPU
 memory and allocation-time peaks.
 
 `frame_work` excludes presentation waits; `frame_present` measures swap/render
-completion; `frame_interval` covers the main loop; `idle_wait` measures VBlank
-waiting on unchanged screens. These are elapsed-time measurements, not CPU counters.
-Compare identical actions and separate cold and warm visits.
+completion; `frame_interval` covers the main loop. These are elapsed-time
+measurements, not CPU counters. Compare identical actions and separate cold and
+warm visits.
 
 ### Compare EPUB loading on Vita
 
@@ -199,6 +200,10 @@ Before treating a build as device-validated, check on a PS Vita:
 - Put the Vita to sleep during reading, narration, and a chapter download. Check
   input and audio after resume, then confirm saved progress and retained chapter
   files after a clean exit and relaunch.
+- Activate `PSVshell.skprx` (`SELECT + UP`) while idle on Home, Library, and
+  Reader (with both built-in and custom/CJK fonts), adjust clock frequencies,
+  cycle HUD/FPS modes (`SELECT + DOWN`), and close the overlay without freezes
+  or leftover artifacts.
 
 Cross-compilation and host stubs do not replace these device checks. No current
 hardware timing or CPU improvement is claimed by this guide.

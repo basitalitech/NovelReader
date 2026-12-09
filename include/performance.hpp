@@ -36,7 +36,6 @@ namespace reader
             FrameWork,
             FramePresent,
             FrameInterval,
-            IdleWait,
             FontInit,
             Resources,
             OfflineProbe,
@@ -232,7 +231,7 @@ namespace reader
             const std::lock_guard<std::mutex> lock(mutex());
             const char *names[] = {"navigation", "reader_exit", "cleanup", "scan", "metadata", "chapter", "text_read",
                                    "bookmark_preview", "cover_decode", "library_order", "progress_write", "settings_write", "layout",
-                                   "frame_work", "frame_present", "frame_interval", "idle_wait", "font_init", "resources", "offline_probe",
+                                   "frame_work", "frame_present", "frame_interval", "font_init", "resources", "offline_probe",
                                    "startup_home", "first_library", "first_library_covers"};
             std::fprintf(out, "event,calls,total_us,max_us\n");
             for (unsigned i = 0; i < samples().size(); ++i)

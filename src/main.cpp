@@ -20,7 +20,6 @@
 #include <psp2/touch.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/apputil.h>
-#include <psp2/display.h>
 #endif
 #include <vita2d.h>
 
@@ -434,6 +433,15 @@ namespace
             }
             // System dialogs require regular common-dialog updates even without input.
             return redraw_ || ime_active_ || page_turn_until_ || scroll_until_ || bars_until_;
+        }
+        void step_frame()
+        {
+            // Keep ticking timers, animations, and background workers, then
+            // present a clean framebuffer every VBlank so kernel display hooks
+            // (such as PSVshell.skprx) continue rendering even while they mask
+            // controller inputs from the app.
+            needs_redraw();
+            draw();
         }
         void draw_frame(vita2d_texture *target = nullptr)
         {
@@ -6597,13 +6605,7 @@ int main()
                 right_stick.cancel_until_neutral();
                 touch.cancel_until_release();
             }
-            if (app.needs_redraw())
-                app.draw();
-            else
-            {
-                const reader::perf::Scope timing(reader::perf::Event::IdleWait);
-                sceDisplayWaitVblankStart();
-            }
+            app.step_frame();
         }
     }
     vita2d_free_pgf(font);

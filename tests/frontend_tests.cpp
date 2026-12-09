@@ -1280,12 +1280,18 @@ namespace
             app.message_.clear();
             app.notice_until_ = 0;
             app.pressed_until_ = 0;
-            app.draw();
+            settle_visible_assets(app);
+            if (app.needs_redraw())
+                app.draw();
+            const auto swaps_before_idle = test_swap_count();
             for (int i = 0; i < 120; ++i)
             {
                 app.input(0);
                 check(!app.needs_redraw(), "Idle polling invalidates an unchanged screen");
+                app.step_frame();
             }
+            check(test_swap_count() == swaps_before_idle + 120 && !app.needs_redraw(),
+                  "Idle frames must still present buffers for kernel overlay hooks");
             app.input(SCE_CTRL_RTRIGGER);
             check(app.needs_redraw(), "Navigation failed to request redraw");
             app.draw();
