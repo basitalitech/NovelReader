@@ -581,7 +581,16 @@ namespace reader
                     {
                         result.confirm_button = bounded(confirm_button);
                         if (input >> rear_touch)
+                        {
                             result.rear_touch = bounded(rear_touch);
+                            int night_dimmer = 0, blue_light_warmth = 0;
+                            if (input >> night_dimmer)
+                            {
+                                result.night_dimmer = std::max(0, std::min(night_dimmer_max, night_dimmer));
+                                if (input >> blue_light_warmth)
+                                    result.blue_light_warmth = std::max(0, std::min(blue_light_warmth_max, blue_light_warmth));
+                            }
+                        }
                     }
                 }
             }
@@ -596,6 +605,8 @@ namespace reader
         result.status_bar = bounded(result.status_bar);
         result.confirm_button = bounded(result.confirm_button);
         result.rear_touch = bounded(result.rear_touch);
+        result.night_dimmer = std::max(0, std::min(night_dimmer_max, result.night_dimmer));
+        result.blue_light_warmth = std::max(0, std::min(blue_light_warmth_max, result.blue_light_warmth));
         return result;
     }
 
@@ -613,8 +624,120 @@ namespace reader
                << (settings.font < 2 && settings.font_half_step == 1) << ' '
                << bounded(settings.margin) << ' ' << settings.speech_auto_advance << ' '
                << bounded(settings.status_bar) << ' ' << bounded(settings.confirm_button) << ' '
-               << bounded(settings.rear_touch) << '\n';
+               << bounded(settings.rear_touch) << ' '
+               << std::max(0, std::min(night_dimmer_max, settings.night_dimmer)) << ' '
+               << std::max(0, std::min(blue_light_warmth_max, settings.blue_light_warmth)) << '\n';
         return detail::atomic_write(path, output.str());
+    }
+
+    std::vector<std::size_t> page_reading_units(const std::string &text,
+                                                const std::vector<LayoutBlock> &blocks,
+                                                const std::vector<std::size_t> &pages)
+    {
+        std::vector<std::size_t> result(pages.size() + 1, 0);
+        if (text.empty())
+            return result;
+        const auto page_offset = [&](std::size_t p) -> std::size_t
+        {
+            if (p >= pages.size() || blocks.empty())
+                return text.size();
+            const std::size_t idx = std::min(pages[p], blocks.size() - 1);
+            return std::min(blocks[idx].offset, text.size());
+        };
+        std::size_t words = 0;
+        std::size_t cjk_chars = 0;
+        bool in_word = false;
+        std::size_t next_page = 0;
+        const auto current_units = [&]() -> std::size_t
+        {
+            return words + (cjk_chars + 1) / 2;
+        };
+        for (std::size_t at = 0; at < text.size();)
+        {
+            while (next_page < pages.size() && at >= page_offset(next_page))
+                result[next_page++] = current_units();
+            const unsigned char ch = static_cast<unsigned char>(text[at]);
+            if (ch < 0x80)
+            {
+                if (std::isspace(ch))
+                    in_word = false;
+                else if (!in_word)
+                {
+                    ++words;
+                    in_word = true;
+                }
+                ++at;
+                continue;
+            }
+            const unsigned cp = codepoint(text, at);
+            const std::size_t end = next_character(text, at);
+            if (cp == 0x3000 || cp == 0x00a0)
+            {
+                in_word = false;
+            }
+            else if (east_asian(cp) || between(cp, 0xac00, 0xd7af))
+            {
+                in_word = false;
+                if (!opens_punctuation(cp) && !closes_punctuation(cp))
+                    ++cjk_chars;
+            }
+            else if (!in_word)
+            {
+                ++words;
+                in_word = true;
+            }
+            at = end;
+        }
+        const std::size_t total = current_units();
+        while (next_page <= pages.size())
+            result[next_page++] = total;
+        return result;
+    }
+
+    ReadingEstimate reading_estimate(const std::vector<std::size_t> &page_units,
+                                     std::size_t page_index,
+                                     bool final_page,
+                                     int words_per_minute)
+    {
+        ReadingEstimate est;
+        if (page_units.empty())
+            return est;
+        est.total_units = page_units.back();
+        if (final_page || est.total_units == 0)
+            return est;
+        const std::size_t idx = std::min(page_index, page_units.size() - 1);
+        est.remaining_units = est.total_units > page_units[idx] ? est.total_units - page_units[idx] : 0;
+        if (est.remaining_units == 0)
+            return est;
+        const int wpm = std::max(60, words_per_minute);
+        if (est.remaining_units < static_cast<std::size_t>(wpm))
+        {
+            est.less_than_minute = true;
+            est.minutes_left = 1;
+        }
+        else
+        {
+            est.minutes_left = static_cast<int>((est.remaining_units + static_cast<std::size_t>(wpm) / 2) / static_cast<std::size_t>(wpm));
+            if (est.minutes_left < 1)
+                est.minutes_left = 1;
+        }
+        return est;
+    }
+
+    std::string format_reading_time(const ReadingEstimate &estimate, bool compact)
+    {
+        if (estimate.remaining_units == 0)
+            return compact ? "" : "End";
+        if (estimate.less_than_minute)
+            return compact ? "<1m left" : "< 1 min left";
+        if (estimate.minutes_left < 60)
+            return compact ? std::to_string(estimate.minutes_left) + "m left"
+                           : "~" + std::to_string(estimate.minutes_left) + " min left";
+        const int hours = estimate.minutes_left / 60;
+        const int mins = estimate.minutes_left % 60;
+        if (mins == 0)
+            return (compact ? "" : "~") + std::to_string(hours) + "h left";
+        return (compact ? "" : "~") + std::to_string(hours) + "h " + std::to_string(mins) + "m left";
     }
 
 } // namespace reader

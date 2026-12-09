@@ -34,6 +34,18 @@ namespace reader
             return index == 0 ? Rect{764, 40, 172, 56} : Rect{0, 0, 0, 0};
         }
         inline Rect status_strip() { return {748, 8, 196, 28}; }
+        inline Rect reader_progress_strip() { return {32, 418, 896, 62}; }
+        struct QuickHud
+        {
+            static constexpr int row_count = 4;    // 0: Scrubber, 1: Dimmer, 2: Warmth, 3: Actions
+            static constexpr int action_count = 3; // 0: TTS, 1: Immersive, 2: Settings
+            static Rect box() { return {48, 248, 864, 236}; }
+            static Rect row(int index) { return {64, 294 + index * 44, 832, 40}; }
+            static Rect scrub_track() { return {180, 304, 588, 22}; }
+            static Rect dimmer_track() { return {236, 348, 532, 22}; }
+            static Rect warmth_selector() { return {584, 386, 296, 34}; }
+            static Rect action_pill(int index) { return {68 + index * 278, 430, 266, 38}; }
+        };
         // One geometry source for popup drawing, focus and touch. Eleven compact rows
         // fit even the Reader's complete action list without covering the whole screen.
         struct Popup
@@ -51,7 +63,7 @@ namespace reader
         {
             return {232 + index % grid_columns * 180, grid_top + index / grid_columns * grid_pitch - scroll, 164, grid_height};
         }
-        constexpr int settings_count = 9;
+        constexpr int settings_count = 11;
         constexpr int settings_visible = 6;
         constexpr int settings_pitch = 59;
         inline Rect settings_row(int index, int first = 0) { return {236, 82 + (index - first) * settings_pitch, 384, settings_pitch - 2}; }

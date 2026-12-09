@@ -667,8 +667,9 @@ namespace
             check(app.progress_.has_bookmark && app.progress_.bookmark == app.lines_[app.top_].offset &&
                       reader::load_progress(reader::progress_path(progress_directory, app.active_filename_)).has_bookmark,
                   "Square did not save the current reading position as a bookmark");
-            check(app.toolbar().size() == 4 && app.toolbar()[2].label == "Bookmark" && app.toolbar()[2].button == SCE_CTRL_SQUARE,
-                  "Reader footer does not expose the Square bookmark shortcut");
+            check(app.toolbar().size() == 5 && app.toolbar()[2].label == "Bookmark" && app.toolbar()[2].button == SCE_CTRL_SQUARE &&
+                      app.toolbar()[3].label == "Quick" && app.toolbar()[3].button == SCE_CTRL_TRIANGLE,
+                  "Reader footer does not expose the Square bookmark and Triangle Quick-HUD shortcuts");
             reader::controls::Stick text_left, text_right;
             app.input(app.navigation_sticks(text_left.direction(255, 128), 0));
             check(app.top_ > original_top, "Left joystick does not turn text pages");
@@ -962,7 +963,11 @@ namespace
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 8 && app.setting_first_ == 3, "Settings did not scroll down to Rear touch");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 8 && app.setting_first_ == 3, "Focus moved below Rear touch");
+            check(app.setting_row_ == 9 && app.setting_first_ == 4, "Settings did not scroll down to Night dimmer");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 10 && app.setting_first_ == 5, "Settings did not scroll down to Blue-light filter");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 10 && app.setting_first_ == 5, "Focus moved below Blue-light filter");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0, "Touch Settings reset failed");
             footer(SCE_CTRL_CIRCLE);
@@ -1710,6 +1715,218 @@ namespace
             test_battery_percent() = 85;
             test_battery_charging() = false;
         }
+        static void reading_comfort_and_quick_hud()
+        {
+            vita2d_pgf pgf{};
+            // Slow audio sink that stays Speaking until paused/canceled.
+            class SteadySink final : public reader::speech::Audio
+            {
+                std::atomic<bool> canceled_{false};
+                std::atomic<bool> paused_{false};
+                std::atomic<std::size_t> offset_{0};
+
+            public:
+                bool open(int rate) override { return rate == 16000; }
+                bool write(const short *, std::size_t) override
+                {
+                    for (int i = 0; i < 40 && !canceled_.load(); ++i)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    return !canceled_.load();
+                }
+                void close() override {}
+                void pause(bool p) override { paused_.store(p); }
+                void cancel() override { canceled_.store(true); }
+                void begin_segment(std::size_t off) override { offset_.store(off); }
+                std::size_t playback_offset() const override { return offset_.load(); }
+            };
+
+            const std::string comfort_book = "comfort_fixture.txt";
+            {
+                std::ofstream fixture(books_directory + '/' + comfort_book);
+                for (int i = 0; i < 180; ++i)
+                    fixture << "The lantern glowed softly across the quiet valley as the traveler turned another page of the chronicle.\n\n";
+            }
+            check(reader::save_library(library_path, {comfort_book}), "Cannot save comfort fixture library");
+            check(reader::save_progress(reader::progress_path(progress_directory, comfort_book), {}), "Cannot reset comfort progress");
+            check(reader::save_settings(settings_path, reader::Settings{}), "Cannot reset settings for comfort test");
+
+            test_power_tick_count() = 0;
+            test_last_power_tick_type() = -1;
+            {
+                App app(&pgf, []
+                        { return std::unique_ptr<reader::speech::Audio>(new SteadySink()); });
+                app.message_.clear();
+                app.navigate(1);
+                app.filter_ = reader::LibraryFilter::All;
+                app.library_query_.clear();
+                app.refresh_library(comfort_book);
+                app.open();
+                check(app.screen_ == Screen::Reader && app.pages_.size() >= 4, "Comfort fixture did not open with multiple pages");
+                check(!app.page_units_.empty() && app.page_units_.back() > 1000, "Reading units were not computed on chapter load");
+
+                // 1. Reader footer displays compact reading time left.
+                app.immersive_ = false;
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                bool saw_eta = false;
+                for (const auto &draw : reader::font_draws)
+                    saw_eta = saw_eta || draw.text.find("m left") != std::string::npos;
+                check(saw_eta, "Reader footer did not display estimated reading time left");
+
+                // 2. Keep-awake: idle does NOT tick; online download DOES tick at 1 Hz.
+                const auto ticks_idle = test_power_tick_count();
+                test_process_time() += 2000000;
+                app.needs_redraw();
+                check(test_power_tick_count() == ticks_idle, "Keep-awake ticked while idle");
+
+                app.online_busy_ = true;
+                app.retry_request_.action = reader::online::Action::Download;
+                app.needs_redraw();
+                check(test_power_tick_count() == ticks_idle + 1 &&
+                          test_last_power_tick_type() == SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND,
+                      "Keep-awake did not fire DISABLE_AUTO_SUSPEND during download");
+                // Throttled within 1 second.
+                test_process_time() += 500000;
+                app.needs_redraw();
+                check(test_power_tick_count() == ticks_idle + 1, "Keep-awake was not throttled to 1 Hz");
+                test_process_time() += 600000;
+                app.needs_redraw();
+                check(test_power_tick_count() == ticks_idle + 2, "Keep-awake did not tick again after 1 second");
+                app.online_busy_ = false;
+                app.needs_redraw();
+
+                // 3. Triangle Quick-HUD: open, rear-touch suppressed, scrubber + Undo jump + dimmer/warmth + pills.
+                app.input(SCE_CTRL_TRIANGLE);
+                check(app.quick_hud_open_, "Triangle did not open Quick-HUD in Reader");
+                check(!app.reader_surface_active(), "Rear touch surface should be suppressed while Quick-HUD is open");
+                const auto origin_top = app.top_;
+                app.input(SCE_CTRL_RIGHT); // Scrub to page 2
+                app.input(SCE_CTRL_RIGHT); // Scrub to page 3
+                check(app.top_ > origin_top && app.quick_hud_scrubbed_, "Quick-HUD scrubber did not advance page");
+                // Undo jump via Select restores origin.
+                app.input(SCE_CTRL_SELECT);
+                check(app.top_ == origin_top && !app.quick_hud_scrubbed_, "Select did not undo Quick-HUD scrub");
+                // Touch drag on scrubber track jumps live.
+                const auto track = reader::ui::QuickHud::scrub_track();
+                reader::controls::Gesture drag{reader::controls::GestureKind::Drag,
+                                               static_cast<float>(track.x + track.width / 2),
+                                               static_cast<float>(track.y + 8), 20, 0, 1,
+                                               static_cast<float>(track.x + 10),
+                                               static_cast<float>(track.y + 8)};
+                app.gesture(drag);
+                app.gesture({reader::controls::GestureKind::Release, drag.x, drag.y, 0, 0, 1, drag.start_x, drag.start_y});
+                check(app.top_ > origin_top && app.quick_hud_scrubbed_, "Touch drag on Quick-HUD scrubber did not update page");
+                const auto scrubbed_top = app.top_;
+
+                // Row 1: Night dimmer, Row 2: Blue-light warmth.
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_RIGHT);
+                app.input(SCE_CTRL_RIGHT); // dimmer = 2 (30%)
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_RIGHT); // warmth = 1 (Warm)
+                check(app.settings_.night_dimmer == 2 && app.settings_.blue_light_warmth == 1,
+                      "Quick-HUD did not adjust dimmer and warmth");
+
+                // Night overlay renders on screen frames, NEVER on offscreen render targets.
+                test_drawn_rects().clear();
+                test_capture_rects() = true;
+                app.draw_frame();
+                test_capture_rects() = false;
+                bool saw_warmth = false, saw_dimmer = false;
+                for (const auto &r : test_drawn_rects())
+                {
+                    if (r.x == 0 && r.y == 0 && r.w == 960 && r.h == 544)
+                    {
+                        if ((r.color & 0x00ffffffu) == 0x001e8cffu && (r.color >> 24) == 0x1cu)
+                            saw_warmth = true;
+                        if ((r.color & 0x00ffffffu) == 0x00000000u && (r.color >> 24) > 0)
+                            saw_dimmer = true;
+                    }
+                }
+                check(saw_warmth && saw_dimmer, "Night dimmer and warmth overlay did not draw on screen frame");
+
+                vita2d_texture offscreen{};
+                test_drawn_rects().clear();
+                test_capture_rects() = true;
+                app.draw_frame(&offscreen);
+                test_capture_rects() = false;
+                bool saw_offscreen_overlay = false;
+                for (const auto &r : test_drawn_rects())
+                    if (r.x == 0 && r.y == 0 && r.w == 960 && r.h == 544 &&
+                        (((r.color & 0x00ffffffu) == 0x001e8cffu) || (r.color & 0x00ffffffu) == 0x00000000u))
+                        saw_offscreen_overlay = true;
+                check(!saw_offscreen_overlay, "Night overlay must not draw onto offscreen render targets");
+
+                // Row 3: Action pills (TTS toggle, Immersive toggle, Reader Settings).
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_RIGHT); // Pill 1: Immersive toggle
+                app.input(SCE_CTRL_CROSS);
+                check(app.immersive_, "Quick-HUD immersive pill did not toggle immersive mode");
+                app.input(SCE_CTRL_LEFT); // Pill 0: Start TTS
+                app.input(SCE_CTRL_CROSS);
+                const auto tts_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                while (app.speech_.status().state != reader::speech::State::Speaking &&
+                       std::chrono::steady_clock::now() < tts_deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                check(app.speech_.status().state == reader::speech::State::Speaking, "Quick-HUD TTS pill did not start narration");
+
+                // Active TTS triggers keep-awake!
+                const auto ticks_before_tts = test_power_tick_count();
+                test_process_time() += 2000000;
+                app.needs_redraw();
+                check(test_power_tick_count() > ticks_before_tts, "Keep-awake did not fire during active TTS");
+
+                // 4. Suspend/Resume power callback: pauses TTS, saves progress, refreshes status on resume.
+                app.handle_power_event(SCE_POWER_CB_APP_SUSPEND);
+                check(app.speech_.status().state == reader::speech::State::Paused, "Suspend callback did not pause active TTS");
+                const auto saved_on_suspend = reader::load_progress(reader::progress_path(progress_directory, comfort_book));
+                check(saved_on_suspend.offset == app.lines_[app.top_].offset && saved_on_suspend.offset > 0,
+                      "Suspend callback did not persist reading progress");
+                test_battery_percent() = 41;
+                app.handle_power_event(SCE_POWER_CB_APP_RESUME);
+                check(app.consume_power_resumed() && !app.consume_power_resumed(), "Resume flag not set/consumed cleanly");
+                check(app.status_.battery_percent == 41, "Resume callback did not refresh status strip");
+                app.speech_.stop();
+
+                // Tap outside Quick-HUD closes it without turning a page and persists settings.
+                const auto before_outside_tap = app.top_;
+                app.gesture({reader::controls::GestureKind::Tap, 100, 120, 0, 0, 1, 100, 120});
+                check(!app.quick_hud_open_ && app.top_ == before_outside_tap,
+                      "Outside tap did not close Quick-HUD without turning page");
+                const auto persisted = reader::load_settings(settings_path);
+                check(persisted.night_dimmer == 2 && persisted.blue_light_warmth == 1,
+                      "Quick-HUD close did not persist dimmer/warmth settings");
+
+                // Reopen Quick-HUD in immersive mode, jump to Settings via pill 2, adjust & Cancel reverts preview.
+                app.input(SCE_CTRL_TRIANGLE);
+                check(app.quick_hud_open_, "Triangle did not open Quick-HUD in immersive mode");
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_DOWN);
+                app.input(SCE_CTRL_RIGHT);
+                app.input(SCE_CTRL_RIGHT); // Pill 2: Reader Settings
+                app.input(SCE_CTRL_CROSS);
+                check(app.screen_ == Screen::Settings && !app.quick_hud_open_, "Quick-HUD Settings pill did not open Settings");
+                app.set_focus(1000);
+                for (int i = 0; i < 10; ++i)
+                    app.input(SCE_CTRL_DOWN);
+                check(app.setting_row_ == 10 && app.setting_first_ == 5, "Settings did not scroll to Blue-light filter row");
+                app.input(SCE_CTRL_RIGHT); // warmth 1 -> 2
+                check(app.settings_.blue_light_warmth == 2, "Could not adjust Blue-light filter in Settings");
+                app.input(SCE_CTRL_CIRCLE); // Cancel reverts preview and returns to Reader
+                check(app.screen_ == Screen::Reader && app.settings_.blue_light_warmth == 1,
+                      "Cancel in Settings did not revert Blue-light filter preview");
+                check(app.top_ == scrubbed_top, "Reader position was not preserved across Settings round-trip");
+
+                // Restore clean defaults.
+                app.settings_ = reader::Settings{};
+                reader::save_settings(settings_path, app.settings_);
+            }
+            test_battery_percent() = 85;
+            test_power_tick_count() = 0;
+        }
         static void run()
         {
             mkdir(thumbnails_directory.c_str(), 0777);
@@ -2447,6 +2664,7 @@ namespace
             reading_storage_and_search();
             large_text_settings();
             hardware_and_system_polish();
+            reading_comfort_and_quick_hud();
         }
     };
 }

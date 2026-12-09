@@ -596,6 +596,30 @@ namespace reader
                 vita2d_draw_fill_circle(x - 5 * scale, y, std::max(1.0f, 1.5f * scale), tint);
                 vita2d_draw_fill_circle(x + 5 * scale, y, std::max(1.0f, 1.5f * scale), tint);
             }
+            else if (kind == Icon::Sun)
+            {
+                circle(0, 0, 6);
+                for (int i = 0; i < 8; ++i)
+                {
+                    const float a = i * 6.2831853f / 8;
+                    line(9 * std::cos(a), 9 * std::sin(a), 13 * std::cos(a), 13 * std::sin(a));
+                }
+            }
+            else if (kind == Icon::Warmth)
+            {
+                // Soft flame / warm-light contour.
+                line(0, -12, 7, -2);
+                line(7, -2, 8, 5);
+                line(8, 5, 4, 11);
+                line(4, 11, -4, 11);
+                line(-4, 11, -8, 5);
+                line(-8, 5, -7, -2);
+                line(-7, -2, 0, -12);
+                line(0, -3, 3, 4);
+                line(3, 4, 0, 8);
+                line(0, 8, -3, 4);
+                line(-3, 4, 0, -3);
+            }
             else
             {
                 line(-8, -12, 4, -12);

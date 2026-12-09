@@ -6,11 +6,18 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.0**.
+**0.9.1**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.1
+
+- **Automatic keep-awake & suspend/resume handling**: Prevents auto-suspend (`SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND`) while TTS narration or chapter downloads are active while still letting the display dim naturally. On Vita suspend, active narration pauses and reading progress is flushed to disk; on resume, clock/battery status and system parameters refresh immediately.
+- **Software night dimmer & blue-light filter**: Adjust screen darkness (`Off` to `75%` in 15% steps) and warm amber blue-light tint (`Off`, `Warm`, `Amber`, `Deep`) from Settings or live inside the Reader Quick-HUD, composited once over the final frame with no double-darkening during page turns.
+- **`Triangle` Quick-HUD in Reader**: Press **Triangle** (or tap the reader progress strip) in standard or immersive mode for instant access to the page scrubber, night dimmer, blue-light filter, TTS toggle, immersive-bar toggle, and Reader Settings.
+- **Progress scrubber & estimated reading time left**: Scrub pages smoothly with D-pad/stick or touch drag (`L/R` jumps chapters or 10% in TXT, `Select` undoes the jump), and view language-aware (Latin + CJK) estimated reading time left in the reader footer and Quick-HUD.
 
 ## What's new in 0.9.0
 
@@ -94,7 +101,7 @@ Open **Library → Add Book → Online novels**, then choose a source. Use **Squ
 | Menus and lists | D-pad or either stick moves content focus; Cross activates; Circle returns or cancels |
 | Sidebar screens | L/R switches Home, Library, Bookmarks, Settings, and About |
 | Library | Left/Right moves across rows, Up/Down moves by row, Cross opens details or Add Book, Square searches, Triangle sorts or filters, and Circle clears an active search or returns Home |
-| Reader | Left/Right turns pages; Up/Down moves by line; Cross opens Chapters; Square toggles a bookmark; Select jumps to the newest bookmark |
+| Reader | Left/Right turns pages; Up/Down moves by line; Cross opens Chapters; Square toggles a bookmark; Triangle opens Quick-HUD; Select jumps to the newest bookmark |
 | Reader shoulders | L/R changes EPUB/online chapters; for TXT, turns pages |
 | Reader controls | Start opens Reading controls; Circle saves and returns to the originating collection |
 | Settings | Up/Down selects; Left/Right adjusts; Cross applies; Circle cancels; Select resets the preview |
@@ -131,7 +138,7 @@ cmake -S . -B build/vita -DCMAKE_BUILD_TYPE=Release -DNOVELREADER_PROFILE=OFF -D
 cmake --build build/vita -j2
 ```
 
-The package is **`build/vita/NovelReader.vpk`**, with title ID **`NVRD00001`** and package version **`00.90`**. The build checks LiveArea artwork and Vita thread linkage before packaging.
+The package is **`build/vita/NovelReader.vpk`**, with title ID **`NVRD00001`** and package version **`00.91`**. The build checks LiveArea artwork and Vita thread linkage before packaging.
 
 Portable tests require a desktop C/C++ toolchain, CMake, and zlib development files:
 

@@ -125,6 +125,9 @@ namespace reader
         Reversed = 2   // Left zone = next page, right zone = previous page.
     };
     constexpr int page_theme_count = 5;
+    constexpr int night_dimmer_max = 5;      // 0 = Off, 1..5 = 15%..75% darkness.
+    constexpr int blue_light_warmth_max = 3; // 0 = Off, 1 = Warm, 2 = Amber, 3 = Deep.
+    constexpr int default_reading_wpm = 230;
 
     struct Settings
     {
@@ -143,6 +146,8 @@ namespace reader
         int status_bar = static_cast<int>(StatusBarMode::Standard);
         int confirm_button = static_cast<int>(ConfirmButtonMode::Auto);
         int rear_touch = static_cast<int>(RearTouchMode::Off);
+        int night_dimmer = 0;
+        int blue_light_warmth = 0;
     };
 
     struct BookmarkPosition
@@ -205,6 +210,22 @@ namespace reader
     bool reading_started(const Progress &progress);
     int reading_percent(std::size_t chapter, std::size_t chapters, std::size_t offset,
                         std::size_t text_size, bool final_page);
+    struct ReadingEstimate
+    {
+        std::size_t total_units = 0;
+        std::size_t remaining_units = 0;
+        int minutes_left = 0;
+        bool less_than_minute = false;
+    };
+    // Cumulative reading-unit counts at the start of each page in `pages` (size = pages.size() + 1).
+    std::vector<std::size_t> page_reading_units(const std::string &text,
+                                                const std::vector<LayoutBlock> &blocks,
+                                                const std::vector<std::size_t> &pages);
+    ReadingEstimate reading_estimate(const std::vector<std::size_t> &page_units,
+                                     std::size_t page_index,
+                                     bool final_page,
+                                     int words_per_minute = default_reading_wpm);
+    std::string format_reading_time(const ReadingEstimate &estimate, bool compact = true);
 
     enum class ImageFormat
     {

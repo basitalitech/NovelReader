@@ -38,7 +38,9 @@ namespace reader
             Battery,
             Wifi,
             Gamepad,
-            Touch
+            Touch,
+            Sun,
+            Warmth
         };
         unsigned mix(unsigned a, unsigned b, float amount);
         void gradient(int x, int y, int width, int height, unsigned top, unsigned bottom);

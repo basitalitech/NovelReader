@@ -32,7 +32,8 @@ controls in the reader. Home and About have no Options menu.
 | Import browser | Cross opens a folder or toggles a book; Square imports the selection; Triangle refreshes; Circle goes to parent, storage list, then Library |
 | Local book details | Cross opens the selected action. Locate file appears when an imported TXT or EPUB is missing. Circle returns to Library |
 | Bookmarks | Cross opens the saved passage; Start → Remove asks for confirmation; Circle returns to the caller |
-| Reader | Left/Right turns pages; Up/Down steps by line; Cross opens Chapters; Square toggles a bookmark at the current position; Select jumps to the newest bookmark; Start opens Reading controls; Circle saves and returns to Library or online chapters |
+| Reader | Left/Right turns pages; Up/Down steps by line; Cross opens Chapters; Square toggles a bookmark at the current position; Triangle opens the Quick-HUD; Select jumps to the newest bookmark; Start opens Reading controls; Circle saves and returns to Library or online chapters |
+| Reader Quick-HUD | Up/Down selects Scrubber, Night dimmer, Blue-light filter, or Quick actions (TTS, Reading bar, Settings); Left/Right scrubs pages or adjusts sliders; L/R jumps chapters (or 10% in TXT); Cross confirms or activates; Select undoes a scrub jump; Circle or Triangle closes |
 | Reader shoulders | L/R changes EPUB or online chapters; for TXT, turns pages |
 | Chapters | Up/Down selects across pages; Left/Right browses five entries; Cross opens; Square switches between Chapters and EPUB Sections when available; Triangle jumps by chapter number; Circle returns |
 | Illustrations | Up/Down selects; Left/Right browses four entries; Cross views; Circle returns to Chapters |
@@ -45,9 +46,10 @@ controls in the reader. Home and About have no Options menu.
 | Online request | Circle cancels; download cleanup after removal has no Cancel action |
 | About | Directions select Check for Updates, Credits, or License; Cross activates; Circle returns Home |
 
-On the normal reading page, **Triangle has no shortcut**. Settings and narration
-are accessed through Reading controls. Bookmarks has no Square-delete shortcut,
-and Library has no Select-online shortcut.
+On the normal reading page, **Triangle** opens the **Quick-HUD** (in both standard
+and immersive modes), and tapping the reader progress strip opens it directly on the
+page scrubber. Bookmarks has no Square-delete shortcut, and Library has no
+Select-online shortcut.
 
 ## Analog sticks
 
@@ -72,7 +74,8 @@ shoulders together have no shortcut.
 | Sidebar, footer, buttons, lists | Tap an enabled target to activate its labeled action |
 | Library | Tap a cover for details. Drag vertically to scroll the grid |
 | Paged lists and Bookmarks | Tap an entry; swipe to browse pages |
-| Reader body | Tap left/right zones to turn pages; tap center to show/hide reading bars |
+| Reader body | Tap left/right zones to turn pages; tap center to show/hide reading bars; tap progress strip to open Quick-HUD |
+| Reader Quick-HUD | Drag or tap the Progress or Night dimmer sliders; tap left/right on Blue-light filter; tap TTS, Reading bar, or Settings pills; tap outside to close |
 | Reader body | Drag horizontally to preview a page turn, then release to complete or settle back; drag vertically to scroll and settle onto a line |
 | Reader body | Hold and release to save a bookmark |
 | Reader illustration | Tap to inspect; drag/pinch to pan/zoom; tap to return |

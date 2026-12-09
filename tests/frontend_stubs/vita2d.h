@@ -1,5 +1,21 @@
 #pragma once
 #include <cstddef>
+#include <vector>
+struct TestDrawnRect
+{
+    float x, y, w, h;
+    unsigned color;
+};
+inline bool &test_capture_rects()
+{
+    static bool value = false;
+    return value;
+}
+inline std::vector<TestDrawnRect> &test_drawn_rects()
+{
+    static std::vector<TestDrawnRect> value;
+    return value;
+}
 struct vita2d_color_vertex
 {
     float x, y, z;
@@ -127,8 +143,11 @@ void vita2d_swap_buffers(T...)
 }
 template <class... T>
 void vita2d_wait_rendering_done(T...) {}
-template <class... T>
-void vita2d_draw_rectangle(T...) {}
+inline void vita2d_draw_rectangle(float x, float y, float w, float h, unsigned color)
+{
+    if (test_capture_rects())
+        test_drawn_rects().push_back({x, y, w, h, color});
+}
 template <class... T>
 void vita2d_draw_line(T...) {}
 template <class... T>

@@ -289,8 +289,67 @@ int main()
                   "v0.9.0 settings did not round-trip");
             write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 9 -4 7\n");
             reloaded = reader::load_settings(settings_path);
-            check(reloaded.status_bar == 2 && reloaded.confirm_button == 0 && reloaded.rear_touch == 2,
-                  "v0.9.0 settings were not bounded");
+            check(reloaded.status_bar == 2 && reloaded.confirm_button == 0 && reloaded.rear_touch == 2 &&
+                      reloaded.night_dimmer == 0 && reloaded.blue_light_warmth == 0,
+                  "v0.9.0 settings were not bounded or did not default dimmer/warmth");
+            // v0.9.1 settings round-trip and clamping for night dimmer and blue-light warmth.
+            settings.night_dimmer = 4;
+            settings.blue_light_warmth = 3;
+            check(reader::save_settings(settings_path, settings), "Could not save v0.9.1 settings");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.night_dimmer == 4 && reloaded.blue_light_warmth == 3,
+                  "v0.9.1 dimmer/warmth settings did not round-trip");
+            write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 99 -5\n");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.night_dimmer == reader::night_dimmer_max && reloaded.blue_light_warmth == 0,
+                  "v0.9.1 dimmer/warmth settings were not clamped");
+
+            // Reading time estimation: English, CJK, and formatting edge cases.
+            {
+                std::string english;
+                for (int i = 0; i < 460; ++i)
+                    english += "word ";
+                std::vector<reader::LayoutBlock> blocks = {
+                    {0, "p0", 20}, {english.size() / 2, "p1", 20}};
+                std::vector<std::size_t> pages = {0, 1};
+                const auto units = reader::page_reading_units(english, blocks, pages);
+                check(units.size() == 3 && units[0] == 0 && units[2] == 460, "English reading unit count wrong");
+                const auto est0 = reader::reading_estimate(units, 0, false, 230);
+                check(est0.minutes_left == 2 && !est0.less_than_minute, "Expected 2 min left for 460 words at 230 WPM");
+                check(reader::format_reading_time(est0, true) == "2m left" &&
+                          reader::format_reading_time(est0, false) == "~2 min left",
+                      "Minute formatting mismatch");
+                const auto est_end = reader::reading_estimate(units, 1, true, 230);
+                check(est_end.remaining_units == 0 && reader::format_reading_time(est_end, true).empty() &&
+                          reader::format_reading_time(est_end, false) == "End",
+                      "Final page estimate should be zero");
+
+                // Short text (< 1 min)
+                std::string short_text = "hello world again";
+                std::vector<reader::LayoutBlock> short_blocks = {{0, short_text, 20}};
+                std::vector<std::size_t> short_pages = {0};
+                const auto short_units = reader::page_reading_units(short_text, short_blocks, short_pages);
+                const auto est_short = reader::reading_estimate(short_units, 0, false, 230);
+                check(est_short.less_than_minute && reader::format_reading_time(est_short, true) == "<1m left",
+                      "Sub-minute formatting mismatch");
+
+                // CJK text: 920 Japanese characters ~= 460 word units ~= 2 minutes at 230 WPM.
+                std::string cjk;
+                for (int i = 0; i < 920; ++i)
+                    cjk += "語";
+                std::vector<reader::LayoutBlock> cjk_blocks = {{0, "c0", 20}};
+                std::vector<std::size_t> cjk_pages = {0};
+                const auto cjk_units = reader::page_reading_units(cjk, cjk_blocks, cjk_pages);
+                check(cjk_units.back() == 460, "CJK unit counting should weight 2 chars per word unit");
+                const auto est_cjk = reader::reading_estimate(cjk_units, 0, false, 230);
+                check(est_cjk.minutes_left == 2, "CJK ETA mismatch");
+
+                // Long text (>= 1h)
+                reader::ReadingEstimate long_est{20000, 19550, 85, false};
+                check(reader::format_reading_time(long_est, true) == "1h 25m left" &&
+                          reader::format_reading_time(long_est, false) == "~1h 25m left",
+                      "Hour+minute formatting mismatch");
+            }
             std::cout << "Reader tests passed\n";
       }
       catch (const std::exception &error)
