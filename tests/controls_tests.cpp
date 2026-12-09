@@ -316,6 +316,54 @@ int main()
         gesture = touch.sample({}, 3400000, false);
         check(gesture.kind == GestureKind::Tap && near(gesture.start_x, 319) && near(gesture.x, 322),
               "Tap cannot validate its original hit target");
+
+        // Confirm/Cancel button swap helper preserves unrelated bits.
+        check(swap_buttons(16u | 128u, 16u, 32u) == (32u | 128u), "Cross did not swap to Circle");
+        check(swap_buttons(32u | 256u, 16u, 32u) == (16u | 256u), "Circle did not swap to Cross");
+        check(swap_buttons(16u | 32u, 16u, 32u) == (16u | 32u), "Simultaneous Cross/Circle changed");
+        check(swap_buttons(64u | 128u, 16u, 32u) == (64u | 128u), "Unrelated buttons changed during swap");
+
+        // Rear touchpad accidental-touch guard tests.
+        RearTouch rear;
+        // Valid right-zone tap -> Next; valid left-zone tap -> Previous (after 300ms cooldown).
+        check(rear.sample({{1, 740, 220}}, 1000000, false) == RearTouchAction::None, "Touch down triggered early");
+        check(rear.sample({}, 1120000, false) == RearTouchAction::Next, "Valid right rear tap did not turn forward");
+        // Bounce inside 300ms cooldown is ignored.
+        check(rear.sample({{2, 740, 220}}, 1200000, false) == RearTouchAction::None, "Bounce started during cooldown");
+        check(rear.sample({}, 1300000, false) == RearTouchAction::None, "Bounce triggered a double page turn");
+        // Left-zone tap after cooldown -> Previous.
+        check(rear.sample({{3, 200, 220}}, 1500000, false) == RearTouchAction::None, "Left touch down triggered early");
+        check(rear.sample({}, 1600000, false) == RearTouchAction::Previous, "Valid left rear tap did not turn back");
+        // Reversed mode swaps left/right meaning.
+        check(rear.sample({{4, 200, 220}}, 2000000, false, true) == RearTouchAction::None, "Reversed touch down triggered early");
+        check(rear.sample({}, 2100000, false, true) == RearTouchAction::Next, "Reversed left rear tap did not turn forward");
+        // Dead zones: center (480), outer grip edge (40), bottom palm rest (480).
+        for (const Point p : {Point{5, 480, 220}, Point{6, 40, 220}, Point{7, 920, 220}, Point{8, 740, 480}, Point{9, 740, 20}})
+        {
+            rear.sample({p}, 2500000, false);
+            check(rear.sample({}, 2600000, false) == RearTouchAction::None, "Dead-zone rear touch triggered a turn");
+        }
+        // Too-short micro-glitch (< 40ms) and resting finger (> 350ms) are rejected.
+        rear.sample({{10, 740, 220}}, 3000000, false);
+        check(rear.sample({}, 3020000, false) == RearTouchAction::None, "Micro-glitch rear touch triggered a turn");
+        rear.sample({{11, 740, 220}}, 3100000, false);
+        check(rear.sample({}, 3600000, false) == RearTouchAction::None, "Resting finger triggered a turn");
+        // Multi-touch cancels until all fingers lift.
+        rear.sample({{12, 740, 220}}, 4000000, false);
+        rear.sample({{12, 740, 220}, {13, 200, 220}}, 4050000, false);
+        check(rear.sample({}, 4120000, false) == RearTouchAction::None, "Multi-touch rear grip triggered a turn");
+        // Excessive drift (> 36px) is rejected.
+        rear.sample({{14, 740, 220}}, 4500000, false);
+        rear.sample({{14, 800, 220}}, 4560000, false);
+        check(rear.sample({}, 4620000, false) == RearTouchAction::None, "Drifting rear touch triggered a turn");
+        // Suppression cancels active touch and enforces 250ms cooldown.
+        rear.sample({{15, 740, 220}}, 5000000, false);
+        check(rear.sample({{15, 740, 220}}, 5050000, true) == RearTouchAction::None, "Suppressed touch triggered");
+        check(rear.sample({}, 5100000, false) == RearTouchAction::None, "Suppressed touch leaked on release");
+        rear.sample({{16, 740, 220}}, 5200000, false);
+        check(rear.sample({}, 5280000, false) == RearTouchAction::None, "Rear touch triggered inside suppression cooldown");
+        rear.sample({{17, 740, 220}}, 5400000, false);
+        check(rear.sample({}, 5500000, false) == RearTouchAction::Next, "Rear touch did not rearm after suppression cooldown");
         std::cout << "Analog and touch control tests passed\n";
     }
     catch (const std::exception &error)

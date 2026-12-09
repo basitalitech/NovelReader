@@ -878,7 +878,7 @@ namespace
             tap(590, 101);
             footer(SCE_CTRL_CROSS);
             check(app.screen_ == Screen::Reader && app.settings_.reading_font == 1, "Touch-only Settings Apply failed");
-            check(app.feedback_active() && app.message_ == "Reader Settings applied.", "Settings Apply did not show a popup");
+            check(app.feedback_active() && app.message_ == "Settings applied.", "Settings Apply did not show a popup");
             app.input(SCE_CTRL_CIRCLE);
             reader_settings(app);
             app.input(SCE_CTRL_SQUARE);
@@ -956,7 +956,13 @@ namespace
             tap(424, margin_row.y + 43);
             check(app.settings_.margin == 1 && app.setting_row_ == 5, "Touch cannot change Margins in the main settings group");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 5, "Focus moved below Margins");
+            check(app.setting_row_ == 6 && app.setting_first_ == 1, "Settings did not scroll down to Status bar");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 7 && app.setting_first_ == 2, "Settings did not scroll down to Confirm button");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 8 && app.setting_first_ == 3, "Settings did not scroll down to Rear touch");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 8 && app.setting_first_ == 3, "Focus moved below Rear touch");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0, "Touch Settings reset failed");
             footer(SCE_CTRL_CIRCLE);
@@ -1597,6 +1603,112 @@ namespace
                                                      " on screen " + std::to_string(static_cast<int>(app.screen_)) + " / " + app.menu_title_);
             }
             app.draw();
+        }
+        static void hardware_and_system_polish()
+        {
+            vita2d_pgf pgf{};
+            // 1. System Enter Button = Circle (Auto mode) + 12h clock + battery status strip.
+            test_system_enter_button() = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+            test_system_time_format() = SCE_SYSTEM_PARAM_TIME_FORMAT_12HR;
+            test_local_time() = {2026, 12, 9, 14, 5, 0, 0};
+            test_battery_percent() = 72;
+            test_battery_charging() = true;
+            {
+                App app(&pgf);
+                app.message_.clear();
+                check(app.circle_confirm(), "Auto confirm mode did not follow system Circle assignment");
+                check(app.controller_key(SCE_CTRL_CROSS) == reader::visual::ControllerButton::Circle &&
+                          app.controller_key(SCE_CTRL_CIRCLE) == reader::visual::ControllerButton::Cross,
+                      "Button hints did not reflect Circle confirm");
+                // Physical Circle confirms on Home (opens Library when no recent book, or Reader).
+                const auto before = app.screen_;
+                app.physical_input(SCE_CTRL_CIRCLE);
+                check(app.screen_ != before, "Physical Circle did not confirm in Auto Circle mode");
+                // Status strip renders 12h clock ("2:05 PM") and battery ("72%").
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                bool saw_clock = false, saw_battery = false;
+                for (const auto &draw : reader::font_draws)
+                {
+                    saw_clock = saw_clock || draw.text == "2:05 PM";
+                    saw_battery = saw_battery || draw.text == "72%";
+                }
+                check(saw_clock && saw_battery, "Status strip did not render 12h clock and battery percent");
+                // PSTV / unavailable battery (< 0) omits battery percentage cleanly.
+                test_battery_percent() = -1;
+                test_process_time() += 1500000;
+                app.needs_redraw();
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                saw_battery = false;
+                for (const auto &draw : reader::font_draws)
+                    saw_battery = saw_battery || draw.text.find('%') != std::string::npos;
+                check(!saw_battery, "PSTV unavailable battery still rendered a percentage");
+                // Override Confirm button to Cross in Settings: must NOT swap until Apply!
+                app.navigate(3);
+                app.set_focus(1000);
+                for (int i = 0; i < 7; ++i)
+                    app.input(SCE_CTRL_DOWN);
+                check(app.setting_row_ == 7 && app.setting_first_ == 2, "Settings did not scroll to Confirm button");
+                app.input(SCE_CTRL_RIGHT); // Auto (0) -> Cross (1)
+                check(app.settings_.confirm_button == static_cast<int>(reader::ConfirmButtonMode::Cross),
+                      "Could not select Cross override");
+                check(app.circle_confirm(), "Confirm button swapped mid-edit before Apply");
+                // Physical Circle still applies while editing!
+                app.physical_input(SCE_CTRL_CIRCLE);
+                check(!app.circle_confirm(), "Cross override did not take effect after Apply");
+                // Test Status bar modes in immersive Reader: Standard hides, Always shows, Off hides everywhere.
+                app.message_.clear();
+                test_battery_percent() = 64;
+                test_process_time() += 1500000;
+                app.needs_redraw();
+                app.navigate(1);
+                app.filter_ = reader::LibraryFilter::All;
+                app.library_query_.clear();
+                app.refresh_library("@welcome");
+                app.open();
+                check(app.screen_ == Screen::Reader, "Could not open reader for status bar check");
+                app.immersive_ = true;
+                app.settings_.status_bar = static_cast<int>(reader::StatusBarMode::Standard);
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                saw_clock = false;
+                for (const auto &draw : reader::font_draws)
+                    saw_clock = saw_clock || draw.text == "2:05 PM";
+                check(!saw_clock, "Standard status bar should hide in immersive Reader");
+                app.settings_.status_bar = static_cast<int>(reader::StatusBarMode::Always);
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                saw_clock = false;
+                for (const auto &draw : reader::font_draws)
+                    saw_clock = saw_clock || draw.text == "2:05 PM";
+                check(saw_clock, "Always status bar did not render in immersive Reader");
+                app.immersive_ = false;
+                app.settings_.status_bar = static_cast<int>(reader::StatusBarMode::Off);
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                saw_clock = false;
+                for (const auto &draw : reader::font_draws)
+                    saw_clock = saw_clock || draw.text == "2:05 PM";
+                check(!saw_clock, "Off status bar still rendered");
+                // Restore default settings on disk for subsequent runs.
+                app.settings_ = reader::Settings{};
+                reader::save_settings(settings_path, app.settings_);
+            }
+            test_system_enter_button() = SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
+            test_system_time_format() = SCE_SYSTEM_PARAM_TIME_FORMAT_24HR;
+            test_battery_percent() = 85;
+            test_battery_charging() = false;
         }
         static void run()
         {
@@ -2334,6 +2446,7 @@ namespace
             browser_regressions();
             reading_storage_and_search();
             large_text_settings();
+            hardware_and_system_polish();
         }
     };
 }

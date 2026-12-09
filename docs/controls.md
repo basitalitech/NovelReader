@@ -2,9 +2,13 @@
 
 [README](../README.md) · [Interface](interface.md) · [Library and online novels](library-and-online.md)
 
-Button names use the Vita's labels. **Cross** activates the focused action;
-**Circle** returns or cancels. **Start** opens Options, or Reading controls in the
-reader. Home and About have no Options menu.
+Button names use the Vita's labels. By default (**Confirm button: Auto**),
+NovelReader follows your Vita's system confirm assignment (`Cross` on Western
+consoles, `Circle` on Japanese/Asian consoles), and updates all on-screen button
+hints to match. You can override this to **Cross** or **Circle** in Settings
+(changes take effect when you press Apply). In this guide, **Cross** refers to
+Confirm and **Circle** refers to Back/Cancel. **Start** opens Options, or Reading
+controls in the reader. Home and About have no Options menu.
 
 ## Navigation and menus
 
@@ -76,8 +80,24 @@ shoulders together have no shortcut.
 | Settings | Tap selectors/sliders or swipe horizontally on a row; tap footer Apply, Cancel, or Reset |
 
 Tap release must remain on the original target. Swiping does not activate the row
-under the finger. Physical button/stick input takes priority over touch. Rear
-touch is not used.
+under the finger. Physical button/stick input takes priority over touch.
+
+## Rear touchpad (optional)
+
+Rear touch is **Off** by default (the back touch panel is not sampled). Enable
+**Page turns** or **Reversed** in Settings to tap the left or right rear touchpad
+zones while reading text pages.
+
+To prevent accidental turns while gripping the Vita, rear touch enforces:
+
+- **Active zones only**: Ignores the outer 10% grip edges, top 10%, bottom 20% palm
+  area, and center 30% dead zone. Panel bounds are calibrated via `SCE_TOUCH_PORT_BACK`
+  for both PCH-1000 and PCH-2000 hardware.
+- **Single-finger deliberate taps**: Multi-touch grips, micro-glitches (< 40 ms),
+  resting fingers (> 350 ms), and drifting touches (> 36 px) are ignored.
+- **Input priority & bounce cooldown**: Physical buttons, analog sticks, front touch,
+  illustration inspection, popups, and screen transitions suppress rear touch with a
+  250 ms cooldown; valid turns enforce a 300 ms bounce cooldown.
 
 ## Verification
 

@@ -273,6 +273,24 @@ int main()
             check(settings.font == 2 && settings.spacing == 0 && settings.theme == reader::page_theme_count - 1, "Settings not bounded");
             write(settings_path, "broken");
             check(reader::load_settings(settings_path).font == 1, "Corrupt settings have no defaults");
+            // v0.9.0 settings compatibility: older NRS4 saves default to Standard / Auto / Off.
+            write(settings_path, "NRS4\n1 2 3 0 1 1 0 200 1 1 2 1\n");
+            settings = reader::load_settings(settings_path);
+            check(settings.status_bar == static_cast<int>(reader::StatusBarMode::Standard) &&
+                      settings.confirm_button == static_cast<int>(reader::ConfirmButtonMode::Auto) &&
+                      settings.rear_touch == static_cast<int>(reader::RearTouchMode::Off),
+                  "Legacy NRS4 settings did not default new hardware preferences");
+            settings.status_bar = static_cast<int>(reader::StatusBarMode::Always);
+            settings.confirm_button = static_cast<int>(reader::ConfirmButtonMode::Circle);
+            settings.rear_touch = static_cast<int>(reader::RearTouchMode::Reversed);
+            check(reader::save_settings(settings_path, settings), "Could not save v0.9.0 settings");
+            auto reloaded = reader::load_settings(settings_path);
+            check(reloaded.status_bar == 1 && reloaded.confirm_button == 2 && reloaded.rear_touch == 2,
+                  "v0.9.0 settings did not round-trip");
+            write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 9 -4 7\n");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.status_bar == 2 && reloaded.confirm_button == 0 && reloaded.rear_touch == 2,
+                  "v0.9.0 settings were not bounded");
             std::cout << "Reader tests passed\n";
       }
       catch (const std::exception &error)

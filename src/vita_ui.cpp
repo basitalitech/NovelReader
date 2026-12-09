@@ -544,6 +544,58 @@ namespace reader
                 line(-10, 12, -10, -2);
                 line(0, 3, 0, 7);
             }
+            else if (kind == Icon::Battery)
+            {
+                line(-11, -6, 9, -6);
+                line(9, -6, 9, 6);
+                line(9, 6, -11, 6);
+                line(-11, 6, -11, -6);
+                line(11, -3, 11, 3);
+                line(-7, -2, 3, -2);
+                line(-7, 2, 3, 2);
+            }
+            else if (kind == Icon::Wifi)
+            {
+                const auto arc = [&](float radius)
+                {
+                    for (int i = 0; i < 12; ++i)
+                    {
+                        const float a = -2.3561945f + i * 1.5707963f / 12;
+                        const float b = -2.3561945f + (i + 1) * 1.5707963f / 12;
+                        line(radius * std::cos(a), 7 + radius * std::sin(a),
+                             radius * std::cos(b), 7 + radius * std::sin(b));
+                    }
+                };
+                arc(13);
+                arc(8);
+                vita2d_draw_fill_circle(x, y + 7 * scale, std::max(1.2f, 2.0f * scale), tint);
+            }
+            else if (kind == Icon::Gamepad)
+            {
+                line(-11, -5, 11, -5);
+                line(11, -5, 13, 5);
+                line(13, 5, 6, 8);
+                line(6, 8, 3, 3);
+                line(3, 3, -3, 3);
+                line(-3, 3, -6, 8);
+                line(-6, 8, -13, 5);
+                line(-13, 5, -11, -5);
+                line(-7, -2, -7, 2);
+                line(-9, 0, -5, 0);
+                vita2d_draw_fill_circle(x + 6 * scale, y - 1 * scale, std::max(1.0f, 1.3f * scale), tint);
+                vita2d_draw_fill_circle(x + 8 * scale, y + 1 * scale, std::max(1.0f, 1.3f * scale), tint);
+            }
+            else if (kind == Icon::Touch)
+            {
+                line(-10, -8, 10, -8);
+                line(10, -8, 10, 8);
+                line(10, 8, -10, 8);
+                line(-10, 8, -10, -8);
+                line(-5, -3, -5, 3);
+                line(5, -3, 5, 3);
+                vita2d_draw_fill_circle(x - 5 * scale, y, std::max(1.0f, 1.5f * scale), tint);
+                vita2d_draw_fill_circle(x + 5 * scale, y, std::max(1.0f, 1.5f * scale), tint);
+            }
             else
             {
                 line(-8, -12, 4, -12);
@@ -554,6 +606,49 @@ namespace reader
                 for (int i = 0; i < 3; ++i)
                     line(-4, -3 + i * 5, 6, -3 + i * 5);
             }
+        }
+        void battery_icon(int x, int center_y, int percent, bool charging, unsigned tint)
+        {
+            const int clamped = std::max(0, std::min(100, percent));
+            const int top = center_y - 6;
+            const int width = 22, height = 12;
+            // Battery outline (22 x 12) + right terminal nub (2 x 6).
+            vita2d_draw_rectangle(x, top, width, 1, tint);
+            vita2d_draw_rectangle(x, top + height - 1, width, 1, tint);
+            vita2d_draw_rectangle(x, top, 1, height, tint);
+            vita2d_draw_rectangle(x + width - 1, top, 1, height, tint);
+            vita2d_draw_rectangle(x + width, center_y - 3, 2, 6, tint);
+            const unsigned fill_color = charging ? color(136, 224, 152) : clamped <= 15 ? color(238, 118, 104)
+                                                                                        : tint;
+            const int inner_width = width - 4;
+            const int fill_width = clamped > 0 ? std::max(1, inner_width * clamped / 100) : 0;
+            if (fill_width > 0)
+                vita2d_draw_rectangle(x + 2, top + 2, fill_width, height - 4, fill_color);
+            if (charging)
+            {
+                const unsigned bolt = color(255, 245, 160);
+                vita2d_draw_line(x + 12, top - 1, x + 8, center_y, bolt);
+                vita2d_draw_line(x + 8, center_y, x + 13, center_y, bolt);
+                vita2d_draw_line(x + 13, center_y, x + 9, top + height + 1, bolt);
+            }
+        }
+        void wifi_icon(int x, int center_y, bool connected, unsigned tint)
+        {
+            const int cx = x + 9, cy = center_y + 5;
+            const unsigned tone = connected ? tint : mix(tint, background, 0.5f);
+            for (const float radius : {11.0f, 7.0f, 3.5f})
+            {
+                for (int i = 0; i < 10; ++i)
+                {
+                    const float a = -2.3561945f + i * 1.5707963f / 10;
+                    const float b = -2.3561945f + (i + 1) * 1.5707963f / 10;
+                    vita2d_draw_line(cx + radius * std::cos(a), cy + radius * std::sin(a),
+                                     cx + radius * std::cos(b), cy + radius * std::sin(b), tone);
+                }
+            }
+            vita2d_draw_fill_circle(cx, cy, 1.5f, tone);
+            if (!connected)
+                vita2d_draw_line(x + 2, center_y + 6, x + 16, center_y - 6, color(238, 118, 104));
         }
     }
 }

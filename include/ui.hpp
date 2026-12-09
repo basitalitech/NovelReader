@@ -31,8 +31,9 @@ namespace reader
         inline Rect sidebar_item(int index) { return {12, 76 + index * 64, 184, 56}; }
         inline Rect library_action(int index)
         {
-            return index == 0 ? Rect{764, 20, 172, 56} : Rect{0, 0, 0, 0};
+            return index == 0 ? Rect{764, 40, 172, 56} : Rect{0, 0, 0, 0};
         }
+        inline Rect status_strip() { return {748, 8, 196, 28}; }
         // One geometry source for popup drawing, focus and touch. Eleven compact rows
         // fit even the Reader's complete action list without covering the whole screen.
         struct Popup
@@ -50,10 +51,11 @@ namespace reader
         {
             return {232 + index % grid_columns * 180, grid_top + index / grid_columns * grid_pitch - scroll, 164, grid_height};
         }
-        constexpr int settings_count = 6;
+        constexpr int settings_count = 9;
+        constexpr int settings_visible = 6;
         constexpr int settings_pitch = 59;
-        inline Rect settings_row(int index) { return {236, 82 + index * settings_pitch, 392, settings_pitch - 2}; }
-        inline Rect settings_slider(int index) { return {278, settings_row(index).y + 31, 242, 26}; }
+        inline Rect settings_row(int index, int first = 0) { return {236, 82 + (index - first) * settings_pitch, 384, settings_pitch - 2}; }
+        inline Rect settings_slider(int index, int first = 0) { return {278, settings_row(index, first).y + 31, 236, 26}; }
         inline Rect bookmark_row(int index) { return {232, 100 + index * 104, 704, 96}; }
         inline Rect about_action(int index)
         {

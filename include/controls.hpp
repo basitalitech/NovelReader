@@ -77,6 +77,29 @@ namespace reader
             std::uint64_t started_at_ = 0;
         };
 
+        unsigned swap_buttons(unsigned mask, unsigned a, unsigned b);
+
+        enum class RearTouchAction
+        {
+            None,
+            Previous,
+            Next
+        };
+        class RearTouch
+        {
+        public:
+            RearTouchAction sample(const std::vector<Point> &points, std::uint64_t now,
+                                   bool suppressed, bool reversed = false);
+            void suppress_until(std::uint64_t until);
+            void cancel_until_release();
+
+        private:
+            bool active_ = false, blocked_ = false, moved_ = false;
+            int zone_ = 0;
+            Point start_{}, last_{};
+            std::uint64_t started_at_ = 0, suppressed_until_ = 0, cooldown_until_ = 0;
+        };
+
         int display_coordinate(int raw, int minimum, int maximum, int extent);
         int toolbar_hit(int x, int y, int buttons);
         int list_row_hit(int x, int y, int left, int right, int top, int pitch, int row_height, int rows = 4);

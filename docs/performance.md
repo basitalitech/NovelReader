@@ -204,6 +204,13 @@ Before treating a build as device-validated, check on a PS Vita:
   Reader (with both built-in and custom/CJK fonts), adjust clock frequencies,
   cycle HUD/FPS modes (`SELECT + DOWN`), and close the overlay without freezes
   or leftover artifacts.
+- Status strip (clock 12h/24h, battery % and charging plug/unplug, Wi-Fi after
+  opening an online source, and Standard/Always/Off modes in immersive Reader).
+- Confirm/Cancel button support (`Auto`, `Cross`, `Circle`) across menus, Reader,
+  popups, and Import browser, confirming no mid-edit swap before Apply.
+- Rear touchpad (`Off`, `Page turns`, `Reversed`) on PCH-1000/2000: confirm resting
+  grips and front input do not trigger false turns while crisp left/right taps turn
+  pages cleanly.
 
 Cross-compilation and host stubs do not replace these device checks. No current
 hardware timing or CPU improvement is claimed by this guide.

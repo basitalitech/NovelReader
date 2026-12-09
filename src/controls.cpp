@@ -176,6 +176,120 @@ namespace reader
             return {};
         }
 
+        unsigned swap_buttons(unsigned mask, unsigned a, unsigned b)
+        {
+            const bool has_a = (mask & a) != 0, has_b = (mask & b) != 0;
+            if (has_a == has_b)
+                return mask;
+            return mask ^ (a | b);
+        }
+
+        namespace
+        {
+            int rear_touch_zone(const Point &point)
+            {
+                if (point.y < 54 || point.y >= 435)
+                    return 0;
+                if (point.x >= 96 && point.x < 336)
+                    return -1;
+                if (point.x >= 624 && point.x < 864)
+                    return 1;
+                return 0;
+            }
+        }
+
+        void RearTouch::suppress_until(std::uint64_t until)
+        {
+            if (until > suppressed_until_)
+                suppressed_until_ = until;
+        }
+
+        void RearTouch::cancel_until_release()
+        {
+            active_ = false;
+            blocked_ = true;
+            moved_ = false;
+            zone_ = 0;
+        }
+
+        RearTouchAction RearTouch::sample(const std::vector<Point> &points, std::uint64_t now,
+                                          bool suppressed, bool reversed)
+        {
+            if (suppressed)
+            {
+                suppress_until(now + 250000);
+                if (!points.empty())
+                    cancel_until_release();
+                else
+                {
+                    active_ = false;
+                    moved_ = false;
+                    zone_ = 0;
+                }
+                return RearTouchAction::None;
+            }
+            if (blocked_)
+            {
+                if (points.empty())
+                    blocked_ = false;
+                return RearTouchAction::None;
+            }
+            if (points.empty())
+            {
+                RearTouchAction action = RearTouchAction::None;
+                if (active_ && !moved_ && zone_ != 0 && now >= started_at_ &&
+                    now >= suppressed_until_ && now >= cooldown_until_)
+                {
+                    const auto duration = now - started_at_;
+                    if (duration >= 40000 && duration <= 350000 && rear_touch_zone(last_) == zone_)
+                    {
+                        cooldown_until_ = now + 300000;
+                        action = ((zone_ > 0) != reversed) ? RearTouchAction::Next : RearTouchAction::Previous;
+                    }
+                }
+                active_ = false;
+                moved_ = false;
+                zone_ = 0;
+                return action;
+            }
+            if (points.size() > 1)
+            {
+                cancel_until_release();
+                return RearTouchAction::None;
+            }
+            const auto &point = points.front();
+            if (!active_)
+            {
+                if (now < suppressed_until_ || now < cooldown_until_)
+                {
+                    blocked_ = true;
+                    return RearTouchAction::None;
+                }
+                const int zone = rear_touch_zone(point);
+                if (zone == 0)
+                {
+                    blocked_ = true;
+                    return RearTouchAction::None;
+                }
+                start_ = last_ = point;
+                started_at_ = now;
+                active_ = true;
+                moved_ = false;
+                zone_ = zone;
+                return RearTouchAction::None;
+            }
+            if (point.id != start_.id)
+            {
+                cancel_until_release();
+                return RearTouchAction::None;
+            }
+            if (std::abs(point.x - start_.x) > 36 || std::abs(point.y - start_.y) > 36 ||
+                rear_touch_zone(point) != zone_)
+                moved_ = true;
+            last_ = point;
+            return RearTouchAction::None;
+        }
+
         int display_coordinate(int raw, int minimum, int maximum, int extent)
         {
             if (maximum <= minimum || extent <= 0)
