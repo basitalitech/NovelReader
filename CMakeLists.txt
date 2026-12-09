@@ -143,8 +143,9 @@ else()
     endif()
     add_executable(novelreader src/main.cpp src/vita_images.cpp src/vita_fonts.cpp src/vita_ui.cpp src/vita_hints.cpp)
     target_include_directories(novelreader PRIVATE "${NOVELREADER_FREETYPE_INCLUDE}")
-    # Leave space for vita-elf-create's import metadata between load segments.
-    target_link_options(novelreader PRIVATE -Wl,--defsym=__sce_headroom=0x10000)
+    # Leave space for vita-elf-create's import metadata between load segments,
+    # and allow VitaSDK's libturbojpeg/libz duplicate z_errmsg symbol.
+    target_link_options(novelreader PRIVATE -Wl,--defsym=__sce_headroom=0x10000 -Wl,--allow-multiple-definition)
     target_compile_options(novelreader PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(novelreader PRIVATE reader_online reader_speech vita2d
         SceDisplay_stub SceGxm_stub SceSysmodule_stub SceCtrl_stub SceTouch_stub

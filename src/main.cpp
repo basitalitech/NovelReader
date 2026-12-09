@@ -6138,10 +6138,13 @@ namespace
                 fonts_.draw(role, reading_pixels(), x, y, color, run);
                 if (style & reader::Strong)
                     fonts_.draw(role, reading_pixels(), x + 1, y, color, run);
-                const auto width = fonts_.width(role, reading_pixels(), run);
-                if (style & reader::Emphasis)
-                    vita2d_draw_rectangle(x, y + 3, width, 1, color);
-                x += width;
+                if ((style & reader::Emphasis) || end < line.text.size())
+                {
+                    const auto width = fonts_.width(role, reading_pixels(), run);
+                    if (style & reader::Emphasis)
+                        vita2d_draw_rectangle(x, y + 3, width, 1, color);
+                    x += width;
+                }
                 at = end;
             }
         }

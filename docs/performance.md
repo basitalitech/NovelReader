@@ -13,9 +13,9 @@ replacement.
 
 | Resource | Lifetime or bound |
 | --- | --- |
-| Font metrics and packaged artwork | Owned for the app lifetime; up to 4,096 metric/route entries per cache |
-| FreeType text | Shared vita2d glyph atlases per face/size; rotate after 128 distinct glyphs and release old atlases after frame completion |
-| Firmware PGF textures | Up to four shared 512 × 512 atlas pages; fonts open by language on demand and layout reads metrics without rasterizing |
+| Font metrics and packaged artwork | Owned for the app lifetime; O(1) BMP route/metric tables for active faces/roles plus bounded secondary caches (8,192 metrics / 2,048 non-BMP routes / 16,384 PGF metrics) |
+| FreeType text (bundled, custom, and firmware PVF) | Shared multi-page 512 × 512 `U8_R111` GPU glyph atlas (up to 6 pages / 1.5 MiB VRAM); lazy PVF loading; evicted pages released after frame completion |
+| Firmware PGF backup textures | Up to four shared 512 × 512 atlas pages; fonts open by language on demand and layout reads metrics without rasterizing |
 | Library cover thumbnails | Up to 12 cached thumbnails, bounded to 144 × 200 pixels |
 | Bookmark previews | Up to 24 excerpts keyed by book/chapter/offset |
 | Clipped UI text | Up to 128 cached results for input strings of at most 1,024 bytes |
@@ -63,13 +63,16 @@ prefixes. JPEGs with longer metadata can still require a full read. When an
 illustration becomes visible, the reader checks the full ZIP CRC before passing
 the encoded image to the texture decoder.
 
-Ordinary interface and reading text reuse glyph atlases across different lines
-and pages. Only Home headings use complete-line textures. Font tests draw 2,000
-different lines and assert a single reused face/size atlas without per-line
-texture allocations. Firmware tests pack thousands of glyphs into shared pages,
-assert lazy language loading, and defer atlas eviction until GPU completion.
-These operation counts guard against allocation/rasterization regressions; they
-do not predict a hardware frame rate.
+Ordinary interface and reading text reuse a shared multi-page FreeType glyph
+atlas across different lines, sizes, and pages without reloading font files.
+Only Home headings use complete-line textures. Font tests measure 5,000+
+distinct CJK characters via `FT_Get_Advance` without outline loading or cache
+eviction, draw 300-character CJK pages across repeated frames without
+re-rasterization, and verify bounded 6-page atlas eviction deferred until GPU
+completion. Firmware tests pack thousands of glyphs into shared pages, assert
+lazy language loading, and defer atlas eviction until GPU completion. These
+operation counts guard against allocation/rasterization regressions; they do not
+predict a hardware frame rate.
 
 ## Enable profiling
 

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace reader
@@ -32,7 +33,7 @@ namespace reader
         mutable bool library_tried_ = false;
         mutable std::array<SceFontHandle, 4> fonts_{};
         mutable std::array<bool, 4> font_tried_{};
-        mutable std::map<unsigned, Glyph> metrics_;
+        mutable std::unordered_map<unsigned, Glyph> metrics_;
         struct Page
         {
             Texture texture;
@@ -103,9 +104,16 @@ namespace reader
                                                (code >= 0x1100 && code <= 0x11ff) ||
                                                (code >= 0x3130 && code <= 0x318f)
                                            ? 2
-                                       : code >= 0x3000 && code <= 0x30ff ? 1
-                                       : code >= 0x3400 && code <= 0x9fff ? 3
-                                                                          : 0;
+                                       : (code >= 0x3040 && code <= 0x30ff) ||
+                                               (code >= 0x31f0 && code <= 0x31ff)
+                                           ? 1
+                                       : (code >= 0x2e80 && code <= 0x303f) ||
+                                               (code >= 0x3100 && code <= 0x9fff) ||
+                                               (code >= 0xf900 && code <= 0xfaff) ||
+                                               (code >= 0xfe30 && code <= 0xfe4f) ||
+                                               (code >= 0xff00 && code <= 0xffef)
+                                           ? 3
+                                           : 0;
             Glyph result;
             result.code = code;
             const unsigned order[] = {preferred, 0, 1, 2, 3};
@@ -118,7 +126,7 @@ namespace reader
                 }
             if (!result.font && code != '?')
                 result = glyph('?');
-            if (metrics_.size() >= 4096)
+            if (metrics_.size() >= 16384)
                 metrics_.clear();
             metrics_.emplace(code, result);
             return result;

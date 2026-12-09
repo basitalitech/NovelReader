@@ -23,6 +23,7 @@ unsigned vita2d_texture_get_height(const vita2d_texture *);
 void *vita2d_texture_get_datap(const vita2d_texture *);
 void vita2d_texture_set_filters(vita2d_texture *, int, int);
 void vita2d_draw_texture_tint(const vita2d_texture *, float, float, unsigned);
+void vita2d_draw_texture_tint_part_scale(const vita2d_texture *, float, float, float, float, float, float, float, float, unsigned);
 vita2d_font *vita2d_load_font_file(const char *);
 void vita2d_free_font(vita2d_font *);
 int vita2d_font_text_width(vita2d_font *, unsigned, const char *);
