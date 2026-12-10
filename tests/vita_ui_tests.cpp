@@ -144,6 +144,33 @@ int main()
         wifi_icon(770, 22, false);
         for (const auto kind : {Icon::Battery, Icon::Wifi, Icon::Gamepad, Icon::Touch})
             icon(kind, 256, 200, text, 0.72f);
+
+        // v0.9.3: Spinner primitive across full phase range & Home dashboard geometry/helpers.
+        for (float phase : {0.0f, 0.25f, 0.5f, 0.75f, 1.3f})
+            spinner(480, 236, 22, phase, accent);
+
+        const auto hero = reader::ui::home_continue();
+        const auto stats = reader::ui::home_stats_card();
+        const auto qmark = reader::ui::home_bookmark_card();
+        const auto inside_content = [](const reader::ui::Rect &r)
+        {
+            return r.x >= 232 && r.y >= 48 && r.x + r.width <= 936 && r.y + r.height < hint_bar_top;
+        };
+        const auto overlaps = [](const reader::ui::Rect &a, const reader::ui::Rect &b)
+        {
+            return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+        };
+        check(inside_content(hero) && inside_content(stats) && inside_content(qmark), "Home cards exceed content bounds");
+        check(!overlaps(hero, stats) && !overlaps(hero, qmark) && !overlaps(stats, qmark), "Home cards overlap");
+        for (int i = 0; i < reader::ui::home_shelf_max; ++i)
+        {
+            const auto shelf = reader::ui::home_shelf_item(i);
+            check(inside_content(shelf) && !overlaps(shelf, hero) && !overlaps(shelf, stats) && !overlaps(shelf, qmark),
+                  "Home shelf card overlaps or exceeds bounds");
+            if (i > 0)
+                check(!overlaps(shelf, reader::ui::home_shelf_item(i - 1)), "Adjacent Home shelf cards overlap");
+        }
+
         std::cout << "Button geometry passed\n";
     }
     catch (const std::exception &e)

@@ -38,15 +38,17 @@ namespace reader
     }
 
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const Measure &measure,
-                              perf::LayoutWork *work, const LayoutOptions &options)
+                              perf::LayoutWork *work, const LayoutOptions &options,
+                              const std::atomic<bool> *cancel)
     {
         return layout_book(book, width, page_height, line_height,
                            [&](const std::string &source, std::size_t begin, std::size_t end, bool)
-                           { return measure(source.substr(begin, end - begin)); }, work, options);
+                           { return measure(source.substr(begin, end - begin)); }, work, options, cancel);
     }
 
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const LineMeasure &measure,
-                              perf::LayoutWork *work, const LayoutOptions &options)
+                              perf::LayoutWork *work, const LayoutOptions &options,
+                              const std::atomic<bool> *cancel)
     {
         const perf::Scope timing(perf::Event::Layout);
 #ifdef NOVELREADER_PROFILE
@@ -87,7 +89,7 @@ namespace reader
             const auto lines = [&]
             {
                 const perf::Duration wrap_time(work ? &work->wrap_us : nullptr);
-                return wrap_text(book.text.substr(begin, end - begin), width, measure_width, options, &book.styles, begin);
+                return wrap_text(book.text.substr(begin, end - begin), width, measure_width, options, &book.styles, begin, cancel);
             }();
             const int blank_height = options.paragraph_spacing == 0 ? std::max(4, line_height / 3)
                                      : options.paragraph_spacing == 2 ? std::min(page_height, line_height * 3 / 2)
@@ -110,6 +112,8 @@ namespace reader
         bool after_image = false;
         for (std::size_t i = 0; i < book.illustrations.size(); ++i)
         {
+            if (cancel && cancel->load(std::memory_order_relaxed))
+                throw LayoutCanceled{};
             const auto &image = book.illustrations[i];
             if (image.offset < cursor || image.end <= image.offset || image.end > book.text.size())
                 throw std::invalid_argument("Invalid illustration anchor");
@@ -138,6 +142,8 @@ namespace reader
             append({0, "", line_height});
         for (std::size_t at = 0; at < blocks.size();)
         {
+            if (cancel && (result.pages.size() & 63u) == 0 && cancel->load(std::memory_order_relaxed))
+                throw LayoutCanceled{};
             result.pages.push_back(at);
             at = layout_page_end(blocks, at, page_height);
         }

@@ -8,7 +8,7 @@ if(NOT NOVELREADER_HOST_TESTS AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "Vita toolchain")
 endif()
 
-project(NovelReader VERSION 0.9.2 LANGUAGES C CXX)
+project(NovelReader VERSION 0.9.3 LANGUAGES C CXX)
 option(NOVELREADER_PROFILE "Aggregate performance timings (Vita: performance.csv on clean exit)" OFF)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,12 +19,6 @@ add_library(reader_speech src/speech.cpp src/speech_audio.cpp src/speech_buffer.
 target_include_directories(reader_speech PUBLIC include)
 target_link_libraries(reader_speech PRIVATE flite_slt)
 target_compile_options(reader_speech PRIVATE -Wall -Wextra -Wpedantic)
-set(NOVELREADER_APP_SOURCES
-    src/app/app_core.cpp
-    src/app/reader_view.cpp
-    src/app/library_view.cpp
-    src/app/online_views.cpp
-    src/app/dialogs.cpp)
 
 if(NOVELREADER_HOST_TESTS)
     find_package(Threads REQUIRED)
@@ -37,12 +31,6 @@ add_library(epub_dependencies STATIC third_party/tinyxml2/tinyxml2.cpp
     third_party/minizip/unzip.c third_party/minizip/ioapi.c)
 target_include_directories(epub_dependencies PUBLIC third_party/tinyxml2 third_party/minizip)
 target_compile_definitions(epub_dependencies PRIVATE USE_FILE32API NOUNCRYPT)
-set(NOVELREADER_APP_SOURCES
-    src/app/app_core.cpp
-    src/app/reader_view.cpp
-    src/app/library_view.cpp
-    src/app/online_views.cpp
-    src/app/dialogs.cpp)
 
 if(NOVELREADER_HOST_TESTS)
     find_package(ZLIB REQUIRED)
@@ -63,12 +51,6 @@ add_library(reader_online src/online_html.cpp src/online_adapter.cpp src/online_
 target_include_directories(reader_online PUBLIC include)
 target_link_libraries(reader_online PUBLIC reader_core PRIVATE novel_lua CURL::libcurl)
 target_compile_options(reader_online PRIVATE -Wall -Wextra -Wpedantic)
-set(NOVELREADER_APP_SOURCES
-    src/app/app_core.cpp
-    src/app/reader_view.cpp
-    src/app/library_view.cpp
-    src/app/online_views.cpp
-    src/app/dialogs.cpp)
 
 if(NOVELREADER_HOST_TESTS)
     target_link_libraries(reader_online PRIVATE Threads::Threads)
@@ -145,6 +127,7 @@ if(NOVELREADER_HOST_TESTS)
     add_test(NAME analog_and_touch COMMAND controls_tests)
     add_executable(vita_font_tests tests/vita_font_tests.cpp src/vita_fonts.cpp)
     target_include_directories(vita_font_tests PRIVATE tests/font_stubs include)
+    target_link_libraries(vita_font_tests PRIVATE Threads::Threads)
     target_compile_options(vita_font_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME vita_font_routing COMMAND vita_font_tests)
     add_executable(firmware_font_tests tests/firmware_font_tests.cpp)
@@ -188,7 +171,7 @@ else()
     vita_create_self(eboot.bin novelreader UNSAFE)
     include(cmake/CheckLiveAreaAssets.cmake)
     vita_create_vpk(NovelReader.vpk NVRD00001 eboot.bin
-        VERSION "00.92" NAME "NovelReader"
+        VERSION "00.93" NAME "NovelReader"
         FILE third_party/flite/COPYING licenses/flite-COPYING.txt
         FILE third_party/flite/ACKNOWLEDGEMENTS licenses/flite-ACKNOWLEDGEMENTS.txt
         FILE third_party/tinyxml2/LICENSE.txt licenses/tinyxml2-LICENSE.txt

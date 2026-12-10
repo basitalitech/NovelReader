@@ -50,14 +50,7 @@ uses 24 curved bands. Allocation failure uses the existing transition fallbacks.
 
 ## Known synchronous work
 
-Cold library metadata loading, chapter/book reads, full-size details artwork,
-inline EPUB image decoding, and font-setting reflow can block the UI. Wrapping now uses
-exponential probes and binary search rather than measuring every character
-prefix; font measurements cache metrics without filling a GPU atlas. Theme and
-page-effect changes skip text reflow. Narration
-cancellation joins its worker and can wait for the next synthesis callback.
-These are profiling targets; desktop timings do not establish Vita CPU usage,
-GPU performance, frame pacing, or hardware latency.
+Book/chapter opens, local TOC loads, and typography/font/immersive reflows now run off the main thread in `ReaderLoader` using an independent CPU-only `FontMeasurer` (separate `FT_Library` instance) with cooperative `Circle` cancellation and a 60 ms anti-flicker spinner threshold. Cold library metadata loading, full-size details artwork, and inline EPUB image decoding remain synchronous on the main thread. Wrapping uses exponential probes and binary search rather than measuring every character prefix; font measurements cache metrics without filling a GPU atlas. Theme and page-effect changes skip text reflow. Narration cancellation joins its worker and can wait for the next synthesis callback. These are profiling targets; desktop timings do not establish Vita CPU usage, GPU performance, frame pacing, or hardware latency.
 
 EPUB chapter layout reads image dimensions from PNG headers and short JPEG
 prefixes. JPEGs with longer metadata can still require a full read. When an

@@ -61,6 +61,33 @@ namespace reader
         return false;
     }
     std::string VitaFonts::active_custom_font() const { return impl_->active_custom; }
+    FontMeasureSpec VitaFonts::measure_spec(FontRole role, unsigned pixels, FontStyle style) const
+    {
+        FontMeasureSpec spec;
+        spec.role = role;
+        spec.style = style;
+        spec.pixels = pixels;
+        if (role == FontRole::Custom)
+            for (const auto &f : mock_custom_fonts)
+                if (f.name == impl_->active_custom)
+                    spec.custom_family = f;
+        return spec;
+    }
+    struct FontMeasurer::Impl {};
+    FontMeasurer::FontMeasurer() : impl_(new Impl) {}
+    FontMeasurer::FontMeasurer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+    FontMeasurer::~FontMeasurer() = default;
+    LineMeasure FontMeasurer::line_measure(const FontMeasureSpec &spec)
+    {
+        const FontRole role = spec.role;
+        const unsigned pixels = spec.pixels;
+        return [role, pixels](const std::string &, std::size_t begin, std::size_t end, bool)
+        { return static_cast<int>((end - begin) * pixels / (role == FontRole::Sans ? 3 : 2)); };
+    }
+    std::unique_ptr<FontMeasurer> VitaFonts::create_measurer() const
+    {
+        return std::unique_ptr<FontMeasurer>(new FontMeasurer());
+    }
 }
 vita2d_texture *decode_texture(const std::string &, std::string &) { return nullptr; }
 vita2d_texture *decode_thumbnail(const std::string &, unsigned, unsigned, std::string &) { return nullptr; }
@@ -123,6 +150,16 @@ struct FrontendTest
             }
             std::remove(filename.c_str());
             check(reader::save_settings(settings_path, original_settings), "Settings fixture restore failed");
+        }
+        static void settle_reader_load(App &app)
+        {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (app.reader_busy_)
+            {
+                app.tick_reader_load();
+                check(std::chrono::steady_clock::now() < deadline, "Async reader load timed out");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
         }
         static void wait_browser(App &app)
         {
@@ -204,6 +241,7 @@ struct FrontendTest
                       reader::load_progress(renamed_save).has_bookmark,
                   "Relinking lost membership or the saved bookmark");
             app.open();
+            settle_reader_load(app);
             check(app.screen_ == Screen::Reader && app.progress_.has_bookmark, "Cannot open and resume relinked book");
             app.top_ = 2;
             const auto temporary = renamed_save + ".tmp";
@@ -374,6 +412,7 @@ struct FrontendTest
             app.navigate(1);
             app.refresh_library("ux0:/First/Book.TXT");
             app.open();
+            settle_reader_load(app);
             check(app.screen_ == Screen::Reader, "External TXT cannot be read after import");
             app.input(SCE_CTRL_CIRCLE);
             std::vector<std::string> persisted;
@@ -476,6 +515,7 @@ struct FrontendTest
             app.library_query_.clear();
             app.refresh_library("@welcome");
             app.open();
+            settle_reader_load(app);
             app.message_.clear();
             check(app.screen_ == Screen::Reader, "Illustration fixture did not open");
             app.top_ = 0;
@@ -668,18 +708,21 @@ struct FrontendTest
             const auto local_read_time = app.entries_[app.order_[app.selected_]].progress.last_read;
             const auto local_chapters = reader::ui::details_secondary(false);
             tap(local_chapters.x + 50, local_chapters.y + 28);
+            settle_reader_load(app);
             check(app.screen_ == Screen::Contents && app.lines_.empty() && app.progress_.last_read == local_read_time,
                   "Local Chapters started reading instead of opening the chapter list");
             app.input(SCE_CTRL_SQUARE);
             check(app.screen_ == Screen::Contents && app.lines_.empty(), "Removed Chapters Square shortcut still opens illustrations");
             app.input(SCE_CTRL_START);
             choose_menu(app, Command::Illustrations);
+            settle_reader_load(app);
             check(app.screen_ == Screen::Illustrations && !app.lines_.empty(), "Chapters menu failed to load the current chapter's illustrations");
             app.input(SCE_CTRL_CIRCLE);
             app.input(SCE_CTRL_CIRCLE);
             check(app.screen_ == Screen::Book, "Local Chapters Back did not return to details");
             app.set_focus(200);
             tap(300, 420);
+            settle_reader_load(app);
             check(app.screen_ == Screen::Reader, "Touch-only Read failed");
             app.message_.clear();
             const auto original_top = app.top_;
@@ -899,6 +942,7 @@ struct FrontendTest
             reader_settings(app);
             tap(590, 101);
             footer(SCE_CTRL_CROSS);
+            settle_reader_load(app);
             check(app.screen_ == Screen::Reader && app.settings_.reading_font == 1, "Touch-only Settings Apply failed");
             check(app.feedback_active() && app.message_ == "Settings applied.", "Settings Apply did not show a popup");
             app.input(SCE_CTRL_CIRCLE);
@@ -1024,9 +1068,13 @@ struct FrontendTest
             footer(SCE_CTRL_CIRCLE);
             check(app.message_.empty(), "Touch-only error dismissal failed");
             if (!app.immersive_)
+            {
                 app.toggle_immersive();
+                settle_reader_load(app);
+            }
             const auto hidden_anchor = app.lines_[app.top_].offset;
             tap(480, 490);
+            settle_reader_load(app);
             check(!app.immersive_ && app.menu_.empty() && app.lines_[app.top_].offset == hidden_anchor,
                   "Center tap did not show reading bars at the same anchor");
             check(app.bars_until_ && app.turn_page_, "Reading bars have no visibility transition");
@@ -1038,6 +1086,7 @@ struct FrontendTest
             check(!app.bars_until_, "Bar crossfade did not finish");
             const auto visible_anchor = app.lines_[app.top_].offset;
             tap(480, 220);
+            settle_reader_load(app);
             check(app.immersive_ && app.menu_.empty() && app.lines_[app.top_].offset == visible_anchor &&
                       reader::load_settings(settings_path).immersive == 1,
                   "Center tap did not hide and persist reading bars");
@@ -1049,6 +1098,7 @@ struct FrontendTest
                 check(draw.role != reader::FontRole::Interface || draw.text.find("Chapter ") != 0,
                       "Hidden reading bars still draw chapter information");
             tap(480, 220);
+            settle_reader_load(app);
             check(!app.immersive_ && app.menu_.empty(), "Repeated center tap opened options");
 
             // Exercise held state through the actual screen dispatcher, including
@@ -1245,6 +1295,7 @@ struct FrontendTest
                 const auto name = names[run % 3];
                 app.refresh_library(name);
                 app.open();
+                settle_reader_load(app);
                 check(app.screen_ == Screen::Reader, "Repeated book open failed");
                 check(app.needs_redraw(), "Loading draw consumed the completed reader redraw");
                 app.message_.clear();
@@ -1460,6 +1511,7 @@ struct FrontendTest
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 online.input(0);
             }
+            settle_reader_load(online);
             check(online.screen_ == Screen::Reader && !online.online_busy_, "Unified online Read CTA cannot open an offline chapter");
 #ifdef NOVELREADER_PROFILE
             reader::perf::reset();
@@ -1578,6 +1630,7 @@ struct FrontendTest
             reader::perf::reset();
             app.refresh_library("perf-511.txt");
             app.open();
+            settle_reader_load(app);
             app.message_.clear();
             for (int i = 0; i < 12; ++i)
             {
@@ -1586,6 +1639,7 @@ struct FrontendTest
                 if (i + 1 < 12)
                 {
                     app.open();
+                    settle_reader_load(app);
                     app.message_.clear();
                 }
             }
@@ -1655,6 +1709,7 @@ struct FrontendTest
                 // Physical Circle confirms on Home (opens Library when no recent book, or Reader).
                 const auto before = app.screen_;
                 app.physical_input(SCE_CTRL_CIRCLE);
+                settle_reader_load(app);
                 check(app.screen_ != before, "Physical Circle did not confirm in Auto Circle mode");
                 // Status strip renders 12h clock ("2:05 PM") and battery ("72%").
                 reader::font_draws.clear();
@@ -1703,6 +1758,7 @@ struct FrontendTest
                 app.library_query_.clear();
                 app.refresh_library("@welcome");
                 app.open();
+                settle_reader_load(app);
                 check(app.screen_ == Screen::Reader, "Could not open reader for status bar check");
                 app.immersive_ = true;
                 app.settings_.status_bar = static_cast<int>(reader::StatusBarMode::Standard);
@@ -1788,6 +1844,7 @@ struct FrontendTest
                 app.library_query_.clear();
                 app.refresh_library(comfort_book);
                 app.open();
+                settle_reader_load(app);
                 check(app.screen_ == Screen::Reader && app.pages_.size() >= 4, "Comfort fixture did not open with multiple pages");
                 check(!app.page_units_.empty() && app.page_units_.back() > 1000, "Reading units were not computed on chapter load");
 
@@ -1890,6 +1947,7 @@ struct FrontendTest
                 app.input(SCE_CTRL_DOWN);
                 app.input(SCE_CTRL_RIGHT); // Pill 1: Immersive toggle
                 app.input(SCE_CTRL_CROSS);
+                settle_reader_load(app);
                 check(app.immersive_, "Quick-HUD immersive pill did not toggle immersive mode");
                 app.input(SCE_CTRL_LEFT); // Pill 0: Start TTS
                 app.input(SCE_CTRL_CROSS);
@@ -1987,6 +2045,7 @@ struct FrontendTest
                 app.library_query_.clear();
                 app.refresh_library(chapters_txt);
                 app.open();
+                settle_reader_load(app);
                 check(app.screen_ == Screen::Reader, "Multi-chapter TXT did not open in Reader");
                 check(app.publication_.chapters.size() == 3, "TXT auto-chapter detection did not produce 3 chapters");
                 check(app.chapter_ == 2, "Legacy TXT global offset did not migrate to Chapter 2");
@@ -1995,8 +2054,10 @@ struct FrontendTest
 
                 // L/R shoulders navigate chapters in multi-chapter TXT.
                 app.input(SCE_CTRL_LTRIGGER);
+                settle_reader_load(app);
                 check(app.chapter_ == 1, "L shoulder did not go to previous TXT chapter");
                 app.input(SCE_CTRL_RTRIGGER);
+                settle_reader_load(app);
                 check(app.chapter_ == 2, "R shoulder did not go to next TXT chapter");
 
                 // True Bold/Italic rendering emits FontStyle (no underline rect or double-draw).
@@ -2031,6 +2092,7 @@ struct FrontendTest
                 app.input(SCE_CTRL_DOWN);
                 app.input(SCE_CTRL_LEFT); // Tight paragraph spacing
                 app.input(SCE_CTRL_CROSS); // Apply
+                settle_reader_load(app);
                 check(app.screen_ == Screen::Reader, "Settings Apply did not return to Reader");
                 check(app.reading_font() == reader::FontRole::Custom && app.fonts_.active_custom_font() == "Bookerly",
                       "Custom font was not activated after Apply");
@@ -2537,8 +2599,10 @@ struct FrontendTest
             }
             app.message_.clear();
             app.perform({"Chapters", 0, Command::LocalContents});
+            settle_reader_load(app);
             check(app.screen_ == Screen::Contents && app.lines_.empty(), "Local chapter list loaded an unselected chapter");
             app.input(SCE_CTRL_CROSS);
+            settle_reader_load(app);
             check(app.screen_ == Screen::Reader && !app.lines_.empty(), "Selecting a local chapter did not open the reader");
             const auto active = reader::ui::recent_book(app.entries_);
             check(active < app.entries_.size(), "Opening a book did not populate Continue Reading");
@@ -2559,8 +2623,11 @@ struct FrontendTest
             reader::capture_font_draws = false;
             int title_lines = 0;
             unsigned chapter_color = 0, percent_color = 0;
+            const auto hero_box = reader::ui::home_continue();
             for (const auto &draw : reader::font_draws)
             {
+                if (!hero_box.contains(draw.x, draw.y))
+                    continue;
                 if (draw.role == reader::FontRole::Heading && draw.pixels == 25)
                     ++title_lines;
                 if (draw.text.find("Chapter ") == 0)
@@ -2658,6 +2725,7 @@ struct FrontendTest
             app.set_focus(1000);
             app.input(SCE_CTRL_LEFT);
             app.input(SCE_CTRL_CROSS);
+            settle_reader_load(app);
             check(app.screen_ == Screen::Reader && app.lines_[app.top_].offset <= offset &&
                       (app.top_ + 1 == app.lines_.size() || app.lines_[app.top_ + 1].offset > offset),
                   "Reader font change lost reading anchor");
@@ -2724,6 +2792,7 @@ struct FrontendTest
                 check(fresh.screen_ == Screen::Book, "Imported TXT did not open details");
                 fresh.set_focus(200);
                 fresh.input(SCE_CTRL_CROSS);
+                settle_reader_load(fresh);
                 check(fresh.screen_ == Screen::Reader, "Imported TXT did not open for reading");
                 fresh.message_.clear();
                 for (int i = 0; i < 10; ++i)
@@ -2745,6 +2814,7 @@ struct FrontendTest
                 check(recent < restarted.entries_.size() && restarted.entries_[recent].filename == txt,
                       "TXT disappeared from Continue Reading after restart");
                 restarted.input(SCE_CTRL_CROSS);
+                settle_reader_load(restarted);
                 check(restarted.screen_ == Screen::Reader && restarted.progress_.offset == txt_offset,
                       "Continue Reading did not resume TXT at the saved position");
             }
@@ -2760,6 +2830,7 @@ struct FrontendTest
                 check(recent < migrated.entries_.size() && migrated.entries_[recent].filename == txt,
                       "Legacy TXT history is ignored without a timestamp");
                 migrated.input(SCE_CTRL_CROSS);
+                settle_reader_load(migrated);
                 check(migrated.screen_ == Screen::Reader && migrated.progress_.offset == txt_offset,
                       "Legacy TXT did not resume through the Home widget");
             }
@@ -2771,12 +2842,14 @@ struct FrontendTest
                 guide.library_query_.clear();
                 guide.refresh_library("@welcome");
                 guide.open();
+                settle_reader_load(guide);
                 check(guide.screen_ == Screen::Reader, "Welcome TXT fixture did not open");
                 guide.input(SCE_CTRL_CIRCLE);
                 guide.navigate(0);
                 const auto recent = reader::ui::recent_book(guide.entries_);
                 check(recent < guide.entries_.size() && guide.entries_[recent].guide, "Read welcome TXT was excluded from Home");
                 guide.input(SCE_CTRL_CROSS);
+                settle_reader_load(guide);
                 check(guide.screen_ == Screen::Reader && guide.active_filename_ == "@welcome",
                       "Continue Reading cannot reopen the welcome TXT");
             }
@@ -2791,6 +2864,155 @@ struct FrontendTest
             hardware_and_system_polish();
             reading_comfort_and_quick_hud();
             typography_and_txt_chapters();
+            ui_and_async_polish();
+        }
+        static void ui_and_async_polish()
+        {
+            vita2d_pgf pgf;
+            const std::string books[4] = {"home_one.txt", "home_two.txt", "home_three.txt", "home_four.txt"};
+            for (int i = 0; i < 4; ++i)
+            {
+                std::ofstream out(books_directory + "/" + books[i]);
+                out << "Chapter 1\n\n";
+                for (int p = 0; p < 40; ++p)
+                    out << "Book " << i << " paragraph " << p << " with enough words to fill multiple lines cleanly.\n\n";
+                out << "Chapter 2\n\n";
+                for (int p = 0; p < 40; ++p)
+                    out << "Book " << i << " chapter two passage " << p << " for quick bookmark resume verification.\n\n";
+            }
+            check(reader::save_library(library_path, {books[0], books[1], books[2], books[3]}),
+                  "Could not save Home polish library");
+            reader::Progress p0{}, p1{}, p2{}, p3{};
+            p0.last_read = 4000; p0.percent = 60; p0.chapter = 1; p0.offset = 10;
+            p1.last_read = 3000; p1.percent = 40; p1.chapter = 0; p1.offset = 20;
+            p1.add_bookmark({1, 25, {}});
+            p2.last_read = 2000; p2.percent = 100; p2.chapter = 1; p2.offset = 50;
+            p3.last_read = 1000; p3.percent = 15; p3.chapter = 0; p3.offset = 5;
+            check(reader::save_progress(reader::progress_path(progress_directory, books[0]), p0) &&
+                      reader::save_progress(reader::progress_path(progress_directory, books[1]), p1) &&
+                      reader::save_progress(reader::progress_path(progress_directory, books[2]), p2) &&
+                      reader::save_progress(reader::progress_path(progress_directory, books[3]), p3),
+                  "Could not seed Home polish progress");
+            reader::ReadingStats seed_stats{};
+            seed_stats.total_seconds = 3900;
+            seed_stats.today_seconds = 600;
+            seed_stats.today_ymd = 20261210;
+            seed_stats.pages_turned = 42;
+            check(reader::save_stats(stats_path, seed_stats), "Could not seed stats.txt");
+
+            {
+                App app(&pgf);
+                app.message_.clear();
+                check(app.screen_ == Screen::Home, "Did not start on Home");
+                verify_graph(app);
+                // Home exposes Continue (1000), 3 Recently Read shelf items (1010..1012), and Quick Bookmark (1020).
+                const auto w = app.widgets();
+                check(w.size() == 5, "Populated Home should expose 5 focusable widgets (hero + 3 shelf + quick bookmark)");
+                check(app.toolbar().size() == 1 && app.toolbar()[0].label == "Continue",
+                      "Hero focus should label footer Continue");
+                app.set_focus(1010);
+                check(app.toolbar().size() == 1 && app.toolbar()[0].label == "Resume",
+                      "Shelf focus should label footer Resume");
+                app.set_focus(1020);
+                check(app.toolbar().size() == 1 && app.toolbar()[0].label == "Open Bookmark",
+                      "Quick Bookmark focus should label footer Open Bookmark");
+
+                // Render Home and confirm Reading Stats & Quick Bookmark text draw cleanly.
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_home();
+                reader::capture_font_draws = false;
+                bool saw_stats = false, saw_shelf = false, saw_qmark = false;
+                for (const auto &d : reader::font_draws)
+                {
+                    if (d.text == "Reading Stats")
+                        saw_stats = true;
+                    if (d.text == "Recently Read")
+                        saw_shelf = true;
+                    if (d.text == "Quick Bookmark")
+                        saw_qmark = true;
+                }
+                check(saw_stats && saw_shelf && saw_qmark, "Richer Home dashboard sections did not render");
+
+                // Activating Quick Bookmark jumps directly to book 1, chapter 1, offset 25!
+                app.set_focus(1020);
+                app.input(SCE_CTRL_CROSS);
+                settle_reader_load(app);
+                check(app.screen_ == Screen::Reader && app.active_filename_ == books[1] && app.chapter_ == 1,
+                      "Quick Bookmark did not open the bookmarked book and chapter");
+
+                // Active reading time tracking: accumulates within idle window, ignores >120s idle and >5s jumps.
+                const auto base_total = app.stats_.total_seconds;
+                const auto base_pages = app.stats_.pages_turned;
+                app.reading_last_activity_ = test_process_time();
+                app.reading_session_tick_ = test_process_time();
+                test_process_time() += 2000000; // +2s active
+                app.tick_reading_stats(test_process_time());
+                check(app.stats_.total_seconds == base_total + 2, "Active reading time did not accumulate");
+                test_process_time() += 10000000; // +10s suspend jump (>5s ignored)
+                app.tick_reading_stats(test_process_time());
+                check(app.stats_.total_seconds == base_total + 2, "Clock/suspend jump inflated reading time");
+                test_process_time() += 130000000; // +130s idle (>120s ignored)
+                app.reading_session_tick_ = test_process_time() - 2000000;
+                app.tick_reading_stats(test_process_time());
+                check(app.stats_.total_seconds == base_total + 2, "Idle period inflated reading time");
+
+                // Page turn increments pages_turned.
+                app.input(SCE_CTRL_RIGHT);
+                check(app.stats_.pages_turned == base_pages + 1, "Page turn did not increment pages_turned");
+
+                // Return Home and activate a Recently Read shelf card (books[2] or books[0]).
+                app.input(SCE_CTRL_CIRCLE);
+                app.navigate(0);
+                app.set_focus(1011);
+                app.input(SCE_CTRL_CROSS);
+                settle_reader_load(app);
+                check(app.screen_ == Screen::Reader, "Recently Read shelf card did not open Reader");
+
+                // Async spinner grace window & Circle cancellation test.
+                app.reader_busy_ = true;
+                app.reader_cancel_requested_ = false;
+                app.reader_load_started_ = test_process_time();
+                check(app.needs_redraw(), "needs_redraw must stay true while reader_busy_");
+                check(!app.reader_surface_active(), "reader_surface_active must be false while reader_busy_");
+                // Before 60ms grace threshold: spinner overlay should not flash.
+                test_drawn_rects().clear();
+                test_capture_rects() = true;
+                app.draw_reader_spinner();
+                test_capture_rects() = false;
+                check(test_drawn_rects().empty(), "Spinner drew before 60ms anti-flicker grace window");
+                // After 60ms: spinner overlay draws and Circle requests cancellation.
+                test_process_time() += 100000;
+                test_drawn_rects().clear();
+                test_capture_rects() = true;
+                app.draw_reader_spinner();
+                test_capture_rects() = false;
+                check(!test_drawn_rects().empty(), "Spinner did not draw after 60ms grace window");
+                app.input(SCE_CTRL_CIRCLE);
+                check(app.reader_cancel_requested_, "Circle did not request cancellation during reader_busy_");
+                app.reader_busy_ = false;
+                app.reader_cancel_requested_ = false;
+
+                // Commit of a canceled Settings reflow restores previous settings cleanly.
+                app.perform({"Reader Settings", 0, Command::Appearance});
+                const int old_font = app.previous_settings_.reading_font;
+                app.settings_.reading_font = (old_font + 1) % 3;
+                ReaderResult canceled_reflow;
+                canceled_reflow.canceled = true;
+                canceled_reflow.task.kind = ReaderTaskKind::Reflow;
+                canceled_reflow.task.settings_apply = true;
+                app.commit_reader_result(canceled_reflow);
+                check(app.settings_.reading_font == old_font && app.screen_ == Screen::Settings,
+                      "Canceled Settings reflow did not restore previous settings");
+            }
+
+            // Cleanup fixture files.
+            for (int i = 0; i < 4; ++i)
+            {
+                std::remove((books_directory + "/" + books[i]).c_str());
+                std::remove(reader::progress_path(progress_directory, books[i]).c_str());
+            }
+            std::remove(stats_path.c_str());
         }
 };
 int main(int argc, char **argv)

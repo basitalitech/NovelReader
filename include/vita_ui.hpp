@@ -79,5 +79,6 @@ namespace reader
         void battery_icon(int x, int center_y, int percent, bool charging, unsigned tint = text);
         void wifi_icon(int x, int center_y, bool connected, unsigned tint = text);
         void progress(int x, int y, int width, float fraction, int height = 5);
+        void spinner(int cx, int cy, int radius, float phase, unsigned tint = accent);
     }
 }

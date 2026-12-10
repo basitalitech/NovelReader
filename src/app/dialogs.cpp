@@ -6,6 +6,8 @@ namespace novelreader
     {
         if (!menu_.empty())
             return 100;
+        if (reader_busy_)
+            return 103;
         if (online_busy_)
             return 101;
         if (feedback_active())
@@ -62,6 +64,8 @@ namespace novelreader
                 add(2000 + i, popup.row(i), menu_[i], WidgetKind::Menu, i);
             return result;
         }
+        if (reader_busy_)
+            return result;
         if (online_busy_)
         {
             if (!removal_busy_)
@@ -83,7 +87,20 @@ namespace novelreader
         if (screen_ == Screen::Reader || screen_ == Screen::Image)
             return result;
         if (screen_ == Screen::Home)
-            add(1000, reader::ui::home_continue(), {"Continue", 0, reader::ui::recent_book(entries_) < entries_.size() ? Command::Resume : Command::Library});
+        {
+            const auto recents = reader::ui::recent_books(entries_, 1 + reader::ui::home_shelf_max);
+            add(1000, reader::ui::home_continue(), {"Continue", 0, !recents.empty() ? Command::Resume : Command::Library});
+            if (recents.size() > 1)
+            {
+                const std::size_t shelf_count = std::min<std::size_t>(reader::ui::home_shelf_max, recents.size() - 1);
+                for (std::size_t i = 0; i < shelf_count; ++i)
+                    add(1010 + static_cast<int>(i), reader::ui::home_shelf_item(static_cast<int>(i)),
+                        {"Resume", 0, Command::ResumeBook, true, recents[i + 1]});
+            }
+            const auto qb = reader::ui::latest_bookmark(entries_);
+            if (qb.valid)
+                add(1020, reader::ui::home_bookmark_card(), {"Open Bookmark", 0, Command::ResumeBookmark});
+        }
         else if (screen_ == Screen::Library && !importing_)
         {
             add(200, reader::ui::library_action(0), {"Add Book", 0, Command::AddBook});
@@ -590,6 +607,8 @@ namespace novelreader
             return menu_toolbar();
         if (ime_active_)
             return {};
+        if (reader_busy_)
+            return reader_cancel_requested_ ? std::vector<Action>{} : std::vector<Action>{{"Cancel", SCE_CTRL_CIRCLE}};
         if (book_search_.pending())
             return {{"Cancel search", SCE_CTRL_CIRCLE, Command::Dismiss}};
         if (online_busy_)
@@ -668,7 +687,17 @@ namespace novelreader
             return {select, {"Back", SCE_CTRL_CIRCLE}, {"Add to Library", SCE_CTRL_SQUARE, Command::Button, !in_library()}, options};
         }
         if (screen_ == Screen::Home)
+        {
+            const auto focus = focus_memory_.find(focus_key());
+            if (focus != focus_memory_.end())
+            {
+                if (focus->second >= 1010 && focus->second < 1010 + reader::ui::home_shelf_max)
+                    return {{"Resume", SCE_CTRL_CROSS}};
+                if (focus->second == 1020)
+                    return {{"Open Bookmark", SCE_CTRL_CROSS}};
+            }
             return {{reader::ui::recent_book(entries_) < entries_.size() ? "Continue" : "Library", SCE_CTRL_CROSS}};
+        }
         return {{screen_ == Screen::About ? "Select" : "Open", SCE_CTRL_CROSS}, {"Back", SCE_CTRL_CIRCLE}, options};
     }
     reader::ui::Rect App::toolbar_rect(const std::vector<Action> &actions, int index) const

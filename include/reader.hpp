@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -267,11 +268,17 @@ namespace reader
     // Measures [begin, end) within a line. first is true for its first width probe.
     using LineMeasure = std::function<int(const std::string &, std::size_t begin, std::size_t end, bool first)>;
 
+    struct LayoutCanceled
+    {
+    };
+
     namespace perf { struct LayoutWork; }
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const Measure &measure,
-                              perf::LayoutWork *work = nullptr, const LayoutOptions &options = {});
+                              perf::LayoutWork *work = nullptr, const LayoutOptions &options = {},
+                              const std::atomic<bool> *cancel = nullptr);
     ChapterLayout layout_book(const Book &book, int width, int page_height, int line_height, const LineMeasure &measure,
-                              perf::LayoutWork *work = nullptr, const LayoutOptions &options = {});
+                              perf::LayoutWork *work = nullptr, const LayoutOptions &options = {},
+                              const std::atomic<bool> *cancel = nullptr);
     std::size_t layout_page_end(const std::vector<LayoutBlock> &blocks, std::size_t start, int page_height);
     std::size_t block_at_offset(const std::vector<LayoutBlock> &blocks, std::size_t offset);
     std::size_t previous_page_start(const std::vector<std::size_t> &pages, std::size_t start);
@@ -294,15 +301,27 @@ namespace reader
     bool load_book(const std::string &path, Book &book, std::string &error);
     std::vector<Line> wrap_text(const std::string &text, int width, const Measure &measure,
                                 const LayoutOptions &options = {}, const std::vector<StyleSpan> *styles = nullptr,
-                                std::size_t base_offset = 0);
+                                std::size_t base_offset = 0, const std::atomic<bool> *cancel = nullptr);
     std::vector<Line> wrap_text(const std::string &text, int width, const LineMeasure &measure,
                                 const LayoutOptions &options = {}, const std::vector<StyleSpan> *styles = nullptr,
-                                std::size_t base_offset = 0);
+                                std::size_t base_offset = 0, const std::atomic<bool> *cancel = nullptr);
     std::size_t line_at_offset(const std::vector<Line> &lines, std::size_t offset);
     std::string progress_path(const std::string &directory, const std::string &filename);
     Progress load_progress(const std::string &path);
     bool save_progress(const std::string &path, const Progress &progress);
     Settings load_settings(const std::string &path);
     bool save_settings(const std::string &path, const Settings &settings);
+
+    struct ReadingStats
+    {
+        std::uint64_t total_seconds = 0;
+        std::uint64_t today_seconds = 0;
+        std::uint32_t today_ymd = 0; // Local YYYYMMDD
+        std::uint64_t pages_turned = 0;
+    };
+    ReadingStats load_stats(const std::string &path);
+    bool save_stats(const std::string &path, const ReadingStats &stats);
+    bool roll_stats_day(ReadingStats &stats, std::uint32_t current_ymd);
+    std::string format_duration(std::uint64_t seconds);
 
 } // namespace reader

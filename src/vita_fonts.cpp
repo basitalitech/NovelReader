@@ -320,24 +320,56 @@ namespace reader
             return {{pvf_ltn, pvf_cn, pvf_jpn, pvf_kr}};
         }
 
-        // Returns encoded (synth << 8) | face_index, or -1 for firmware/PGF fallback.
-        // synth bits: bit 0 = embolden (Bold), bit 1 = oblique (Italic).
-        int route_face(FontRole role, FontStyle style, std::uint32_t code, unsigned &glyph_out) const
+        struct Spec
+        {
+            const char *path;
+            const char *alt_path;
+            bool lazy;
+        };
+        static const std::array<Spec, face_count> &default_specs()
+        {
+            static const std::array<Spec, face_count> specs = {{
+                {"app0:/fonts/SourceSans3-Regular.ttf", nullptr, false},
+                {"app0:/fonts/SourceSans3-Semibold.ttf", nullptr, false},
+                {"app0:/fonts/Literata-Regular.ttf", nullptr, false},
+                {"app0:/fonts/Literata-Italic.ttf", nullptr, true},
+                {"app0:/fonts/Literata-Bold.ttf", nullptr, true},
+                {"app0:/fonts/Literata-BoldItalic.ttf", nullptr, true},
+                {"app0:/fonts/AtkinsonHyperlegibleNext-Regular.ttf", nullptr, false},
+                {"app0:/fonts/AtkinsonHyperlegibleNext-Italic.ttf", nullptr, true},
+                {"app0:/fonts/AtkinsonHyperlegibleNext-Bold.ttf", nullptr, true},
+                {"app0:/fonts/AtkinsonHyperlegibleNext-BoldItalic.ttf", nullptr, true},
+                {nullptr, nullptr, true},
+                {nullptr, nullptr, true},
+                {nullptr, nullptr, true},
+                {nullptr, nullptr, true},
+                {"ux0:data/NovelReader/fonts/fallback.ttf", "ux0:data/NovelReader/fonts/fallback.otf", false},
+                {"sa0:data/font/pvf/ltn0.pvf", nullptr, true},
+                {"sa0:data/font/pvf/jpn0.pvf", nullptr, true},
+                {"sa0:data/font/pvf/kr0.pvf", nullptr, true},
+                {"sa0:data/font/pvf/cn0.pvf", nullptr, true}}};
+            return specs;
+        }
+
+        static int route_face_in(FT_Library lib, const std::array<Face, face_count> &face_set,
+                                 std::array<std::vector<std::int16_t>, 24> &routes,
+                                 std::unordered_map<std::uint64_t, int> &extra,
+                                 FontRole role, FontStyle style, std::uint32_t code, unsigned &glyph_out)
         {
             glyph_out = 0;
             const unsigned style_bits = static_cast<unsigned>(style) & 3u;
             const std::size_t slot = static_cast<std::size_t>(role) * 4u + style_bits;
             if (code <= 0xffff)
             {
-                auto &table = bmp_routes[slot];
+                auto &table = routes[slot];
                 if (!table.empty() && table[code] != -2)
                     return table[code];
             }
             else
             {
                 const std::uint64_t key = (static_cast<std::uint64_t>(slot) << 32) | code;
-                const auto found = extra_routes.find(key);
-                if (found != extra_routes.end())
+                const auto found = extra.find(key);
+                if (found != extra.end())
                     return found->second;
             }
 
@@ -345,9 +377,9 @@ namespace reader
             int selected = -1;
             const auto try_face = [&](unsigned idx, unsigned synth) -> bool
             {
-                if (faces[idx].ensure_open(library))
+                if (face_set[idx].ensure_open(lib))
                 {
-                    const unsigned g = FT_Get_Char_Index(faces[idx].coverage, code);
+                    const unsigned g = FT_Get_Char_Index(face_set[idx].coverage, code);
                     if (g)
                     {
                         selected = static_cast<int>((synth << 8) | idx);
@@ -406,7 +438,7 @@ namespace reader
 
             if (code <= 0xffff)
             {
-                auto &table = bmp_routes[slot];
+                auto &table = routes[slot];
                 if (table.empty())
                     table.assign(65536, -2);
                 table[code] = static_cast<std::int16_t>(selected);
@@ -414,11 +446,18 @@ namespace reader
             else
             {
                 const std::uint64_t key = (static_cast<std::uint64_t>(slot) << 32) | code;
-                if (extra_routes.size() >= 2048)
-                    extra_routes.clear();
-                extra_routes.emplace(key, selected);
+                if (extra.size() >= 2048)
+                    extra.clear();
+                extra.emplace(key, selected);
             }
             return selected;
+        }
+
+        // Returns encoded (synth << 8) | face_index, or -1 for firmware/PGF fallback.
+        // synth bits: bit 0 = embolden (Bold), bit 1 = oblique (Italic).
+        int route_face(FontRole role, FontStyle style, std::uint32_t code, unsigned &glyph_out) const
+        {
+            return route_face_in(library, faces, bmp_routes, extra_routes, role, style, code, glyph_out);
         }
 
         void draw_glyph(unsigned face_index, unsigned synth, unsigned pixels, std::uint32_t code, unsigned glyph_index,
@@ -779,32 +818,7 @@ namespace reader
         explicit Impl(vita2d_pgf *pgf, const std::string &custom_fonts_dir) : system(pgf)
         {
             const perf::Scope timing(perf::Event::FontInit);
-            struct Spec
-            {
-                const char *path;
-                const char *alt_path;
-                bool lazy;
-            };
-            const Spec specs[face_count] = {
-                {"app0:/fonts/SourceSans3-Regular.ttf", nullptr, false},
-                {"app0:/fonts/SourceSans3-Semibold.ttf", nullptr, false},
-                {"app0:/fonts/Literata-Regular.ttf", nullptr, false},
-                {"app0:/fonts/Literata-Italic.ttf", nullptr, true},
-                {"app0:/fonts/Literata-Bold.ttf", nullptr, true},
-                {"app0:/fonts/Literata-BoldItalic.ttf", nullptr, true},
-                {"app0:/fonts/AtkinsonHyperlegibleNext-Regular.ttf", nullptr, false},
-                {"app0:/fonts/AtkinsonHyperlegibleNext-Italic.ttf", nullptr, true},
-                {"app0:/fonts/AtkinsonHyperlegibleNext-Bold.ttf", nullptr, true},
-                {"app0:/fonts/AtkinsonHyperlegibleNext-BoldItalic.ttf", nullptr, true},
-                {nullptr, nullptr, true},
-                {nullptr, nullptr, true},
-                {nullptr, nullptr, true},
-                {nullptr, nullptr, true},
-                {"ux0:data/NovelReader/fonts/fallback.ttf", "ux0:data/NovelReader/fonts/fallback.otf", false},
-                {"sa0:data/font/pvf/ltn0.pvf", nullptr, true},
-                {"sa0:data/font/pvf/jpn0.pvf", nullptr, true},
-                {"sa0:data/font/pvf/kr0.pvf", nullptr, true},
-                {"sa0:data/font/pvf/cn0.pvf", nullptr, true}};
+            const auto &specs = default_specs();
             if (FT_Init_FreeType(&library))
                 return;
             for (std::size_t i = 0; i < faces.size(); ++i)
@@ -994,5 +1008,180 @@ namespace reader
     std::string VitaFonts::active_custom_font() const
     {
         return impl_->active_custom;
+    }
+    FontMeasureSpec VitaFonts::measure_spec(FontRole role, unsigned pixels, FontStyle style) const
+    {
+        FontMeasureSpec spec;
+        spec.role = role;
+        spec.style = style;
+        spec.pixels = pixels;
+        if (role == FontRole::Custom && !impl_->active_custom.empty())
+        {
+            for (const auto &family : impl_->custom_families)
+                if (family.name == impl_->active_custom)
+                {
+                    spec.custom_family = family;
+                    break;
+                }
+        }
+        return spec;
+    }
+
+    struct FontMeasurer::Impl
+    {
+        FT_Library library = nullptr;
+#ifdef __vita__
+        const FirmwareFonts *firmware = nullptr;
+#endif
+        std::array<VitaFonts::Impl::Face, VitaFonts::Impl::face_count> faces{};
+        std::array<std::vector<std::int16_t>, 24> bmp_routes;
+        std::unordered_map<std::uint64_t, int> extra_routes;
+        CustomFontFamily active_custom;
+
+#ifdef __vita__
+        explicit Impl(const FirmwareFonts *fw) : firmware(fw)
+#else
+        Impl()
+#endif
+        {
+            if (FT_Init_FreeType(&library))
+                return;
+            const auto &specs = VitaFonts::Impl::default_specs();
+            for (std::size_t i = 0; i < faces.size(); ++i)
+            {
+                faces[i].reset(specs[i].path ? specs[i].path : "",
+                               specs[i].alt_path ? specs[i].alt_path : "",
+                               true);
+            }
+        }
+        ~Impl()
+        {
+            for (auto &face : faces)
+                if (face.coverage)
+                    FT_Done_Face(face.coverage);
+            if (library)
+                FT_Done_FreeType(library);
+        }
+
+        void sync_custom(const CustomFontFamily &family)
+        {
+            if (family == active_custom)
+                return;
+            for (unsigned i = 0; i < 4; ++i)
+                faces[VitaFonts::Impl::custom_base + i].reset();
+            for (unsigned s = 0; s < 4; ++s)
+                bmp_routes[static_cast<std::size_t>(FontRole::Custom) * 4u + s].clear();
+            extra_routes.clear();
+            active_custom = family;
+            if (!family.regular.empty())
+            {
+                faces[VitaFonts::Impl::custom_base + 0].reset(family.regular, {}, true);
+                faces[VitaFonts::Impl::custom_base + 1].reset(family.italic, {}, true);
+                faces[VitaFonts::Impl::custom_base + 2].reset(family.bold, {}, true);
+                faces[VitaFonts::Impl::custom_base + 3].reset(family.bold_italic, {}, true);
+            }
+        }
+
+        int measure_span(FontRole role, FontStyle style, unsigned pixels,
+                         const char *data, std::size_t size, std::vector<int> *prefixes)
+        {
+            int advance = prefixes ? prefixes->back() : 0;
+            for (std::size_t at = 0; at < size;)
+            {
+                const auto start = at;
+                const auto lead = static_cast<unsigned char>(data[at++]);
+                std::uint32_t code = lead;
+                unsigned extra = 0;
+                if (lead >= 0xc2 && lead <= 0xdf)
+                {
+                    code &= 0x1f;
+                    extra = 1;
+                }
+                else if (lead >= 0xe0 && lead <= 0xef)
+                {
+                    code &= 0x0f;
+                    extra = 2;
+                }
+                else if (lead >= 0xf0 && lead <= 0xf4)
+                {
+                    code &= 7;
+                    extra = 3;
+                }
+                bool valid = lead < 0x80 || extra;
+                for (unsigned i = 0; i < extra; ++i)
+                {
+                    if (at >= size || (static_cast<unsigned char>(data[at]) & 0xc0) != 0x80)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    code = (code << 6) | (static_cast<unsigned char>(data[at++]) & 0x3f);
+                }
+                unsigned glyph = 0;
+                const int routed = valid ? VitaFonts::Impl::route_face_in(library, faces, bmp_routes, extra_routes, role, style, code, glyph) : -1;
+                if (routed >= 0)
+                {
+                    const unsigned fidx = static_cast<unsigned>(routed) & 0xffu;
+                    const unsigned synth = (static_cast<unsigned>(routed) >> 8) & 3u;
+                    advance += faces[fidx].advance(pixels, code, glyph, synth);
+                }
+#ifdef __vita__
+                else if (firmware && firmware->available())
+                {
+                    advance += firmware->advance(pixels, code);
+                }
+#endif
+                else
+                {
+                    // Last-resort deterministic fallback without touching vita2d_pgf off-thread.
+                    advance += static_cast<int>(pixels / 2);
+                }
+                if (prefixes)
+                    prefixes->resize(prefixes->size() + at - start, advance);
+            }
+            return advance;
+        }
+    };
+
+    FontMeasurer::FontMeasurer() : impl_(new Impl(
+#ifdef __vita__
+                                       nullptr
+#endif
+                                       )) {}
+    FontMeasurer::FontMeasurer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+    FontMeasurer::~FontMeasurer() = default;
+
+    LineMeasure FontMeasurer::line_measure(const FontMeasureSpec &spec)
+    {
+        if (spec.role == FontRole::Custom)
+            impl_->sync_custom(spec.custom_family);
+        const FontRole role = spec.role;
+        const FontStyle style = spec.style;
+        const unsigned pixels = spec.pixels;
+        Impl *impl = impl_.get();
+        return [impl, role, style, pixels, prefixes = std::vector<int>{}](const std::string &source, std::size_t begin, std::size_t end, bool first) mutable
+        {
+            if (first || prefixes.empty())
+                prefixes.assign(1, 0);
+            const auto length = end - begin;
+            if (length >= prefixes.size() && length < 4096)
+            {
+                const auto known = prefixes.size() - 1;
+                impl->measure_span(role, style, pixels, source.data() + begin + known, length - known, &prefixes);
+            }
+            return length < prefixes.size()
+                       ? prefixes[length]
+                       : impl->measure_span(role, style, pixels, source.data() + begin, length, nullptr);
+        };
+    }
+
+    std::unique_ptr<FontMeasurer> VitaFonts::create_measurer() const
+    {
+#ifdef __vita__
+        std::unique_ptr<FontMeasurer::Impl> mimpl(new FontMeasurer::Impl(&impl_->firmware));
+#else
+        std::unique_ptr<FontMeasurer::Impl> mimpl(new FontMeasurer::Impl());
+#endif
+        return std::unique_ptr<FontMeasurer>(new FontMeasurer(std::move(mimpl)));
     }
 } // namespace reader

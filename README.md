@@ -6,11 +6,16 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.2**.
+**0.9.3**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.3
+
+- **Richer Home dashboard**: Displays a 2×2 reading hub with your **Continue Reading** hero card, a **Reading Stats** summary (active reading time today/total, books reading/finished, and pages turned/chapters read, persisted in `ux0:data/NovelReader/stats.txt`), a **Recently Read** shelf (up to 3 additional recent books with covers and progress bars), and a **Quick Bookmark** card for one-click passage resume.
+- **Async chapter/book loading & off-thread font reflow**: Opening books, switching chapters, opening local TOCs, and reflowing text after typography/font/margin/immersive changes now run on a dedicated background worker using an independent CPU-only FreeType measurer. Fast transitions under 60 ms complete instantaneously; longer loads display a smooth 60 FPS animated transition spinner with stage labels and `Circle` cancellation.
 
 ## What's new in 0.9.2
 

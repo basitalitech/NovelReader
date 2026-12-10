@@ -1,5 +1,6 @@
 #pragma once
 #include "reader.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <limits>
@@ -26,7 +27,11 @@ namespace reader
         };
         constexpr int sidebar_width = 208;
         constexpr int sidebar_count = 5;
-        inline Rect home_continue() { return {232, 124, 480, 224}; }
+        inline Rect home_continue() { return {232, 100, 464, 192}; }
+        inline Rect home_stats_card() { return {712, 100, 224, 192}; }
+        constexpr int home_shelf_max = 3;
+        inline Rect home_shelf_item(int index) { return {232 + index * 158, 326, 148, 152}; }
+        inline Rect home_bookmark_card() { return {712, 326, 224, 152}; }
         constexpr int grid_columns = 4, grid_page_size = 4, contents_page_size = 5;
         inline Rect sidebar_item(int index) { return {12, 76 + index * 64, 184, 56}; }
         inline Rect library_action(int index)
@@ -186,6 +191,75 @@ namespace reader
                     (found == items.size() || items[i].progress.last_read > items[found].progress.last_read))
                     found = i;
             return found;
+        }
+        inline std::vector<std::size_t> recent_books(const std::vector<LibraryItem> &items, std::size_t limit = 4)
+        {
+            std::vector<std::size_t> indices;
+            for (std::size_t i = 0; i < items.size(); ++i)
+                if (!items[i].directory && items[i].error.empty() && reading_started(items[i].progress))
+                    indices.push_back(i);
+            std::stable_sort(indices.begin(), indices.end(), [&](std::size_t a, std::size_t b)
+                             { return items[a].progress.last_read > items[b].progress.last_read; });
+            if (indices.size() > limit)
+                indices.resize(limit);
+            return indices;
+        }
+        struct HomeStats
+        {
+            std::size_t books_total = 0;
+            std::size_t books_reading = 0;
+            std::size_t books_finished = 0;
+            std::size_t bookmarks_total = 0;
+            std::size_t chapters_completed = 0;
+        };
+        inline HomeStats home_stats(const std::vector<LibraryItem> &items)
+        {
+            HomeStats result;
+            for (const auto &item : items)
+            {
+                if (item.directory)
+                    continue;
+                result.bookmarks_total += item.progress.bookmark_count();
+                if (item.guide)
+                    continue;
+                ++result.books_total;
+                if (item.progress.percent == 100)
+                {
+                    ++result.books_finished;
+                    result.chapters_completed += item.chapters;
+                }
+                else if (reading_started(item.progress))
+                {
+                    ++result.books_reading;
+                    result.chapters_completed += item.progress.chapter;
+                }
+            }
+            return result;
+        }
+        struct QuickBookmark
+        {
+            std::size_t entry = 0, index = 0;
+            bool valid = false;
+        };
+        inline QuickBookmark latest_bookmark(const std::vector<LibraryItem> &items)
+        {
+            QuickBookmark best;
+            bool best_ok = false;
+            std::uint64_t best_read = 0;
+            for (std::size_t i = 0; i < items.size(); ++i)
+            {
+                if (items[i].directory || items[i].progress.bookmark_count() == 0)
+                    continue;
+                const bool ok = items[i].error.empty();
+                const auto read = items[i].progress.last_read;
+                if (!best.valid || (ok && !best_ok) || (ok == best_ok && read > best_read))
+                {
+                    best = {i, 0, true};
+                    best_ok = ok;
+                    best_read = read;
+                }
+            }
+            return best;
         }
         inline bool chapter_number(const std::string &input, std::size_t count, std::size_t &index)
         {

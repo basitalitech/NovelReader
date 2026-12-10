@@ -47,6 +47,7 @@
 #include "book_search.hpp"
 #include "file_io.hpp"
 #include "library_assets.hpp"
+#include "reader_loader.hpp"
 #include "thumbnail_store.hpp"
 
 
@@ -62,6 +63,7 @@ namespace novelreader
     extern const std::string thumbnails_directory;
     extern const std::string settings_path;
     extern const std::string library_path;
+    extern const std::string stats_path;
 
     struct Palette
     {
@@ -165,7 +167,9 @@ namespace novelreader
         OpenSearchMatch,
         PreviousMatch,
         NextMatch,
-        QuickHud
+        QuickHud,
+        ResumeBook,
+        ResumeBookmark
     };
     enum class KeyboardPurpose
     {
@@ -375,6 +379,8 @@ namespace novelreader
         bool in_library() const;
         std::string removal_filename() const;
         void resume_recent();
+        void resume_book(std::size_t entry_index, bool with_bookmark = false,
+                         reader::BookmarkPosition target_bookmark = {});
         void resume_online();
         void jump_to_chapter();
         std::vector<Action> menu_toolbar() const;
@@ -490,6 +496,7 @@ namespace novelreader
 
         void open_local_contents();
         void open();
+        void open_with_bookmark(const reader::BookmarkPosition &mark, bool has_mark = true);
 
         bool move_to_position(std::size_t chapter, std::size_t offset);
 
@@ -503,8 +510,20 @@ namespace novelreader
 
         bool change_chapter(std::size_t index, std::size_t offset, bool at_end = false, const std::string &fragment = {}, bool allow_fetch = true,
                             const reader::perf::ReaderLoad *book_load = nullptr);
+        void start_chapter_load(std::size_t index, std::size_t offset, bool at_end = false, const std::string &fragment = {},
+                                bool allow_fetch = true, ReaderTask *overrides = nullptr);
+        void start_reader_task(ReaderTask task);
+        void tick_reader_load();
+        void commit_reader_result(ReaderResult &result);
+        void cancel_reader_load();
+        void draw_reader_spinner() const;
+
+        std::uint32_t local_ymd() const;
+        void tick_reading_stats(std::uint64_t now);
+        void flush_stats();
 
         void reflow(std::size_t offset);
+        void start_reflow(std::size_t offset, bool settings_apply = false, bool toggle_immersive = false);
 
         bool save();
 
@@ -696,6 +715,16 @@ namespace novelreader
         std::uint64_t input_started_ = 0;
         std::uint64_t library_assets_revision_ = 0;
         LibraryAssets library_assets_;
+        ReaderLoader reader_loader_;
+        bool reader_busy_ = false, reader_cancel_requested_ = false;
+        std::uint64_t reader_load_started_ = 0;
+        ReaderTaskKind reader_task_kind_ = ReaderTaskKind::OpenBook;
+        static constexpr std::uint64_t spinner_grace_us = 60000;
+        reader::ReadingStats stats_;
+        bool stats_dirty_ = false;
+        std::uint64_t reading_session_tick_ = 0;
+        std::uint64_t reading_last_activity_ = 0;
+        std::uint64_t reading_accum_us_ = 0;
         std::map<std::string, std::string> thumbnail_generation_;
 #ifdef NOVELREADER_PROFILE
         std::uint64_t startup_started_ = 0, library_started_ = 0;

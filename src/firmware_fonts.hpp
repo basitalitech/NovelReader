@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -34,6 +35,7 @@ namespace reader
         mutable std::array<SceFontHandle, 4> fonts_{};
         mutable std::array<bool, 4> font_tried_{};
         mutable std::unordered_map<unsigned, Glyph> metrics_;
+        mutable std::mutex metrics_mutex_;
         struct Page
         {
             Texture texture;
@@ -92,7 +94,7 @@ namespace reader
             return fonts_[i];
         }
 
-        Glyph glyph(unsigned code) const
+        Glyph glyph_locked(unsigned code) const
         {
             // PGF has BMP coverage. Use a visible replacement for other scalars.
             if (code > 0xffff)
@@ -125,11 +127,17 @@ namespace reader
                     break;
                 }
             if (!result.font && code != '?')
-                result = glyph('?');
+                result = glyph_locked('?');
             if (metrics_.size() >= 16384)
                 metrics_.clear();
             metrics_.emplace(code, result);
             return result;
+        }
+
+        Glyph glyph(unsigned code) const
+        {
+            const std::lock_guard<std::mutex> lock(metrics_mutex_);
+            return glyph_locked(code);
         }
 
     public:
@@ -142,7 +150,11 @@ namespace reader
             if (library_)
                 sceFontDoneLib(library_);
         }
-        bool available() const { return ensure_library(); }
+        bool available() const
+        {
+            const std::lock_guard<std::mutex> lock(metrics_mutex_);
+            return ensure_library();
+        }
 
         int advance(unsigned pixels, unsigned code) const
         {

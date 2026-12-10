@@ -156,12 +156,9 @@ namespace novelreader
         if (online_read_in_place_)
         {
             online_read_in_place_ = false;
-            if (change_chapter(chapter, pending_offset_, pending_end_))
-            {
-                screen_ = Screen::Reader;
-                save();
-                online_saved_chapter_ = chapter_;
-            }
+            ReaderTask opts;
+            opts.online_in_place = true;
+            start_chapter_load(chapter, pending_offset_, pending_end_, {}, true, &opts);
             return;
         }
         reader::Publication candidate;
@@ -172,19 +169,12 @@ namespace novelreader
         reader::online::restore_progress(candidate, saved);
         const auto offset = pending_bookmark_ ? pending_bookmark_position_.offset : chapter == saved.chapter ? saved.offset
                                                                                                              : 0;
-        publication_ = std::move(candidate);
-        progress_ = saved;
-        if (!change_chapter(chapter, offset))
-            return;
-        clear_reader_navigation();
-        active_filename_ = identity;
-        online_selected_ = chapter;
-        release_image();
-        screen_ = Screen::Reader;
-        message_.clear();
-        save();
-        online_saved_chapter_ = chapter_;
-        pending_bookmark_ = false;
+        ReaderTask opts;
+        opts.online_open = true;
+        opts.publication = std::move(candidate);
+        opts.online_identity = identity;
+        opts.online_progress = saved;
+        start_chapter_load(chapter, offset, false, {}, true, &opts);
     }
     void App::refresh_online_summary()
     {

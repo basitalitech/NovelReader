@@ -139,22 +139,15 @@ namespace novelreader
         {
             if ((publication_.epub || publication_.online || publication_.chapters.size() > 1) && (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)))
             {
-                if (((pressed & SCE_CTRL_RTRIGGER) && chapter_ + 1 < publication_.chapters.size()) ||
-                    ((pressed & SCE_CTRL_LTRIGGER) && chapter_ > 0))
+                const bool forward = (pressed & SCE_CTRL_RTRIGGER) != 0;
+                if ((forward && chapter_ + 1 < publication_.chapters.size()) || (!forward && chapter_ > 0))
+                {
                     capture_turn_page();
-                bool changed = false;
-                if ((pressed & SCE_CTRL_RTRIGGER) && chapter_ + 1 < publication_.chapters.size())
-                {
-                    changed = change_chapter(chapter_ + 1, 0);
-                }
-                else if ((pressed & SCE_CTRL_LTRIGGER) && chapter_ > 0)
-                {
-                    changed = change_chapter(chapter_ - 1, 0);
-                }
-                if (changed)
-                {
-                    start_page_turn(pressed & SCE_CTRL_RTRIGGER);
-                    save();
+                    ReaderTask opts;
+                    opts.start_page_turn = true;
+                    opts.turn_forward = forward;
+                    opts.count_page_turn = true;
+                    start_chapter_load(forward ? chapter_ + 1 : chapter_ - 1, 0, false, {}, true, &opts);
                 }
                 return true;
             }
@@ -167,14 +160,28 @@ namespace novelreader
             if (pressed & (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER))
             {
                 if (visible_end() >= lines_.size() && chapter_ + 1 < publication_.chapters.size())
-                    change_chapter(chapter_ + 1, 0);
+                {
+                    ReaderTask opts;
+                    opts.start_page_turn = true;
+                    opts.turn_forward = true;
+                    opts.count_page_turn = true;
+                    start_chapter_load(chapter_ + 1, 0, false, {}, true, &opts);
+                    return true;
+                }
                 else if (visible_end() < lines_.size())
                     top_ = visible_end();
             }
             if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER))
             {
                 if (top_ == 0 && chapter_ > 0)
-                    change_chapter(chapter_ - 1, 0, true);
+                {
+                    ReaderTask opts;
+                    opts.start_page_turn = true;
+                    opts.turn_forward = false;
+                    opts.count_page_turn = true;
+                    start_chapter_load(chapter_ - 1, 0, true, {}, true, &opts);
+                    return true;
+                }
                 else
                     top_ = reader::previous_page_start(pages_, top_);
             }
@@ -184,7 +191,11 @@ namespace novelreader
                 step_reading(true);
             bool changed = previous != top_ || previous_chapter != chapter_;
             if (changed && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)))
+            {
                 start_page_turn(pressed & (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER));
+                ++stats_.pages_turned;
+                stats_dirty_ = true;
+            }
             if (changed)
                 message_.clear();
             if (pressed & SCE_CTRL_SELECT)
@@ -197,7 +208,10 @@ namespace novelreader
                         changed = true;
                     }
                     else
-                        changed = change_chapter(progress_.bookmark_chapter, progress_.bookmark) || changed;
+                    {
+                        start_chapter_load(progress_.bookmark_chapter, progress_.bookmark);
+                        return true;
+                    }
                 }
                 else
                     message_ = "Open Reading controls → Bookmarks to save a bookmark.";
@@ -239,15 +253,49 @@ namespace novelreader
         }
         if (pressed & SCE_CTRL_CROSS)
         {
-            const bool opened = contents_sections_
-                                    ? open_document_target(publication_.contents[contents_selected_].target)
-                                    : ((!lines_.empty() && contents_selected_ == chapter_) ||
-                                       change_chapter(contents_selected_, contents_selected_ == progress_.chapter ? progress_.offset : 0));
-            if (opened)
+            if (contents_sections_)
+            {
+                if (contents_selected_ < publication_.contents.size())
+                {
+                    const auto &target = publication_.contents[contents_selected_].target;
+                    const auto &chapters = publication_.chapters;
+                    const auto found = std::find_if(chapters.begin(), chapters.end(), [&](const reader::Chapter &chapter)
+                                                    { return chapter.path == target.path; });
+                    if (found == chapters.end())
+                    {
+                        message_ = "This link points outside the readable chapters.";
+                        return true;
+                    }
+                    const auto index = static_cast<std::size_t>(found - chapters.begin());
+                    if (index == chapter_ && !lines_.empty())
+                    {
+                        if (open_document_target(target))
+                        {
+                            contents_from_details_ = false;
+                            screen_ = Screen::Reader;
+                            save();
+                        }
+                    }
+                    else
+                    {
+                        ReaderTask opts;
+                        opts.from_contents = true;
+                        start_chapter_load(index, 0, false, target.fragment, true, &opts);
+                    }
+                }
+            }
+            else if (!lines_.empty() && contents_selected_ == chapter_)
             {
                 contents_from_details_ = false;
                 screen_ = Screen::Reader;
                 save();
+            }
+            else if (contents_selected_ < publication_.chapters.size())
+            {
+                ReaderTask opts;
+                opts.from_contents = true;
+                start_chapter_load(contents_selected_, contents_selected_ == progress_.chapter ? progress_.offset : 0,
+                                   false, {}, true, &opts);
             }
         }
         return true;
@@ -289,6 +337,9 @@ namespace novelreader
     }
     void App::clear_reading()
     {
+        cancel_reader_load();
+        flush_stats();
+        reading_session_tick_ = 0;
         pending_reader_load_ = {};
         const reader::perf::Scope timing(reader::perf::Event::Cleanup);
         close_quick_hud(false);
@@ -337,6 +388,8 @@ namespace novelreader
     }
     void App::tick_speech()
     {
+        if (reader_busy_)
+            return;
         using reader::speech::State;
         auto status = speech_.status();
         if (screen_ != Screen::Reader)
@@ -390,15 +443,10 @@ namespace novelreader
                                    (!publication_.online || (next < offline_chapters_.size() && offline_chapters_[next]));
                 if (settings_.speech_auto_advance && ready)
                 {
-                    const auto deadline = speech_deadline_;
-                    if (change_chapter(next, 0, false, {}, false))
-                    {
-                        speech_deadline_ = deadline;
-                        start_narration();
-                        save();
-                        return;
-                    }
+                    ReaderTask opts;
+                    opts.from_tts_auto = true;
                     speech_seen_ = State::Idle;
+                    start_chapter_load(next, 0, false, {}, false, &opts);
                     return;
                 }
                 speech_deadline_ = 0;
@@ -412,28 +460,15 @@ namespace novelreader
     }
     void App::toggle_immersive()
     {
+        if (lines_.empty())
+            return;
         page_turn_until_ = 0;
         scroll_until_ = 0;
         bars_until_ = 0;
         capture_reader_frame();
         const auto offset = lines_[top_].offset;
         immersive_ = !immersive_;
-        try
-        {
-            reflow(offset);
-        }
-        catch (const std::exception &)
-        {
-            immersive_ = !immersive_;
-            message_ = "Could not change reading view. Previous view kept.";
-        }
-        settings_.immersive = immersive_ ? 1 : 0;
-        if (!reader::save_settings(settings_path, settings_))
-            message_ = "Could not save reading view. Check storage.";
-        ++folder_revision_;
-        save();
-        if (turn_page_ && !feedback_active())
-            bars_until_ = sceKernelGetProcessTimeWide() + bars_duration;
+        start_reflow(offset, false, true);
     }
     void App::show_find(std::size_t first, bool results)
     {
@@ -506,9 +541,14 @@ namespace novelreader
         if (index >= book_search_.matches.size())
             return;
         const auto &match = book_search_.matches[index];
+        search_selected_ = index;
+        if (match.chapter != chapter_ || lines_.empty())
+        {
+            start_chapter_load(match.chapter, match.offset);
+            return;
+        }
         if (move_to_position(match.chapter, match.offset))
         {
-            search_selected_ = index;
             if (save())
                 notify("Match " + std::to_string(index + 1) + " of " + std::to_string(book_search_.matches.size()));
         }
@@ -836,25 +876,19 @@ namespace novelreader
         if (order_.empty())
             return;
         const auto &item = entries_[order_[selected_]];
-        reader::Publication candidate;
-        if (!reader::open_publication(item.path, candidate, message_) || candidate.chapters.empty())
-            return;
-        const auto filename = item.filename;
-        clear_reading();
-        publication_ = std::move(candidate);
-        active_filename_ = filename;
-        progress_ = reader::load_progress(reader::progress_path(progress_directory, filename));
-        reader::migrate_txt_progress(publication_, progress_);
-        chapter_ = std::min(progress_.chapter, publication_.chapters.size() - 1);
-        contents_selected_ = chapter_;
-        contents_sections_ = false;
-        contents_from_details_ = true;
-        screen_ = Screen::Contents;
-        message_.clear();
-        ++folder_revision_;
-        focus_memory_.erase(static_cast<int>(Screen::Contents));
+        ReaderTask task;
+        task.kind = ReaderTaskKind::OpenContents;
+        task.path = item.path;
+        task.filename = item.filename;
+        task.progress_path = reader::progress_path(progress_directory, item.filename);
+        task.entry_index = order_[selected_];
+        start_reader_task(std::move(task));
     }
     void App::open()
+    {
+        open_with_bookmark({}, false);
+    }
+    void App::open_with_bookmark(const reader::BookmarkPosition &mark, bool has_mark)
     {
         speech_.stop();
         if (order_.empty())
@@ -891,61 +925,35 @@ namespace novelreader
                 online_selected_ = online_saved_chapter_;
                 screen_ = Screen::Novel;
                 release_image();
+                if (has_mark)
+                {
+                    pending_bookmark_ = true;
+                    pending_bookmark_position_ = mark;
+                    online_read_in_place_ = false;
+                    begin_online_read(mark.chapter);
+                }
             }
             return;
         }
-        message_ = "Opening book...";
-        const reader::perf::ReaderLoad loading(reader::is_epub_book(entries_[entry_index].path), reader::perf::LoadKind::Book, input_started_);
-        draw_loading();
-        std::string error;
-        try
+        ReaderTask task;
+        task.kind = ReaderTaskKind::OpenBook;
+        task.path = entries_[entry_index].path;
+        task.filename = entries_[entry_index].filename;
+        task.progress_path = reader::progress_path(progress_directory, entries_[entry_index].filename);
+        task.entry_index = entry_index;
+        if (has_mark)
         {
-            if (!reader::open_publication(entries_[entry_index].path, publication_, error))
-            {
-                message_ = error;
-                return;
-            }
-            progress_ = reader::load_progress(reader::progress_path(progress_directory, entries_[entry_index].filename));
-            reader::migrate_txt_progress(publication_, progress_);
-            if (progress_.chapter >= publication_.chapters.size())
-            {
-                progress_.chapter = 0;
-                progress_.offset = 0;
-            }
-            auto &marks = progress_.other_bookmarks;
-            marks.erase(std::remove_if(marks.begin(), marks.end(), [&](const reader::BookmarkPosition &mark)
-                                       { return mark.chapter >= publication_.chapters.size(); }),
-                        marks.end());
-            if (progress_.has_bookmark && progress_.bookmark_chapter >= publication_.chapters.size())
-                progress_.remove_bookmark(0);
-            if (!change_chapter(progress_.chapter, progress_.offset, false, {}, true, &loading))
-            {
-                publication_ = {};
-                return;
-            }
-            clear_reader_navigation();
-            active_filename_ = entries_[entry_index].filename;
-            if (entries_[entry_index].title != publication_.title)
-                library_order_dirty_ = true;
-            entries_[entry_index].title = publication_.title;
+            task.has_target_bookmark = true;
+            task.target_chapter = mark.chapter;
+            task.target_offset = mark.offset;
         }
-        catch (const std::exception &)
-        {
-            pending_reader_load_ = {};
-            book_ = {};
-            publication_ = {};
-            std::vector<reader::LayoutBlock>().swap(lines_);
-            pages_.clear();
-            inline_images_.clear();
-            active_filename_.clear();
-            error = "Book layout is too large for this version.";
-            message_ = error;
-            return;
-        }
-        message_.clear();
-        release_image();
-        screen_ = Screen::Reader;
-        save();
+        task.width = reading_width();
+        task.page_height = reading_area().height;
+        task.line_height = line_height();
+        task.options = layout_options();
+        task.font_spec = fonts_.measure_spec(reading_font(), reading_pixels());
+        task.perf_load = reader::perf::ReaderLoad(reader::is_epub_book(task.path), reader::perf::LoadKind::Book, input_started_);
+        start_reader_task(std::move(task));
     }
     bool App::move_to_position(std::size_t chapter, std::size_t offset)
     {
@@ -1084,6 +1092,334 @@ namespace novelreader
             return false;
         }
     }
+    void App::start_chapter_load(std::size_t index, std::size_t offset, bool at_end, const std::string &fragment,
+                                 bool allow_fetch, ReaderTask *overrides)
+    {
+        const reader::Publication &pub = (overrides && overrides->online_open) ? overrides->publication : publication_;
+        if (pub.online && index < online_novel_.chapters.size() && !reader::online::cached(online_manifest_, online_novel_.chapters[index].url))
+        {
+            if (!allow_fetch)
+            {
+                message_ = "The next chapter is unavailable offline.";
+                return;
+            }
+            pending_offset_ = offset;
+            pending_end_ = at_end;
+            online_read_in_place_ = true;
+            begin_online_read(index);
+            return;
+        }
+        ReaderTask task = overrides ? std::move(*overrides) : ReaderTask{};
+        task.kind = ReaderTaskKind::ChangeChapter;
+        if (!task.online_open)
+            task.publication = publication_;
+        task.chapter_index = index;
+        task.offset = offset;
+        task.at_end = at_end;
+        task.fragment = fragment;
+        task.width = reading_width();
+        task.page_height = reading_area().height;
+        task.line_height = line_height();
+        task.options = layout_options();
+        task.font_spec = fonts_.measure_spec(reading_font(), reading_pixels());
+        task.perf_load = reader::perf::ReaderLoad(task.publication.epub,
+                                                  lines_.empty() ? reader::perf::LoadKind::Book : reader::perf::LoadKind::Chapter,
+                                                  input_started_);
+        start_reader_task(std::move(task));
+    }
+    void App::start_reflow(std::size_t offset, bool settings_apply, bool toggle_immersive)
+    {
+        if (lines_.empty())
+            return;
+        ReaderTask task;
+        task.kind = ReaderTaskKind::Reflow;
+        task.reflow_book = &book_;
+        task.offset = offset;
+        task.width = reading_width();
+        task.page_height = reading_area().height;
+        task.line_height = line_height();
+        task.options = layout_options();
+        task.font_spec = fonts_.measure_spec(reading_font(), reading_pixels());
+        task.settings_apply = settings_apply;
+        task.toggle_immersive = toggle_immersive;
+        start_reader_task(std::move(task));
+    }
+    void App::start_reader_task(ReaderTask task)
+    {
+        if (!task.from_tts_auto)
+        {
+            speech_.stop();
+            speech_deadline_ = 0;
+        }
+        else
+        {
+            speech_.stop();
+        }
+        reader_task_kind_ = task.kind;
+        reader_busy_ = true;
+        reader_cancel_requested_ = false;
+        reader_load_started_ = sceKernelGetProcessTimeWide();
+        redraw_ = true;
+        reader_loader_.start(std::move(task));
+    }
+    void App::cancel_reader_load()
+    {
+        reader_loader_.cancel_and_wait();
+        reader_busy_ = false;
+        reader_cancel_requested_ = false;
+    }
+    void App::tick_reader_load()
+    {
+        auto result = reader_loader_.poll();
+        if (!result)
+            return;
+        reader_busy_ = false;
+        reader_cancel_requested_ = false;
+        redraw_ = true;
+        commit_reader_result(*result);
+    }
+    void App::commit_reader_result(ReaderResult &result)
+    {
+        const auto &t = result.task;
+        if (result.canceled)
+        {
+            if (t.settings_apply)
+            {
+                cancel_settings();
+                notify("Layout update canceled.");
+            }
+            else if (t.toggle_immersive)
+            {
+                immersive_ = !immersive_;
+                settings_.immersive = immersive_ ? 1 : 0;
+                notify("View change canceled.");
+            }
+            pending_reader_load_ = {};
+            return;
+        }
+        if (!result.ok)
+        {
+            if (t.settings_apply)
+            {
+                cancel_settings();
+                message_ = result.error;
+            }
+            else if (t.toggle_immersive)
+            {
+                immersive_ = !immersive_;
+                settings_.immersive = immersive_ ? 1 : 0;
+                message_ = "Could not change reading view. Previous view kept.";
+            }
+            else
+            {
+                pending_reader_load_ = {};
+                message_ = result.error;
+            }
+            return;
+        }
+
+        if (t.kind == ReaderTaskKind::OpenContents)
+        {
+            clear_reading();
+            publication_ = std::move(result.publication);
+            active_filename_ = t.filename;
+            progress_ = std::move(result.progress);
+            chapter_ = result.resolved_chapter;
+            contents_selected_ = chapter_;
+            contents_sections_ = false;
+            contents_from_details_ = true;
+            screen_ = Screen::Contents;
+            message_.clear();
+            ++folder_revision_;
+            focus_memory_.erase(static_cast<int>(Screen::Contents));
+            return;
+        }
+
+        if (t.kind == ReaderTaskKind::OpenBook)
+        {
+            inline_images_.clear();
+            publication_ = std::move(result.publication);
+            progress_ = std::move(result.progress);
+            book_ = std::move(result.book);
+            lines_ = std::move(result.layout.blocks);
+            pages_ = std::move(result.layout.pages);
+            page_units_ = std::move(result.page_units);
+            chapter_ = result.resolved_chapter;
+            top_ = result.resolved_top;
+            if (chapter_ < publication_.chapters.size() &&
+                publication_.chapters[chapter_].title == "Chapter " + std::to_string(chapter_ + 1))
+                publication_.chapters[chapter_].title = book_.title;
+            clear_reader_navigation();
+            active_filename_ = t.filename;
+            if (t.entry_index < entries_.size() && entries_[t.entry_index].filename == t.filename)
+            {
+                if (entries_[t.entry_index].title != publication_.title)
+                    library_order_dirty_ = true;
+                entries_[t.entry_index].title = publication_.title;
+            }
+            message_.clear();
+            release_image();
+            screen_ = Screen::Reader;
+            pending_reader_load_ = t.perf_load;
+            reading_last_activity_ = sceKernelGetProcessTimeWide();
+            save();
+            return;
+        }
+
+        if (t.kind == ReaderTaskKind::ChangeChapter)
+        {
+            if (t.online_open)
+            {
+                publication_ = std::move(result.task.publication);
+                progress_ = std::move(result.task.online_progress);
+                clear_reader_navigation();
+                active_filename_ = t.online_identity;
+                online_selected_ = result.resolved_chapter;
+                release_image();
+                pending_bookmark_ = false;
+            }
+            if (result.resolved_chapter < publication_.chapters.size() &&
+                publication_.chapters[result.resolved_chapter].title == "Chapter " + std::to_string(result.resolved_chapter + 1))
+                publication_.chapters[result.resolved_chapter].title = result.book.title;
+            inline_images_.clear();
+            book_ = std::move(result.book);
+            lines_ = std::move(result.layout.blocks);
+            pages_ = std::move(result.layout.pages);
+            page_units_ = std::move(result.page_units);
+            chapter_ = result.resolved_chapter;
+            top_ = result.resolved_top;
+            message_.clear();
+            pending_reader_load_ = t.perf_load;
+            reading_last_activity_ = sceKernelGetProcessTimeWide();
+            if (t.from_contents)
+            {
+                contents_from_details_ = false;
+                screen_ = Screen::Reader;
+            }
+            if (t.online_open || t.online_in_place)
+            {
+                screen_ = Screen::Reader;
+                online_saved_chapter_ = chapter_;
+            }
+            if (t.from_quick_hud)
+            {
+                if (t.quick_hud_undo)
+                {
+                    if (!lines_.empty())
+                        top_ = std::min(t.quick_hud_restore_top, lines_.size() - 1);
+                    quick_hud_scrubbed_ = false;
+                    notify("Returned to previous position.");
+                }
+                else
+                {
+                    quick_hud_scrubbed_ = true;
+                }
+            }
+            if (t.from_link_follow)
+            {
+                if (link_returns_.size() >= 16)
+                    link_returns_.erase(link_returns_.begin());
+                link_returns_.push_back(t.link_origin);
+            }
+            if (t.from_link_return && !link_returns_.empty())
+                link_returns_.pop_back();
+            if (t.open_illustrations)
+            {
+                illustration_selected_ = 0;
+                for (std::size_t i = 0; i < book_.illustrations.size() && !lines_.empty(); ++i)
+                    if (book_.illustrations[i].offset <= lines_[top_].offset)
+                        illustration_selected_ = i;
+                screen_ = Screen::Illustrations;
+            }
+            if (t.start_page_turn)
+                start_page_turn(t.turn_forward);
+            if (t.count_page_turn)
+            {
+                ++stats_.pages_turned;
+                stats_dirty_ = true;
+            }
+            if (t.from_tts_auto)
+                start_narration();
+            save();
+            return;
+        }
+
+        // Reflow
+        lines_ = std::move(result.layout.blocks);
+        pages_ = std::move(result.layout.pages);
+        page_units_ = std::move(result.page_units);
+        top_ = result.resolved_top;
+        inline_images_.clear();
+        if (t.settings_apply)
+        {
+            if (settings_.page_effect != static_cast<int>(reader::PageEffect::PageCurl))
+            {
+                vita2d_wait_rendering_done();
+                turn_page_.reset();
+            }
+            save();
+            const bool saved_ok = reader::save_settings(settings_path, settings_);
+            if (settings_return_ != Screen::Reader)
+            {
+                screen_ = Screen::Settings;
+                nav_active_ = nav_selected_ = 3;
+                sidebar_focus_ = false;
+                if (saved_ok)
+                    previous_settings_ = settings_;
+            }
+            else
+            {
+                screen_ = settings_return_;
+                nav_active_ = nav_selected_ = settings_nav_return_;
+                sidebar_focus_ = settings_sidebar_return_;
+            }
+            if (!saved_ok)
+            {
+                message_ = "Could not save settings. Check storage.";
+            }
+            else if (message_.empty() || message_ == notice_)
+            {
+                retry_available_ = false;
+                message_ = "Settings applied.";
+            }
+            return;
+        }
+        if (t.toggle_immersive)
+        {
+            settings_.immersive = immersive_ ? 1 : 0;
+            if (!reader::save_settings(settings_path, settings_))
+                message_ = "Could not save reading view. Check storage.";
+            ++folder_revision_;
+            save();
+            if (turn_page_ && !feedback_active())
+                bars_until_ = sceKernelGetProcessTimeWide() + bars_duration;
+        }
+    }
+    void App::draw_reader_spinner() const
+    {
+        if (!reader_busy_)
+            return;
+        const auto now = sceKernelGetProcessTimeWide();
+        const auto elapsed = now >= reader_load_started_ ? now - reader_load_started_ : 0;
+        if (elapsed < spinner_grace_us && !reader_cancel_requested_)
+            return;
+        const int top = has_sidebar() ? 0 : 44;
+        vita2d_draw_rectangle(0, top, 960, reader::visual::hint_bar_top - top, 0x90000000u);
+        const reader::ui::Rect box{300, 184, 360, 148};
+        reader::visual::popup(box);
+        const float phase = static_cast<float>(now % 900000) / 900000.0f;
+        reader::visual::spinner(box.x + box.width / 2, box.y + 52, 22, phase, palette().accent);
+        const std::string stage = reader_cancel_requested_ ? "Canceling..." : reader_loader_.stage();
+        const std::string fitted = fit(stage, 0.88f, box.width - 32, reader::FontRole::Heading);
+        const int stage_w = fonts_.width(reader::FontRole::Heading, 23, fitted);
+        fonts_.draw(reader::FontRole::Heading, 23, box.x + (box.width - stage_w) / 2, box.y + 104, palette().text, fitted);
+        if (!reader_cancel_requested_)
+        {
+            const std::string hint = std::string(circle_confirm() ? "Cross" : "Circle") + " to cancel";
+            const int hint_w = fonts_.width(reader::FontRole::Interface, 18, hint);
+            fonts_.draw(reader::FontRole::Interface, 18, box.x + (box.width - hint_w) / 2, box.y + 130, palette().muted, hint);
+        }
+    }
     void App::reflow(std::size_t offset)
     {
         auto layout = reader::layout_book(book_, reading_width(), reading_area().height, line_height(),
@@ -1096,6 +1432,9 @@ namespace novelreader
     }
     bool App::save()
     {
+        if (reader_busy_)
+            return true;
+        flush_stats();
         if (active_filename_.empty() || lines_.empty())
             return true;
         progress_.offset = lines_[top_].offset;
@@ -1669,7 +2008,14 @@ namespace novelreader
             if (quick_hud_scrubbed_)
             {
                 if (chapter_ != quick_hud_origin_chapter_)
-                    change_chapter(quick_hud_origin_chapter_, 0);
+                {
+                    ReaderTask opts;
+                    opts.from_quick_hud = true;
+                    opts.quick_hud_undo = true;
+                    opts.quick_hud_restore_top = quick_hud_origin_top_;
+                    start_chapter_load(quick_hud_origin_chapter_, 0, false, {}, true, &opts);
+                    return true;
+                }
                 if (!lines_.empty())
                     top_ = std::min(quick_hud_origin_top_, lines_.size() - 1);
                 quick_hud_scrubbed_ = false;
@@ -1694,10 +2040,12 @@ namespace novelreader
             const bool forward = (pressed & SCE_CTRL_RTRIGGER) != 0;
             if (publication_.chapters.size() > 1)
             {
-                if (forward && chapter_ + 1 < publication_.chapters.size() && change_chapter(chapter_ + 1, 0))
-                    quick_hud_scrubbed_ = true;
-                else if (!forward && chapter_ > 0 && change_chapter(chapter_ - 1, 0))
-                    quick_hud_scrubbed_ = true;
+                if ((forward && chapter_ + 1 < publication_.chapters.size()) || (!forward && chapter_ > 0))
+                {
+                    ReaderTask opts;
+                    opts.from_quick_hud = true;
+                    start_chapter_load(forward ? chapter_ + 1 : chapter_ - 1, 0, false, {}, true, &opts);
+                }
             }
             else if (!pages_.empty())
             {

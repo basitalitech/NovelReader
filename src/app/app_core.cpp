@@ -8,6 +8,7 @@ namespace novelreader
     const std::string thumbnails_directory = root + "/thumbnails";
     const std::string settings_path = root + "/settings.txt";
     const std::string library_path = root + "/library.txt";
+    const std::string stats_path = root + "/stats.txt";
 
     const Palette palettes[5] = {
         {rgb(23, 23, 25), rgb(41, 38, 46), rgb(239, 234, 225),
@@ -27,7 +28,10 @@ namespace novelreader
                  reader::online::Fetch transport, std::uint64_t launched_at)
         : fonts_(font), speech_(std::move(audio)),
           online_("app0:", books_directory + "/Online", std::move(transport)),
-          settings_(reader::load_settings(settings_path))
+          settings_(reader::load_settings(settings_path)),
+          reader_loader_([this]
+                         { return fonts_.create_measurer(); }),
+          stats_(reader::load_stats(stats_path))
     {
 #ifdef NOVELREADER_PROFILE
         startup_started_ = launched_at ? launched_at : reader::perf::now();
@@ -41,6 +45,8 @@ namespace novelreader
         previous_settings_ = settings_;
         query_system_params();
         refresh_status(sceKernelGetProcessTimeWide());
+        if (reader::roll_stats_day(stats_, local_ymd()))
+            stats_dirty_ = true;
         {
             const reader::perf::Scope timing(reader::perf::Event::Resources);
             backdrop_.reset(vita2d_load_PNG_file("app0:/sce_sys/pic0.png"));
@@ -61,6 +67,8 @@ namespace novelreader
     }
     App::~App()
     {
+        reader_loader_.stop();
+        flush_stats();
         speech_.stop();
         online_.cancel();
         library_assets_.stop();
@@ -163,9 +171,9 @@ namespace novelreader
                 warm_bookmark_previews();
             if (screen_ == Screen::Home)
             {
-                const auto recent = reader::ui::recent_book(entries_);
-                if (recent < entries_.size())
-                    warm_cached_cover(entries_[recent]);
+                const auto recents = reader::ui::recent_books(entries_, 1 + reader::ui::home_shelf_max);
+                for (const auto idx : recents)
+                    warm_cached_cover(entries_[idx]);
             }
             if (target)
             {
@@ -185,6 +193,7 @@ namespace novelreader
     bool App::needs_redraw()
     {
         tick_browser();
+        tick_reader_load();
         if (auto asset = library_assets_.poll())
         {
             if (asset->kind != LibraryAsset::Kind::CacheOnly && !asset->discarded)
@@ -198,6 +207,7 @@ namespace novelreader
         }
         const auto now = sceKernelGetProcessTimeWide();
         tick_power(now);
+        tick_reading_stats(now);
         if (!status_polled_ || now >= status_next_poll_)
             refresh_status(now);
         if (library_scroll_started_)
@@ -246,7 +256,7 @@ namespace novelreader
             redraw_ = true;
         }
         // System dialogs require regular common-dialog updates even without input.
-        return redraw_ || ime_active_ || page_turn_until_ || scroll_until_ || bars_until_;
+        return redraw_ || ime_active_ || reader_busy_ || page_turn_until_ || scroll_until_ || bars_until_;
     }
     void App::step_frame()
     {
@@ -315,11 +325,13 @@ namespace novelreader
         if (screen_ == Screen::Reader && settings_.page_effect == static_cast<int>(reader::PageEffect::PageCurl) &&
             turn_page_ && menu_.empty() && !quick_hud_open_ && !feedback_active() && page_turn_remaining() > 0)
             draw_page_curl(page_turn_remaining());
-        if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_)
+        if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_)
             draw_quick_hud();
         draw_feedback();
         if (!menu_.empty())
             draw_menu();
+        if (reader_busy_)
+            draw_reader_spinner();
         draw_focus();
         interface_layer_ = false;
         if (screen_ == Screen::Reader && bars_until_ && turn_page_)
@@ -355,11 +367,12 @@ namespace novelreader
     }
     bool App::reader_surface_active() const
     {
-        return screen_ == Screen::Reader && !inspecting_ && !quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_ && !ime_active_;
+        return screen_ == Screen::Reader && !inspecting_ && !quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_ && !ime_active_;
     }
     bool App::keep_awake_active() const
     {
         return speech_.status().state == reader::speech::State::Speaking ||
+               reader_busy_ ||
                (online_busy_ && retry_request_.action == reader::online::Action::Download);
     }
     void App::tick_power(std::uint64_t now)
@@ -396,13 +409,16 @@ namespace novelreader
                     top_ = reader::block_at_offset(lines_, status.playback_offset);
             }
             flush_quick_hud_settings();
+            flush_stats();
             save();
+            reading_session_tick_ = 0;
         }
         if (flags & resume_mask)
         {
             query_system_params();
             status_next_poll_ = 0;
             refresh_status(sceKernelGetProcessTimeWide());
+            reading_session_tick_ = 0;
             page_turn_until_ = 0;
             page_drag_settle_ = false;
             scroll_until_ = 0;
@@ -427,10 +443,13 @@ namespace novelreader
     {
         const reader::perf::InputTimer timing(input_started_, pressed != 0);
         tick_browser();
+        tick_reader_load();
         if (browser_import_busy_)
             return true;
         if (pressed)
         {
+            if (screen_ == Screen::Reader)
+                reading_last_activity_ = sceKernelGetProcessTimeWide();
             finish_library_drag();
             cancel_reader_drag();
             redraw_ = true;
@@ -462,6 +481,16 @@ namespace novelreader
                 }
         }
         // Active layers own all input, including START and contextual shortcuts.
+        if (reader_busy_)
+        {
+            if ((pressed & SCE_CTRL_CIRCLE) && !reader_cancel_requested_)
+            {
+                reader_cancel_requested_ = true;
+                reader_loader_.cancel();
+                redraw_ = true;
+            }
+            return true;
+        }
         if (online_busy_)
         {
             if (removal_busy_)
@@ -634,7 +663,7 @@ namespace novelreader
     std::uint64_t App::input_context() const
     {
         // Content identity plus exclusive input layer; no strings or allocation.
-        return folder_revision_ * 1024 + static_cast<unsigned>(screen_) * 64 + (importing_ ? 32 : 0) +
+        return folder_revision_ * 2048 + (reader_busy_ ? 1024 : 0) + static_cast<unsigned>(screen_) * 64 + (importing_ ? 32 : 0) +
                (quick_hud_open_ ? 16 : 0) + (!menu_.empty() ? 1 : 0) + (online_busy_ ? 2 : 0) +
                (feedback_active() ? 4 : 0) + (ime_active_ ? 8 : 0);
     }
@@ -661,17 +690,20 @@ namespace novelreader
     }
     bool App::can_drag_library() const
     {
-        return screen_ == Screen::Library && !importing_ && !ime_active_ && menu_.empty() && !feedback_active() && !online_busy_;
+        return screen_ == Screen::Library && !importing_ && !ime_active_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_;
     }
     bool App::gesture(const reader::controls::Gesture &gesture)
     {
         const reader::perf::InputTimer timing(input_started_, gesture.kind != reader::controls::GestureKind::None);
         tick_browser();
-        if (browser_import_busy_)
+        tick_reader_load();
+        if (browser_import_busy_ || reader_busy_)
             return true;
         using reader::controls::GestureKind;
         if (gesture.kind == GestureKind::None || ime_active_)
             return true;
+        if (screen_ == Screen::Reader)
+            reading_last_activity_ = sceKernelGetProcessTimeWide();
         if (gesture.kind == GestureKind::Cancel)
         {
             finish_library_drag();
@@ -1230,18 +1262,19 @@ namespace novelreader
     void App::draw_home() const
     {
         using namespace reader::visual;
-        this->text(232, 64, palette().text, 1.3f, "Welcome Back", 664, reader::FontRole::Heading);
-        this->text(232, 96, palette().muted, 0.85f, "Pick up your story where you left off.", 664);
+        this->text(232, 54, palette().text, 1.23f, "Welcome Back", 500, reader::FontRole::Heading);
+        this->text(232, 82, palette().muted, 0.78f, "Pick up your story where you left off.", 500);
+
+        const auto recents = reader::ui::recent_books(entries_, 1 + reader::ui::home_shelf_max);
         const auto box = reader::ui::home_continue();
         reading_card(box.x, box.y, box.width, box.height);
-        const auto recent = reader::ui::recent_book(entries_);
-        icon(Icon::PlayCircle, box.x + 28, box.y + 30, reader::visual::text, 0.9f);
-        this->text(box.x + 54, box.y + 38, palette().text, 0.92f, recent < entries_.size() ? "Continue Reading" : "Browse Library", box.width - 74, reader::FontRole::Heading);
-        if (recent < entries_.size())
+        icon(Icon::PlayCircle, box.x + 26, box.y + 26, reader::visual::text, 0.85f);
+        this->text(box.x + 50, box.y + 34, palette().text, 0.88f, !recents.empty() ? "Continue Reading" : "Browse Library", box.width - 68, reader::FontRole::Heading);
+        if (!recents.empty())
         {
-            const auto &item = entries_[recent];
-            draw_cover(item, box.x + 20, box.y + 64, 100, 152);
-            const int left = box.x + 140, width = box.width - 160;
+            const auto &item = entries_[recents[0]];
+            draw_cover(item, box.x + 16, box.y + 52, 84, 126);
+            const int left = box.x + 116, width = box.width - 132;
             const auto rows = ui_wrap(item.title, width, 25, reader::FontRole::Heading, true);
             for (std::size_t i = 0; i < std::min<std::size_t>(2, rows.size()); ++i)
             {
@@ -1257,20 +1290,105 @@ namespace novelreader
                     }
                     line += "...";
                 }
-                fonts_.draw_title(25, left, box.y + 94 + static_cast<int>(i) * 29, palette().text, line);
+                fonts_.draw_title(25, left, box.y + 78 + static_cast<int>(i) * 28, palette().text, line);
             }
-            this->text(left, box.y + 174, palette().text, 21.f / 26, "Chapter " + std::to_string(item.progress.chapter + 1) + " of " + std::to_string(item.chapters), width);
+            this->text(left, box.y + 142, palette().text, 21.f / 26, "Chapter " + std::to_string(item.progress.chapter + 1) + " of " + std::to_string(item.chapters), width);
             const auto percent = item.progress.percent >= 0 ? std::to_string(item.progress.percent) + "%" : "Started";
             const int percent_width = fonts_.width(reader::FontRole::Interface, 21, percent);
-            const int percent_x = box.x + box.width - 20 - percent_width;
-            progress(left, box.y + 200, percent_x - left - 14, std::max(0, item.progress.percent) / 100.f, 6);
-            this->text(percent_x, box.y + 210, palette().text, 0.80f, percent, percent_width);
+            const int percent_x = box.x + box.width - 16 - percent_width;
+            progress(left, box.y + 166, std::max(24, percent_x - left - 12), std::max(0, item.progress.percent) / 100.f, 6);
+            this->text(percent_x, box.y + 175, palette().text, 0.80f, percent, percent_width);
         }
         else
         {
-            this->text(box.x + 24, box.y + 98, palette().text, 1.0f, "Your next chapter awaits.", box.width - 48, reader::FontRole::Heading);
-            this->text(box.x + 24, box.y + 138, palette().muted, 0.85f, "Open Library to find or add your first book.", box.width - 48);
-            this->text(box.x + 24, box.y + 192, palette().accent, 0.92f, "Browse Library  ›", box.width - 48, reader::FontRole::Heading);
+            this->text(box.x + 20, box.y + 88, palette().text, 0.96f, "Your next chapter awaits.", box.width - 40, reader::FontRole::Heading);
+            this->text(box.x + 20, box.y + 122, palette().muted, 0.80f, "Open Library to find or add your first book.", box.width - 40);
+            this->text(box.x + 20, box.y + 166, palette().accent, 0.88f, "Browse Library  ›", box.width - 40, reader::FontRole::Heading);
+        }
+
+        // Top-right: Reading Stats card
+        const auto sbox = reader::ui::home_stats_card();
+        reader::visual::panel(sbox.x, sbox.y, sbox.width, sbox.height, false);
+        icon(Icon::Clock, sbox.x + 22, sbox.y + 26, palette().accent, 0.72f);
+        this->text(sbox.x + 40, sbox.y + 33, palette().text, 0.82f, "Reading Stats", sbox.width - 52, reader::FontRole::Heading);
+        vita2d_draw_line(sbox.x + 14, sbox.y + 46, sbox.x + sbox.width - 14, sbox.y + 46, mix(surface, border, 0.6f));
+        const auto hs = reader::ui::home_stats(entries_);
+        const auto stat_row = [&](int y, const char *label, const std::string &value, unsigned value_color)
+        {
+            const unsigned px = 20;
+            this->text(sbox.x + 14, y, palette().muted, 0.74f, label, 92);
+            const std::string clipped = fit(value, 0.74f, 108, reader::FontRole::Interface);
+            const int w = fonts_.width(reader::FontRole::Interface, px, clipped);
+            fonts_.draw(reader::FontRole::Interface, px, sbox.x + sbox.width - 14 - w, y, value_color, clipped);
+        };
+        stat_row(sbox.y + 74, "Today", reader::format_duration(stats_.today_seconds), palette().accent);
+        stat_row(sbox.y + 106, "Total", reader::format_duration(stats_.total_seconds), palette().text);
+        stat_row(sbox.y + 138, "Library", std::to_string(hs.books_reading) + " / " + std::to_string(hs.books_finished) + " done", palette().text);
+        stat_row(sbox.y + 170, stats_.pages_turned > 0 ? "Pages" : "Chapters",
+                 std::to_string(stats_.pages_turned > 0 ? stats_.pages_turned : hs.chapters_completed), palette().text);
+
+        // Bottom-left: Recently Read shelf (up to 3 additional books)
+        this->text(232, 316, palette().text, 0.80f, "Recently Read", 464, reader::FontRole::Heading);
+        if (recents.size() > 1)
+        {
+            const std::size_t shelf_count = std::min<std::size_t>(reader::ui::home_shelf_max, recents.size() - 1);
+            for (std::size_t i = 0; i < shelf_count; ++i)
+            {
+                const auto &item = entries_[recents[i + 1]];
+                const auto card = reader::ui::home_shelf_item(static_cast<int>(i));
+                reader::visual::panel(card.x, card.y, card.width, card.height, false);
+                draw_cover(item, card.x + 44, card.y + 8, 60, 88);
+                this->text(card.x + 8, card.y + 118, palette().text, 0.72f, item.title, card.width - 16, reader::FontRole::Heading);
+                const auto pct = item.progress.percent >= 0 ? std::to_string(item.progress.percent) + "%" : "0%";
+                const int pct_w = fonts_.width(reader::FontRole::Interface, 20, pct);
+                const int bar_w = std::max(20, card.width - 24 - pct_w);
+                progress(card.x + 8, card.y + 134, bar_w, std::max(0, item.progress.percent) / 100.f, 4);
+                fonts_.draw(reader::FontRole::Interface, 20, card.x + card.width - 8 - pct_w, card.y + 142, palette().muted, pct);
+            }
+        }
+        else
+        {
+            reader::visual::panel(232, 326, 464, 152, false);
+            const std::string empty_msg = "More books you open will appear here.";
+            const int w = fonts_.width(reader::FontRole::Interface, 20, empty_msg);
+            fonts_.draw(reader::FontRole::Interface, 20, 232 + (464 - w) / 2, 408, palette().muted, empty_msg);
+        }
+
+        // Bottom-right: Quick Bookmark card
+        this->text(712, 316, palette().text, 0.80f, "Quick Bookmark", 224, reader::FontRole::Heading);
+        const auto qbox = reader::ui::home_bookmark_card();
+        reader::visual::panel(qbox.x, qbox.y, qbox.width, qbox.height, false);
+        const auto qb = reader::ui::latest_bookmark(entries_);
+        if (qb.valid)
+        {
+            const auto &item = entries_[qb.entry];
+            const auto mark = item.progress.bookmark_at(qb.index);
+            icon(Icon::BookmarkFilled, qbox.x + 20, qbox.y + 24, palette().accent, 0.85f);
+            this->text(qbox.x + 36, qbox.y + 31, palette().text, 0.76f, "Resume Bookmark", qbox.width - 48, reader::FontRole::Heading);
+            std::string quote = item.title;
+            const auto key = bookmark_key(item, mark);
+            for (const auto &preview : bookmark_previews_)
+                if (preview.key == key)
+                {
+                    quote = preview.quote;
+                    break;
+                }
+            const auto lines = ui_wrap(quote, qbox.width - 24, 20, reader::FontRole::Interface);
+            for (std::size_t i = 0; i < std::min<std::size_t>(2, lines.size()); ++i)
+                this->text(qbox.x + 12, qbox.y + 58 + static_cast<int>(i) * 24, palette().text, 0.74f, lines[i].text, qbox.width - 24);
+            this->text(qbox.x + 12, qbox.y + 114, palette().muted, 0.70f, item.title, qbox.width - 24);
+            this->text(qbox.x + 12, qbox.y + 138, palette().accent, 0.70f,
+                       "Chapter " + std::to_string(mark.chapter + 1) + (item.error.empty() ? " · Jump" : " · Missing"), qbox.width - 24);
+        }
+        else
+        {
+            icon(Icon::Bookmark, qbox.x + qbox.width / 2, qbox.y + 54, palette().muted, 1.15f);
+            const std::string line1 = "No bookmarks yet";
+            const int w1 = fonts_.width(reader::FontRole::Interface, 20, line1);
+            fonts_.draw(reader::FontRole::Interface, 20, qbox.x + (qbox.width - w1) / 2, qbox.y + 100, palette().text, line1);
+            const std::string line2 = "Square saves a passage.";
+            const int w2 = fonts_.width(reader::FontRole::Interface, 20, line2);
+            fonts_.draw(reader::FontRole::Interface, 20, qbox.x + (qbox.width - w2) / 2, qbox.y + 126, palette().muted, line2);
         }
     }
     void App::draw_about() const
@@ -1392,7 +1510,23 @@ namespace novelreader
             {
                 const auto target = book_.links[action.index].target;
                 const auto origin = std::make_pair(chapter_, lines_[top_].offset);
-                if (open_document_target(target))
+                const auto &chapters = publication_.chapters;
+                const auto found = std::find_if(chapters.begin(), chapters.end(), [&](const reader::Chapter &chapter)
+                                                { return chapter.path == target.path; });
+                if (found == chapters.end())
+                {
+                    message_ = "This link points outside the readable chapters.";
+                    break;
+                }
+                const auto idx = static_cast<std::size_t>(found - chapters.begin());
+                if (idx != chapter_ || lines_.empty())
+                {
+                    ReaderTask opts;
+                    opts.from_link_follow = true;
+                    opts.link_origin = origin;
+                    start_chapter_load(idx, 0, false, target.fragment, true, &opts);
+                }
+                else if (open_document_target(target))
                 {
                     if (link_returns_.size() >= 16)
                         link_returns_.erase(link_returns_.begin());
@@ -1402,10 +1536,21 @@ namespace novelreader
             }
             break;
         case Command::ReturnFromLink:
-            if (!link_returns_.empty() && move_to_position(link_returns_.back().first, link_returns_.back().second))
+            if (!link_returns_.empty())
             {
-                link_returns_.pop_back();
-                save();
+                const auto target_chap = link_returns_.back().first;
+                const auto target_off = link_returns_.back().second;
+                if (target_chap != chapter_ || lines_.empty())
+                {
+                    ReaderTask opts;
+                    opts.from_link_return = true;
+                    start_chapter_load(target_chap, target_off, false, {}, true, &opts);
+                }
+                else if (move_to_position(target_chap, target_off))
+                {
+                    link_returns_.pop_back();
+                    save();
+                }
             }
             break;
         case Command::FindInBook:
@@ -1551,8 +1696,13 @@ namespace novelreader
             break;
         }
         case Command::Illustrations:
-            if (screen_ == Screen::Contents && lines_.empty() && !change_chapter(chapter_, progress_.offset))
+            if (screen_ == Screen::Contents && lines_.empty())
+            {
+                ReaderTask opts;
+                opts.open_illustrations = true;
+                start_chapter_load(chapter_, progress_.offset, false, {}, true, &opts);
                 break;
+            }
             illustration_selected_ = 0;
             for (std::size_t i = 0; i < book_.illustrations.size() && !lines_.empty(); ++i)
                 if (book_.illustrations[i].offset <= lines_[top_].offset)
@@ -1748,6 +1898,16 @@ namespace novelreader
         case Command::Resume:
             resume_recent();
             break;
+        case Command::ResumeBook:
+            resume_book(action.index);
+            break;
+        case Command::ResumeBookmark:
+        {
+            const auto qb = reader::ui::latest_bookmark(entries_);
+            if (qb.valid)
+                open_bookmark({qb.entry, qb.index});
+            break;
+        }
         case Command::Details:
             if (!order_.empty())
             {
@@ -1815,16 +1975,90 @@ namespace novelreader
             notify("Open a book to start your reading journey.");
             return;
         }
-        const auto filename = entries_[recent].filename;
+        resume_book(recent);
+    }
+    void App::resume_book(std::size_t entry_index, bool with_bookmark, reader::BookmarkPosition target_bookmark)
+    {
+        if (entry_index >= entries_.size() || entries_[entry_index].directory)
+            return;
+        const auto filename = entries_[entry_index].filename;
         library_query_.clear();
         library_search_active_ = false;
         filter_ = reader::LibraryFilter::All;
         refresh_library(filename);
         save_library_preferences();
         update_cover();
-        open();
-        if (screen_ == Screen::Novel)
-            resume_online();
+        if (with_bookmark)
+            open_with_bookmark(target_bookmark);
+        else
+        {
+            open();
+            if (screen_ == Screen::Novel)
+                resume_online();
+        }
+    }
+    std::uint32_t App::local_ymd() const
+    {
+        SceDateTime local{};
+        if (sceRtcGetCurrentClockLocalTime(&local) >= 0 && local.year >= 2000 && local.month >= 1 && local.month <= 12 &&
+            local.day >= 1 && local.day <= 31)
+            return static_cast<std::uint32_t>(local.year) * 10000u +
+                   static_cast<std::uint32_t>(local.month) * 100u +
+                   static_cast<std::uint32_t>(local.day);
+        const auto now = std::time(nullptr);
+        if (now > 0)
+        {
+            if (const auto *tm = std::localtime(&now))
+                return static_cast<std::uint32_t>(tm->tm_year + 1900) * 10000u +
+                       static_cast<std::uint32_t>(tm->tm_mon + 1) * 100u +
+                       static_cast<std::uint32_t>(tm->tm_mday);
+        }
+        return 0;
+    }
+    void App::tick_reading_stats(std::uint64_t now)
+    {
+        const bool active = screen_ == Screen::Reader && !reader_busy_ && !lines_.empty() &&
+                            menu_.empty() && !feedback_active() && !online_busy_ && !ime_active_;
+        if (!active)
+        {
+            reading_session_tick_ = 0;
+            return;
+        }
+        if (speech_.status().state == reader::speech::State::Speaking)
+            reading_last_activity_ = now;
+        if (!reading_session_tick_)
+        {
+            reading_session_tick_ = now;
+            if (!reading_last_activity_)
+                reading_last_activity_ = now;
+            return;
+        }
+        const std::uint64_t delta = now >= reading_session_tick_ ? now - reading_session_tick_ : 0;
+        reading_session_tick_ = now;
+        // Ignore suspend/clock jumps (> 5s) and idle periods (> 120s without input or TTS).
+        constexpr std::uint64_t max_step_us = UINT64_C(5000000);
+        constexpr std::uint64_t idle_limit_us = UINT64_C(120000000);
+        if (delta == 0 || delta > max_step_us)
+            return;
+        if (now >= reading_last_activity_ && now - reading_last_activity_ > idle_limit_us)
+            return;
+        reading_accum_us_ += delta;
+        if (reading_accum_us_ >= UINT64_C(1000000))
+        {
+            const std::uint64_t whole = reading_accum_us_ / UINT64_C(1000000);
+            reading_accum_us_ %= UINT64_C(1000000);
+            reader::roll_stats_day(stats_, local_ymd());
+            stats_.total_seconds += whole;
+            stats_.today_seconds = std::min<std::uint64_t>(86400, stats_.today_seconds + whole);
+            stats_dirty_ = true;
+        }
+    }
+    void App::flush_stats()
+    {
+        if (!stats_dirty_)
+            return;
+        if (reader::save_stats(stats_path, stats_))
+            stats_dirty_ = false;
     }
     void App::panel(int x, int y, int width, int height, bool selected, bool enabled, bool pressed) const
     {

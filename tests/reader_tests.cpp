@@ -1,4 +1,5 @@
 #include "reader.hpp"
+#include "ui.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -419,6 +420,90 @@ int main()
                 check(reader::format_reading_time(long_est, true) == "1h 25m left" &&
                           reader::format_reading_time(long_est, false) == "~1h 25m left",
                       "Hour+minute formatting mismatch");
+            }
+
+            // v0.9.3: ReadingStats persistence, day rollover, duration formatting, and cooperative layout cancel.
+            {
+                const std::string stats_file = directory + "/stats.txt";
+                reader::ReadingStats st{};
+                st.total_seconds = 5100; // 1h 25m
+                st.today_seconds = 1440; // 24m
+                st.today_ymd = 20261210;
+                st.pages_turned = 312;
+                check(reader::save_stats(stats_file, st), "Could not persist ReadingStats");
+                auto loaded_st = reader::load_stats(stats_file);
+                check(loaded_st.total_seconds == 5100 && loaded_st.today_seconds == 1440 &&
+                          loaded_st.today_ymd == 20261210 && loaded_st.pages_turned == 312,
+                      "ReadingStats did not round-trip");
+                check(!reader::roll_stats_day(loaded_st, 20261210) && loaded_st.today_seconds == 1440,
+                      "Same-day roll_stats_day unexpectedly reset today_seconds");
+                check(reader::roll_stats_day(loaded_st, 20261211) && loaded_st.today_seconds == 0 &&
+                          loaded_st.today_ymd == 20261211 && loaded_st.total_seconds == 5100,
+                      "New-day roll_stats_day did not reset today_seconds while preserving total");
+                write(stats_file, "BADMAGIC\n1 2 3 4\n");
+                auto bad_st = reader::load_stats(stats_file);
+                check(bad_st.total_seconds == 0 && bad_st.pages_turned == 0, "Corrupt stats file was accepted");
+                std::remove(stats_file.c_str());
+
+                check(reader::format_duration(0) == "0m", "format_duration(0) mismatch");
+                check(reader::format_duration(45) == "< 1m", "format_duration(45) mismatch");
+                check(reader::format_duration(1440) == "24m", "format_duration(24m) mismatch");
+                check(reader::format_duration(3600) == "1h", "format_duration(1h) mismatch");
+                check(reader::format_duration(5100) == "1h 25m", "format_duration(1h 25m) mismatch");
+
+                // Cooperative layout cancellation via atomic flag.
+                reader::Book big_book;
+                big_book.title = "Cancelable";
+                for (int i = 0; i < 200; ++i)
+                    big_book.text += "Line number " + std::to_string(i) + " of a long cancelable chapter.\n";
+                std::atomic<bool> cancel_flag{true};
+                bool caught_cancel = false;
+                try
+                {
+                    reader::layout_book(big_book, 400, 300, 24,
+                                        [](const std::string &s) { return static_cast<int>(s.size() * 10); },
+                                        nullptr, {}, &cancel_flag);
+                }
+                catch (const reader::LayoutCanceled &)
+                {
+                    caught_cancel = true;
+                }
+                check(caught_cancel, "layout_book did not honor cooperative cancellation flag");
+
+                // Home screen data helpers: recent_books, home_stats, latest_bookmark.
+                std::vector<reader::LibraryItem> items(5);
+                items[0].filename = "@welcome";
+                items[0].guide = true;
+                items[0].progress.last_read = 50;
+                items[0].progress.percent = 10;
+                items[1].filename = "a.txt";
+                items[1].chapters = 10;
+                items[1].progress.last_read = 300;
+                items[1].progress.chapter = 3;
+                items[1].progress.percent = 35;
+                items[1].progress.add_bookmark({3, 120, {}});
+                items[2].filename = "b.txt";
+                items[2].chapters = 5;
+                items[2].progress.last_read = 200;
+                items[2].progress.chapter = 4;
+                items[2].progress.percent = 100;
+                items[3].filename = "c.txt";
+                items[3].chapters = 8;
+                items[3].progress.last_read = 400;
+                items[3].progress.chapter = 1;
+                items[3].progress.percent = 15;
+                items[4].filename = "d.txt";
+                items[4].chapters = 4;
+                const auto recents = reader::ui::recent_books(items, 4);
+                check(recents.size() == 4 && recents[0] == 3 && recents[1] == 1 && recents[2] == 2 && recents[3] == 0,
+                      "recent_books did not order started books descending by last_read");
+                const auto hs = reader::ui::home_stats(items);
+                check(hs.books_total == 4 && hs.books_reading == 2 && hs.books_finished == 1 &&
+                          hs.bookmarks_total == 1 && hs.chapters_completed == 9,
+                      "home_stats aggregation mismatch");
+                const auto qb = reader::ui::latest_bookmark(items);
+                check(qb.valid && qb.entry == 1 && qb.index == 0,
+                      "latest_bookmark did not select most recently read bookmarked entry");
             }
             std::cout << "Reader tests passed\n";
       }

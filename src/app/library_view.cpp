@@ -326,6 +326,25 @@ namespace novelreader
     }
     void App::finish_settings(bool apply)
     {
+        if (apply)
+        {
+            const bool layout_changed = !lines_.empty() &&
+                                        (settings_.reading_font != previous_settings_.reading_font ||
+                                         settings_.custom_font != previous_settings_.custom_font ||
+                                         settings_.font != previous_settings_.font || settings_.font_half_step != previous_settings_.font_half_step ||
+                                         settings_.margin != previous_settings_.margin || settings_.spacing != previous_settings_.spacing ||
+                                         settings_.immersive != previous_settings_.immersive ||
+                                         settings_.text_align != previous_settings_.text_align ||
+                                         settings_.paragraph_indent != previous_settings_.paragraph_indent ||
+                                         settings_.paragraph_spacing != previous_settings_.paragraph_spacing);
+            if (layout_changed)
+            {
+                immersive_ = settings_.immersive != 0;
+                sync_custom_font();
+                start_reflow(lines_[top_].offset, true, false);
+                return;
+            }
+        }
         const bool applied = apply && apply_settings();
         if (!apply)
             cancel_settings();
@@ -444,19 +463,7 @@ namespace novelreader
         update_cover();
         if (!active_filename_.empty())
             save();
-        open();
-        if (screen_ == Screen::Reader)
-        {
-            if (move_to_position(mark.chapter, mark.offset))
-                save();
-        }
-        else if (screen_ == Screen::Novel)
-        {
-            pending_bookmark_ = true;
-            pending_bookmark_position_ = mark;
-            online_read_in_place_ = false;
-            begin_online_read(mark.chapter);
-        }
+        open_with_bookmark(mark);
     }
     void App::delete_bookmark()
     {
@@ -549,28 +556,43 @@ namespace novelreader
     }
     void App::sync_bookmark_previews()
     {
-        if (screen_ != Screen::Bookmarks || library_assets_.busy())
+        if ((screen_ != Screen::Bookmarks && screen_ != Screen::Home) || library_assets_.busy())
             return;
-        const auto &marks = bookmarks();
-        const auto first = bookmark_selected_ / 3 * 3;
-        for (auto i = first; i < marks.size() && i < first + 3; ++i)
+        const auto queue_if_missing = [&](const reader::LibraryItem &item, const reader::BookmarkPosition &mark) -> bool
         {
-            const auto &item = entries_[marks[i].entry];
-            const auto mark = item.progress.bookmark_at(marks[i].index);
             const auto key = bookmark_key(item, mark);
             const auto found = std::find_if(bookmark_previews_.begin(), bookmark_previews_.end(), [&](const BookmarkPreview &preview)
                                             { return preview.key == key; });
             if (found != bookmark_previews_.end())
             {
                 std::rotate(found, found + 1, bookmark_previews_.end());
-                continue;
+                return false;
             }
             queue_library_asset({LibraryAsset::Kind::Bookmark, key, library_assets_revision_, item.title},
                                 [path = item.path, mark](LibraryAsset &asset)
                                 {
                                     asset.quote = load_bookmark_preview(path, mark, asset.quote);
                                 });
+            return true;
+        };
+        if (screen_ == Screen::Home)
+        {
+            const auto qb = reader::ui::latest_bookmark(entries_);
+            if (qb.valid)
+            {
+                const auto &item = entries_[qb.entry];
+                queue_if_missing(item, item.progress.bookmark_at(qb.index));
+            }
             return;
+        }
+        const auto &marks = bookmarks();
+        const auto first = bookmark_selected_ / 3 * 3;
+        for (auto i = first; i < marks.size() && i < first + 3; ++i)
+        {
+            const auto &item = entries_[marks[i].entry];
+            const auto mark = item.progress.bookmark_at(marks[i].index);
+            if (queue_if_missing(item, mark))
+                return;
         }
     }
     void App::schedule_library_assets()
@@ -634,9 +656,9 @@ namespace novelreader
         };
         if (screen_ == Screen::Home)
         {
-            const auto recent = reader::ui::recent_book(entries_);
-            if (recent < entries_.size())
-                add(entries_[recent]);
+            const auto recents = reader::ui::recent_books(entries_, 1 + reader::ui::home_shelf_max);
+            for (const auto idx : recents)
+                add(entries_[idx]);
         }
         else
         {

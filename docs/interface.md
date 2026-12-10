@@ -31,7 +31,7 @@ excerpts continue loading when their screens become visible.
 
 | Screen | Current behavior |
 | --- | --- |
-| Home | Moonlit background and a Continue Reading card, with recent-book artwork and progress; Browse Library when no recent book is available |
+| Home | Moonlit background with a 2×2 dashboard: Continue Reading hero card, Reading Stats card (today/total time, library counts, pages/chapters), Recently Read shelf (up to 3 additional books), and Quick Bookmark resume card |
 | Library | Four-column scrolling cover grid; Add Book opens the Import books/Online novels menu; Search and Filter shortcuts are in the footer |
 | Book details | Cover, title/author, progress, last-read time, chapter count, and local format; Start/Continue Reading and Chapters actions |
 | Online details | Shared details layout, scrollable description, offline count, library membership, and reading/chapter/download/refresh actions |

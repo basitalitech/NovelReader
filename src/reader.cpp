@@ -321,10 +321,10 @@ namespace reader
 
     std::vector<Line> wrap_text(const std::string &text, int width, const Measure &measure,
                                 const LayoutOptions &options, const std::vector<StyleSpan> *styles,
-                                std::size_t base_offset)
+                                std::size_t base_offset, const std::atomic<bool> *cancel)
     {
         return wrap_text(text, width, [&](const std::string &source, std::size_t begin, std::size_t end, bool)
-                         { return measure(source.substr(begin, end - begin)); }, options, styles, base_offset);
+                         { return measure(source.substr(begin, end - begin)); }, options, styles, base_offset, cancel);
     }
 
     namespace
@@ -377,7 +377,7 @@ namespace reader
 
     std::vector<Line> wrap_text(const std::string &text, int width, const LineMeasure &measure,
                                 const LayoutOptions &options, const std::vector<StyleSpan> *styles,
-                                std::size_t base_offset)
+                                std::size_t base_offset, const std::atomic<bool> *cancel)
     {
         std::vector<Line> lines;
         std::vector<std::size_t> ends;
@@ -387,6 +387,8 @@ namespace reader
         bool paragraph_start = true;
         while (start < text.size())
         {
+            if (cancel && (lines.size() & 31u) == 0 && cancel->load(std::memory_order_relaxed))
+                throw LayoutCanceled{};
             if (lines.size() >= 100000)
                 throw std::length_error("Too many display lines");
             if (text[start] == '\n')
@@ -724,6 +726,58 @@ namespace reader
                << bounded(settings.paragraph_spacing) << ' '
                << std::quoted(safe_custom) << '\n';
         return detail::atomic_write(path, output.str());
+    }
+
+    ReadingStats load_stats(const std::string &path)
+    {
+        std::ifstream input(path);
+        std::string magic;
+        ReadingStats result;
+        if (!(input >> magic >> result.total_seconds >> result.today_seconds >> result.today_ymd >> result.pages_turned) ||
+            magic != "NRST1")
+            return {};
+        // Sanity caps: <= ~100 years of reading, <= 86400s per day, valid YYYYMMDD range.
+        constexpr std::uint64_t max_seconds = UINT64_C(3153600000);
+        if (result.total_seconds > max_seconds || result.today_seconds > 86400 ||
+            result.today_ymd > 99991231u || result.pages_turned > UINT64_C(1000000000))
+            return {};
+        return result;
+    }
+
+    bool save_stats(const std::string &path, const ReadingStats &stats)
+    {
+        std::ostringstream output;
+        output << "NRST1\n"
+               << stats.total_seconds << ' '
+               << std::min<std::uint64_t>(stats.today_seconds, 86400) << ' '
+               << stats.today_ymd << ' '
+               << stats.pages_turned << '\n';
+        return detail::atomic_write(path, output.str());
+    }
+
+    bool roll_stats_day(ReadingStats &stats, std::uint32_t current_ymd)
+    {
+        if (!current_ymd || stats.today_ymd == current_ymd)
+            return false;
+        stats.today_ymd = current_ymd;
+        stats.today_seconds = 0;
+        return true;
+    }
+
+    std::string format_duration(std::uint64_t seconds)
+    {
+        if (seconds == 0)
+            return "0m";
+        if (seconds < 60)
+            return "< 1m";
+        const std::uint64_t minutes = seconds / 60;
+        if (minutes < 60)
+            return std::to_string(minutes) + "m";
+        const std::uint64_t hours = minutes / 60;
+        const std::uint64_t rem = minutes % 60;
+        if (rem == 0)
+            return std::to_string(hours) + "h";
+        return std::to_string(hours) + "h " + std::to_string(rem) + "m";
     }
 
     std::vector<std::size_t> page_reading_units(const std::string &text,

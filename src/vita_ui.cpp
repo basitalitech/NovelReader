@@ -687,5 +687,23 @@ namespace reader
             if (!connected)
                 vita2d_draw_line(x + 2, center_y + 6, x + 16, center_y - 6, color(238, 118, 104));
         }
+        void spinner(int cx, int cy, int radius, float phase, unsigned tint)
+        {
+            constexpr int dots = 12;
+            constexpr float two_pi = 6.2831853f;
+            const float wrapped = phase - std::floor(phase);
+            for (int i = 0; i < dots; ++i)
+            {
+                const float frac = static_cast<float>(i) / dots;
+                const float angle = (wrapped + frac) * two_pi - 1.5707963f;
+                // Smoothly taper opacity and dot size around the ring.
+                const float strength = static_cast<float>(i + 1) / dots;
+                const unsigned opacity = static_cast<unsigned>(32 + 223 * strength * strength);
+                const float dot_r = 1.8f + 2.4f * strength;
+                const float dx = cx + radius * std::cos(angle);
+                const float dy = cy + radius * std::sin(angle);
+                vita2d_draw_fill_circle(dx, dy, dot_r, alpha(tint, opacity));
+            }
+        }
     }
 }

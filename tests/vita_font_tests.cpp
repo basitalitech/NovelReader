@@ -618,6 +618,19 @@ int main()
             // Custom family selection routes true Bold/Italic and synthesizes missing BoldItalic.
             check(styled.select_custom_font("Bookerly") && styled.active_custom_font() == "Bookerly",
                   "Could not select Bookerly custom family");
+            // Off-thread FontMeasurer parity with VitaFonts::line_measure across Serif, Sans, and Custom.
+            {
+                auto measurer = styled.create_measurer();
+                const std::string sample = "Hello, world! Typography & CJK check.";
+                for (const auto role : {reader::FontRole::Serif, reader::FontRole::Sans, reader::FontRole::Custom})
+                {
+                    auto main_m = styled.line_measure(role, 26);
+                    auto worker_m = measurer->line_measure(styled.measure_spec(role, 26));
+                    const int w_main = main_m(sample, 0, sample.size(), true);
+                    const int w_work = worker_m(sample, 0, sample.size(), true);
+                    check(w_main > 0 && w_main == w_work, "FontMeasurer width diverged from VitaFonts::line_measure");
+                }
+            }
             embolden_calls = oblique_calls = 0;
             rendered_faces.clear();
             styled.draw(reader::FontRole::Custom, 20, 0, 20, 0, "A", reader::FontStyle::Regular);
