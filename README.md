@@ -6,11 +6,17 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.5**.
+**0.9.6**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.6
+
+- **App-wide UI overhaul & selectable App UI Themes**: Choose between **Midnight Violet** (default), **True OLED Black** (`#000000` pixel-off canvas for PCH-1000 OLED screens), **Slate Indigo**, and **Warm Sepia Dark** in **Settings → Display → App theme** with instant live chrome preview and backward-compatible `NRS4` persistence.
+- **Categorized Settings with instant auto-apply & live previews**: All 19 preferences are organized into four clean, icon-free tabs (**Reading**, **Display**, **Library**, **System** — switch with `Triangle`/`Square` or touch) that save and apply automatically on every change, with modern toggle switches, inline theme color swatches, tick-marked sliders, and contextual right-pane previews (live Typography preview, miniature Library Grid/List preview, and miniature Vita Hardware/Controls preview).
+- **Unified elevated cards, procedural book covers & floating toasts**: Every screen shares a cohesive batched elevation/card system (`Standard`, `Elevated`, `Glass`, `Recessed`, `Accent`), deterministic literary book-jacket covers for coverless TXT/EPUB books, Library filter/shelf/sort pill chips and a compact pill **+ Add Book** button, clean sidebar with active accent bar, subscreen top-bar breadcrumbs, miniature cover thumbnails in Bookmarks, single-row **About** actions, dimmed Quick-HUD with segmented warmth pills, non-overlapping bottom-center floating toasts with fade-out, and smooth focus transitions.
 
 ## What's new in 0.9.5
 

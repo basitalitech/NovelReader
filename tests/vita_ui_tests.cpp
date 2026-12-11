@@ -171,6 +171,82 @@ int main()
                 check(!overlaps(shelf, reader::ui::home_shelf_item(i - 1)), "Adjacent Home shelf cards overlap");
         }
 
+        // v0.9.6: App UI Themes, batched card/pill/toggle/swatch/focus_ring/toast/ribbon/cover primitives & Settings geometry.
+        for (int ti = 0; ti < reader::ui_theme_count; ++ti)
+        {
+            const auto theme_id = static_cast<reader::UiTheme>(ti);
+            set_active_theme(theme_id);
+            check(current_theme_id() == theme_id, "set_active_theme did not update current_theme_id");
+            const auto &tc = active_theme();
+            check(brightness(tc.text) > brightness(tc.surface), "Theme text must have higher brightness than surface");
+            if (theme_id == reader::UiTheme::TrueOled)
+                check(tc.bg_top == color(0, 0, 0) && tc.bg_bottom == color(0, 0, 0), "TrueOled theme must use pure black background");
+        }
+        set_active_theme(reader::UiTheme::MidnightViolet);
+
+        for (const auto style : {CardStyle::Standard, CardStyle::Elevated, CardStyle::Glass, CardStyle::Recessed, CardStyle::Accent})
+        {
+            draws = 0;
+            card(100, 100, 200, 120, style, style == CardStyle::Accent, 10);
+            check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Card must submit one valid batched draw");
+            for (const auto &v : captured)
+                check(std::isfinite(v.x) && std::isfinite(v.y), "Card vertex is non-finite");
+        }
+        draws = 0;
+        pill(100, 100, 88, 24, active_theme().accent_soft, active_theme().accent, true);
+        check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Pill must submit one batched draw");
+
+        for (const bool on : {false, true})
+        {
+            draws = 0;
+            toggle_switch(564, 140, on, on);
+            check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Toggle switch must submit one batched draw");
+        }
+        draws = 0;
+        color_swatch(300, 160, 7, color(20, 20, 30), active_theme().accent, true);
+        check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Color swatch must submit one batched draw");
+
+        draws = 0;
+        focus_ring(100.5f, 120.5f, 200.f, 56.f, 10.f, 1.f);
+        check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Focus ring must submit one batched draw");
+
+        draws = 0;
+        toast_box(320, 444, 320, 38, 0.8f);
+        check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Toast box must submit one batched draw");
+
+        draws = 0;
+        bookmark_ribbon(910, 72, 24, 38, active_theme().accent, active_theme().accent_soft);
+        check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Bookmark ribbon must submit one batched draw");
+
+        for (std::uint32_t seed = 0; seed < 8; ++seed)
+        {
+            draws = 0;
+            procedural_cover_bg(24, 72, 160, 210, seed);
+            check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Procedural cover must submit one batched draw");
+        }
+        draws = 0;
+        controller_icon_scaled(ControllerButton::Cross, 40, 200, 0.8f);
+        check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Scaled controller icon must submit one batched draw");
+
+        // Verify categorized Settings tab bar, preview box, and toast bounds.
+        const auto preview_box = reader::ui::settings_preview_box();
+        check(inside_content(preview_box), "Settings preview box exceeds content bounds");
+        int total_settings_mapped = 0;
+        for (int tab = 0; tab < reader::ui::settings_tab_count; ++tab)
+        {
+            const auto tb = reader::ui::settings_tab_rect(tab);
+            check(inside_content(tb) && !overlaps(tb, preview_box), "Settings tab rect overlaps preview or exceeds bounds");
+            if (tab > 0)
+                check(!overlaps(tb, reader::ui::settings_tab_rect(tab - 1)), "Adjacent Settings tabs overlap");
+            const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(tab));
+            check(!items.empty(), "Settings tab must not be empty");
+            total_settings_mapped += static_cast<int>(items.size());
+        }
+        check(total_settings_mapped == reader::ui::settings_count, "All settings must be mapped to exactly one tab");
+        const auto tbox = reader::ui::toast_rect(260);
+        check(tbox.x >= 0 && tbox.x + tbox.width <= 960 && tbox.y >= 420 && tbox.y + tbox.height < hint_bar_top,
+              "Toast rect escapes bottom floating safe area");
+
         std::cout << "Button geometry passed\n";
     }
     catch (const std::exception &e)

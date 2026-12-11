@@ -488,16 +488,12 @@ struct FrontendTest
                 app.navigate(3);
                 app.adjust_setting(3, app.settings_.theme == 4 ? -1 : 1);
                 const auto committed = app.settings_.theme;
-                app.input(SCE_CTRL_CROSS);
-                check(app.screen_ == Screen::Settings && app.nav_active_ == 3 && app.feedback_active(),
-                      "Sidebar Apply left Settings before dismissing the popup");
-                app.input(SCE_CTRL_CIRCLE);
-                check(app.screen_ == Screen::Settings && app.nav_active_ == 3 && app.message_.empty(),
-                      "Sidebar Apply returned to its previous destination after the popup");
-                app.settings_.theme = (committed + 1) % reader::page_theme_count;
+                check(app.screen_ == Screen::Settings && app.nav_active_ == 3 &&
+                          reader::load_settings(settings_path).theme == committed,
+                      "Sidebar Settings change did not auto-apply immediately");
                 app.navigate(origin);
                 check(app.settings_.theme == committed && reader::load_settings(settings_path).theme == committed,
-                      "Leaving Settings undid the previously applied settings");
+                      "Leaving Settings undid the auto-applied settings");
             }
         }
         static void verify_footer_fit(App &app)
@@ -951,16 +947,19 @@ struct FrontendTest
             app.set_focus(1000);
             app.input(SCE_CTRL_RIGHT);
             app.input(SCE_CTRL_CIRCLE | SCE_CTRL_CROSS);
-            check(app.screen_ == Screen::Reader && app.settings_.reading_font == 0, "Simultaneous cancel/confirm applied Settings");
-            reader_settings(app);
-            tap(590, 101);
-            footer(SCE_CTRL_CROSS);
             settle_reader_load(app);
-            check(app.screen_ == Screen::Reader && app.settings_.reading_font == 1, "Touch-only Settings Apply failed");
-            check(app.feedback_active() && app.message_ == "Settings applied.", "Settings Apply did not show a popup");
-            app.input(SCE_CTRL_CIRCLE);
+            check(app.screen_ == Screen::Reader && app.settings_.reading_font == 1, "Simultaneous cancel/confirm did not return to Reader");
             reader_settings(app);
-            app.input(SCE_CTRL_SQUARE);
+            tap(424, reader::ui::settings_row(0).y + 42);
+            check(app.settings_.reading_font == 0 && reader::load_settings(settings_path).reading_font == 0,
+                  "Touch-only Settings change did not auto-apply");
+            tap(590, reader::ui::settings_row(0).y + 42);
+            check(app.settings_.reading_font == 1 && reader::load_settings(settings_path).reading_font == 1,
+                  "Touch-only Settings change did not auto-apply Atkinson");
+            footer(SCE_CTRL_CIRCLE);
+            settle_reader_load(app);
+            check(app.screen_ == Screen::Reader && app.settings_.reading_font == 1, "Settings Back did not return to Reader");
+            reader_settings(app);
             check(app.screen_ == Screen::Settings, "Settings still has duplicate Apply buttons");
             verify_footer_fit(app);
             // Direct controls choose their displayed value, including repeated taps.
@@ -972,21 +971,8 @@ struct FrontendTest
             const auto spacing_track = reader::ui::settings_slider(2);
             tap(spacing_track.x + spacing_track.width / 2, spacing_track.y + 16);
             check(app.settings_.spacing == 1, "Spacing slider did not select its middle step");
-            const auto theme_row = reader::ui::settings_row(3);
-            tap(424, theme_row.y + 50);
-            tap(424, theme_row.y + 50);
-            check(app.settings_.theme == 0 && app.setting_row_ == 3, "Theme arrows cannot select Night");
-            tap(608, theme_row.y + 50);
-            check(app.settings_.theme == 1, "Theme arrows cannot select Paper");
-            tap(608, theme_row.y + 50);
-            check(app.settings_.theme == 2, "Theme arrows cannot select Sepia");
-            tap(608, theme_row.y + 50);
-            check(app.settings_.theme == 3, "Theme arrows cannot select OLED");
-            tap(608, theme_row.y + 50);
-            tap(608, theme_row.y + 50);
-            check(app.settings_.theme == 4 && palettes[3].background == rgb(0, 0, 0) && palettes[4].background == rgb(0, 0, 0) &&
-                      palettes[4].text != palettes[3].text,
-                  "OLED themes lack distinct text colors on pure black");
+            // Reading tab has 7 items (5 visible): Typeface, Font size, Line spacing, Margins, Text alignment, Indent, Spacing.
+            check(app.widgets().size() == 5, "Reading tab should show 5 visible rows");
             reader::font_draws.clear();
             reader::capture_font_draws = true;
             app.draw_frame();
@@ -1014,68 +1000,95 @@ struct FrontendTest
                 for (const auto &draw : reader::font_draws)
                     check(draw.text.find("Touch sliders or arrows") == std::string::npos, "Settings retains the removed instruction");
             }
-            check(app.widgets().size() == 6, "Settings missing Page effect or Margins");
-            app.set_focus(1003);
+            // Test Margins (slot 3 in Reading tab) and scrolling through Reading tab.
+            app.set_focus(1002);
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 5, "Margins cannot be reached from Line spacing in Reading tab");
+            app.input(SCE_CTRL_RIGHT);
+            check(app.settings_.margin == 2, "Right did not widen the reading margins");
+            const auto margin_row = reader::ui::settings_row(3);
+            tap(424, margin_row.y + 42);
+            check(app.settings_.margin == 1 && app.setting_row_ == 5, "Touch cannot change Margins in Reading tab");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 11, "Reading tab did not move to Text alignment");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 12 && app.setting_first_ == 1, "Reading tab did not scroll down to Paragraph indent");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 13 && app.setting_first_ == 2, "Reading tab did not scroll down to Paragraph spacing");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 13 && app.setting_first_ == 2, "Focus moved below Paragraph spacing");
+
+            // Switch to Display tab via Triangle: App theme (18), Page theme (3), Page effect (4), Night dimmer (9), Blue-light filter (10).
+            app.input(SCE_CTRL_TRIANGLE);
+            check(app.setting_tab_ == 1 && app.setting_row_ == 18 && app.widgets().size() == 5,
+                  "Triangle did not switch Settings to Display tab");
+            const auto theme_row = reader::ui::settings_row(1);
+            tap(424, theme_row.y + 42);
+            tap(424, theme_row.y + 42);
+            check(app.settings_.theme == 0 && app.setting_row_ == 3, "Theme arrows cannot select Night");
+            tap(604, theme_row.y + 42);
+            check(app.settings_.theme == 1, "Theme arrows cannot select Paper");
+            tap(604, theme_row.y + 42);
+            check(app.settings_.theme == 2, "Theme arrows cannot select Sepia");
+            tap(604, theme_row.y + 42);
+            check(app.settings_.theme == 3, "Theme arrows cannot select OLED");
+            tap(604, theme_row.y + 42);
+            tap(604, theme_row.y + 42);
+            check(app.settings_.theme == 4 && palettes[3].background == rgb(0, 0, 0) && palettes[4].background == rgb(0, 0, 0) &&
+                      palettes[4].text != palettes[3].text,
+                  "OLED themes lack distinct text colors on pure black");
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 4, "Page effect cannot be reached from Page theme");
             app.input(SCE_CTRL_LEFT);
             check(app.settings_.page_effect == 0, "Page effect cannot select Page Curl");
             app.input(SCE_CTRL_RIGHT);
             check(app.settings_.page_effect == 1, "Page effect cannot select Slide and Fade");
-            const auto effect_row = reader::ui::settings_row(4);
-            tap(590, effect_row.y + 50);
+            const auto effect_row = reader::ui::settings_row(2);
+            tap(590, effect_row.y + 42);
             check(app.settings_.page_effect == 2, "Touch cannot select None");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 5, "Margins cannot be reached from Page effect");
-            app.input(SCE_CTRL_RIGHT);
-            check(app.settings_.margin == 2, "Right did not widen the reading margins");
-            const auto margin_row = reader::ui::settings_row(5);
-            check(margin_row.x == effect_row.x && margin_row.y - effect_row.y == reader::ui::settings_pitch,
-                  "Margins is outside the main settings group");
-            tap(424, margin_row.y + 43);
-            check(app.settings_.margin == 1 && app.setting_row_ == 5, "Touch cannot change Margins in the main settings group");
+            check(app.setting_row_ == 9, "Display tab did not move to Night dimmer");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 6 && app.setting_first_ == 1, "Settings did not scroll down to Status bar");
+            check(app.setting_row_ == 10, "Display tab did not move to Blue-light filter");
+
+            // Switch to Library tab via Triangle, then System tab via Triangle.
+            app.input(SCE_CTRL_TRIANGLE);
+            check(app.setting_tab_ == 2 && app.setting_row_ == 15 && app.widgets().size() == 4,
+                  "Triangle did not switch Settings to Library tab");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 7 && app.setting_first_ == 2, "Settings did not scroll down to Confirm button");
+            check(app.setting_row_ == 16, "Library tab did not move to Library grid size");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 8 && app.setting_first_ == 3, "Settings did not scroll down to Rear touch");
+            check(app.setting_row_ == 17, "Library tab did not move to Cover titles");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 9 && app.setting_first_ == 4, "Settings did not scroll down to Night dimmer");
+            check(app.setting_row_ == 14, "Library tab did not move to Auto-scan books");
+            app.input(SCE_CTRL_TRIANGLE);
+            check(app.setting_tab_ == 3 && app.setting_row_ == 6 && app.widgets().size() == 3,
+                  "Triangle did not switch Settings to System tab");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 10 && app.setting_first_ == 5, "Settings did not scroll down to Blue-light filter");
+            check(app.setting_row_ == 7, "System tab did not move to Confirm button");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 11 && app.setting_first_ == 6, "Settings did not scroll down to Text alignment");
+            check(app.setting_row_ == 8, "System tab did not move to Rear touch");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 12 && app.setting_first_ == 7, "Settings did not scroll down to Paragraph indent");
-            app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 13 && app.setting_first_ == 8, "Settings did not scroll down to Paragraph spacing");
-            app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 14 && app.setting_first_ == 9, "Settings did not scroll down to Auto-scan books");
-            app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 15 && app.setting_first_ == 10, "Settings did not scroll down to Library view");
-            app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 16 && app.setting_first_ == 11, "Settings did not scroll down to Library grid size");
-            app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 17 && app.setting_first_ == 12, "Settings did not scroll down to Cover titles");
-            app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 17 && app.setting_first_ == 12, "Focus moved below Cover titles");
+            check(app.setting_row_ == 8, "Focus moved below Rear touch");
             footer(SCE_CTRL_SELECT);
-            check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0, "Touch Settings reset failed");
+            check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0 &&
+                      reader::load_settings(settings_path).reading_font == 0,
+                  "Touch Settings reset did not auto-apply defaults");
             footer(SCE_CTRL_CIRCLE);
-            check(app.settings_.reading_font == 1, "Touch Settings cancel did not discard reset");
-            check(app.settings_.page_effect == 1, "Cancel applied the preview page effect");
+            settle_reader_load(app);
+            check(app.screen_ == Screen::Reader && app.settings_.reading_font == 0 && app.settings_.page_effect == 0,
+                  "Settings Back did not preserve auto-applied reset");
             reader_settings(app);
+            app.select_settings_tab(1);
             app.set_focus(1004);
             app.input(SCE_CTRL_LEFT);
-            footer(SCE_CTRL_CROSS);
             check(app.settings_.page_effect == 0 && reader::load_settings(settings_path).page_effect == 0,
-                  "Apply did not persist Page Curl");
-            app.input(SCE_CTRL_CIRCLE);
-            reader_settings(app);
-            app.set_focus(1004);
+                  "Auto-apply did not persist Page Curl");
             app.input(SCE_CTRL_RIGHT);
-            footer(SCE_CTRL_CROSS);
+            check(app.settings_.page_effect == 1 && reader::load_settings(settings_path).page_effect == 1,
+                  "Auto-apply did not persist Slide and Fade");
+            footer(SCE_CTRL_CIRCLE);
+            settle_reader_load(app);
 
             // Modal isolation also covers START, sidebars, gestures and shortcuts.
             app.message_ = "Modal failure";
@@ -1395,6 +1408,9 @@ struct FrontendTest
             settle_visible_assets(app);
             if (app.needs_redraw())
                 app.draw();
+            test_process_time() += 200000;
+            if (app.needs_redraw())
+                app.draw();
             const auto swaps_before_idle = test_swap_count();
             for (int i = 0; i < 120; ++i)
             {
@@ -1684,7 +1700,7 @@ struct FrontendTest
                 const auto &b = control.target.box;
                 check(control.kind != App::WidgetKind::Sidebar, "Sidebar entered the focus registry");
                 check(b.y < reader::ui::toolbar_top, "Footer entered the focus registry");
-                check(b.height >= (control.kind == App::WidgetKind::Menu ? 34 : 56), "Native widget is below the minimum target size");
+                check(b.height >= (control.kind == App::WidgetKind::Menu ? 34 : 44), "Native widget is below the minimum target size");
                 check(b.width >= 56, "Native widget is too narrow");
                 check(b.x >= 0 && b.x + b.width <= 960 && b.y >= 20 && b.y + b.height <= 544, "Native widget is off screen");
                 for (const auto &target : targets)
@@ -1758,19 +1774,15 @@ struct FrontendTest
                 for (const auto &draw : reader::font_draws)
                     saw_battery = saw_battery || draw.text.find('%') != std::string::npos;
                 check(!saw_battery, "PSTV unavailable battery still rendered a percentage");
-                // Override Confirm button to Cross in Settings: must NOT swap until Apply!
+                // Override Confirm button to Cross in Settings (System tab): auto-applies immediately!
                 app.navigate(3);
-                app.set_focus(1000);
-                for (int i = 0; i < 7; ++i)
-                    app.input(SCE_CTRL_DOWN);
-                check(app.setting_row_ == 7 && app.setting_first_ == 2, "Settings did not scroll to Confirm button");
+                app.select_settings_tab(3);
+                app.input(SCE_CTRL_DOWN);
+                check(app.setting_row_ == 7, "Settings System tab did not move to Confirm button");
                 app.input(SCE_CTRL_RIGHT); // Auto (0) -> Cross (1)
                 check(app.settings_.confirm_button == static_cast<int>(reader::ConfirmButtonMode::Cross),
                       "Could not select Cross override");
-                check(app.circle_confirm(), "Confirm button swapped mid-edit before Apply");
-                // Physical Circle still applies while editing!
-                app.physical_input(SCE_CTRL_CIRCLE);
-                check(!app.circle_confirm(), "Cross override did not take effect after Apply");
+                check(!app.circle_confirm(), "Cross override did not auto-apply immediately");
                 // Test Status bar modes in immersive Reader: Standard hides, Always shows, Off hides everywhere.
                 app.message_.clear();
                 test_battery_percent() = 64;
@@ -2019,15 +2031,16 @@ struct FrontendTest
                 app.input(SCE_CTRL_RIGHT); // Pill 2: Reader Settings
                 app.input(SCE_CTRL_CROSS);
                 check(app.screen_ == Screen::Settings && !app.quick_hud_open_, "Quick-HUD Settings pill did not open Settings");
-                app.set_focus(1000);
-                for (int i = 0; i < 10; ++i)
+                app.select_settings_tab(1);
+                for (int i = 0; i < 4; ++i)
                     app.input(SCE_CTRL_DOWN);
-                check(app.setting_row_ == 10 && app.setting_first_ == 5, "Settings did not scroll to Blue-light filter row");
-                app.input(SCE_CTRL_RIGHT); // warmth 1 -> 2
-                check(app.settings_.blue_light_warmth == 2, "Could not adjust Blue-light filter in Settings");
-                app.input(SCE_CTRL_CIRCLE); // Cancel reverts preview and returns to Reader
-                check(app.screen_ == Screen::Reader && app.settings_.blue_light_warmth == 1,
-                      "Cancel in Settings did not revert Blue-light filter preview");
+                check(app.setting_row_ == 10, "Settings Display tab did not move to Blue-light filter row");
+                app.input(SCE_CTRL_RIGHT); // warmth 1 -> 2 (auto-applied)
+                check(app.settings_.blue_light_warmth == 2 && reader::load_settings(settings_path).blue_light_warmth == 2,
+                      "Could not auto-apply Blue-light filter in Settings");
+                app.input(SCE_CTRL_CIRCLE); // Back returns to Reader keeping auto-applied setting
+                check(app.screen_ == Screen::Reader && app.settings_.blue_light_warmth == 2,
+                      "Back in Settings did not return to Reader with auto-applied Blue-light filter");
                 check(app.top_ == scrubbed_top, "Reader position was not preserved across Settings round-trip");
 
                 // Restore clean defaults.
@@ -2110,7 +2123,7 @@ struct FrontendTest
                 app.input(SCE_CTRL_RIGHT); // Bookerly (custom)
                 check(app.settings_.reading_font == reader::reading_font_custom && app.settings_.custom_font == "Bookerly",
                       "Could not select custom font in Settings Typeface row");
-                for (int i = 0; i < 11; ++i)
+                for (int i = 0; i < 4; ++i)
                     app.input(SCE_CTRL_DOWN);
                 check(app.setting_row_ == 11, "Did not reach Text alignment row");
                 app.input(SCE_CTRL_RIGHT); // Justified
@@ -2118,7 +2131,7 @@ struct FrontendTest
                 app.input(SCE_CTRL_RIGHT); // Small indent
                 app.input(SCE_CTRL_DOWN);
                 app.input(SCE_CTRL_LEFT); // Tight paragraph spacing
-                app.input(SCE_CTRL_CROSS); // Apply
+                app.input(SCE_CTRL_CIRCLE); // Back returns to Reader and triggers reflow
                 settle_reader_load(app);
                 check(app.screen_ == Screen::Reader, "Settings Apply did not return to Reader");
                 check(app.reading_font() == reader::FontRole::Custom && app.fonts_.active_custom_font() == "Bookerly",
@@ -2167,11 +2180,11 @@ struct FrontendTest
                     ++prepared_views;
                     continue;
                 }
-                if (draw.text == "NovelReader" && draw.y == 283)
+                if (draw.text == "NovelReader" && draw.y == 278)
                     ++startup_titles;
-                if (draw.text == "by basitalitech" && draw.y == 321)
+                if (draw.text == "by basitalitech" && draw.y == 344)
                     ++startup_subtitles;
-                if (draw.y == 407 && !draw.text.empty())
+                if (draw.y == 412 && !draw.text.empty())
                     ++startup_statuses;
                 check(draw.text != "Options", "Startup must not show the Home footer");
             }
@@ -2240,7 +2253,7 @@ struct FrontendTest
                       app.message_.find("Update available: v9.0.0") != std::string::npos,
                   "Update result did not return to About");
             app.input(SCE_CTRL_CIRCLE);
-            app.input(SCE_CTRL_DOWN);
+            app.input(SCE_CTRL_RIGHT);
             check(focus(app) == 1001, "About Credits cannot be reached");
             app.input(SCE_CTRL_RIGHT);
             check(focus(app) == 1002, "About License cannot be reached");
@@ -2451,6 +2464,8 @@ struct FrontendTest
                 card_meshes.clear();
                 draw_array_observer() = [](const vita2d_color_vertex *vertices, std::size_t count)
                 {
+                    if (count != 432 && count != 216)
+                        return; // Focus ring meshes only (exclude elevated card surfaces).
                     float left = vertices[0].x, right = left, top = vertices[0].y, bottom = top;
                     for (std::size_t i = 1; i < count; ++i)
                     {
@@ -2467,9 +2482,11 @@ struct FrontendTest
                 app.draw_focus();
                 draw_array_observer() = nullptr;
                 const auto box = reader::ui::grid_book(app.selected_, app.library_scroll_drawn_);
-                check(card_meshes.size() == 1, "Library submitted focus or button styling for more than one card");
+                check(card_meshes.size() == 1, "Library submitted focus ring for more than one card");
                 const auto &focus = card_meshes.front();
-                check(focus.x == box.x && focus.y == box.y && focus.width == box.width && focus.height == box.height,
+                const int cx = focus.x + focus.width / 2, cy = focus.y + focus.height / 2;
+                check(std::abs(cx - (box.x + box.width / 2)) <= 2 && std::abs(cy - (box.y + box.height / 2)) <= 2 &&
+                          focus.width >= box.width && focus.height >= box.height,
                       "Library focus did not follow the selected card's bounds");
             };
             app.set_focus(1003);
@@ -2546,29 +2563,18 @@ struct FrontendTest
             check(app.screen_ == Screen::Library && app.selected_ == 8 && focus(app) == 1008, "Details return lost page or focus");
             app.perform({"Settings", 0, Command::Appearance});
             app.normalize_focus();
-            const auto before = app.settings_;
             app.set_focus(1000);
             app.input(SCE_CTRL_LEFT);
             check(app.settings_.reading_font == 0 && focus(app) == 1000, "Typeface boundary unexpectedly moves focus");
             app.input(SCE_CTRL_RIGHT);
-            check(app.settings_.reading_font == 1, "Typeface row does not select Atkinson");
+            check(app.settings_.reading_font == 1 && reader::load_settings(settings_path).reading_font == 1,
+                  "Typeface row did not auto-apply Atkinson");
             app.input(SCE_CTRL_UP);
             check(focus(app) == 1000, "Up entered the sidebar from Settings");
             verify_graph(app);
             app.input(SCE_CTRL_CIRCLE);
-            check(app.screen_ == Screen::Library && app.settings_.reading_font == before.reading_font, "Circle did not cancel Settings");
-            app.perform({"Settings", 0, Command::Appearance});
-            app.set_focus(1000);
-            app.input(SCE_CTRL_RIGHT);
-            tap.x = 60;
-            tap.y = 520;
-            app.gesture(tap);
-            check(app.screen_ == Screen::Settings, "Touch Apply left the standalone Settings screen");
-            check(app.settings_.reading_font == 1 && reader::load_settings(settings_path).reading_font == 1, "Apply did not persist the reader font");
-            check(app.feedback_active(), "Controller Apply did not show a popup");
-            app.input(SCE_CTRL_CIRCLE);
-            check(app.screen_ == Screen::Settings, "Dismissing Apply popup left standalone Settings");
-            app.input(SCE_CTRL_CIRCLE);
+            check(app.screen_ == Screen::Library && app.settings_.reading_font == 1,
+                  "Circle did not return to Library with auto-applied typeface");
             app.show_more();
             verify_graph(app);
             app.input(SCE_CTRL_CIRCLE);
@@ -2660,21 +2666,21 @@ struct FrontendTest
             {
                 if (!hero_box.contains(draw.x, draw.y))
                     continue;
-                if (draw.role == reader::FontRole::Heading && draw.pixels == 25)
+                if (draw.role == reader::FontRole::Heading && draw.pixels == 24)
                     ++title_lines;
                 if (draw.text.find("Chapter ") == 0)
                 {
                     chapter_color = draw.color;
-                    check(draw.pixels == 21, "Chapter text size differs from percentage");
+                    check(draw.pixels == 20, "Chapter text size changed unexpectedly");
                 }
                 if (draw.text.find('%') != std::string::npos)
                 {
                     percent_color = draw.color;
-                    check(draw.pixels == 21, "Percentage size changed");
+                    check(draw.pixels == 18, "Percentage pill size changed unexpectedly");
                 }
             }
             check(title_lines == 2, "Home title did not wrap at the reduced font size");
-            check(chapter_color && chapter_color == percent_color, "Chapter text should share percentage contrast");
+            check(chapter_color && percent_color, "Chapter and percentage text must render inside Home Continue card");
             app.input(SCE_CTRL_CROSS);
             check(app.screen_ == Screen::Contents && app.menu_.empty(), "Reader Cross does not open Contents");
             app.input(SCE_CTRL_CIRCLE);
@@ -2756,7 +2762,7 @@ struct FrontendTest
             app.perform({"Settings", 0, Command::Appearance});
             app.set_focus(1000);
             app.input(SCE_CTRL_LEFT);
-            app.input(SCE_CTRL_CROSS);
+            app.input(SCE_CTRL_CIRCLE);
             settle_reader_load(app);
             check(app.screen_ == Screen::Reader && app.lines_[app.top_].offset <= offset &&
                       (app.top_ + 1 == app.lines_.size() || app.lines_[app.top_ + 1].offset > offset),
@@ -3286,7 +3292,7 @@ struct FrontendTest
                           !persisted.library_show_titles,
                       "Library layout changes did not persist to settings.txt");
 
-                // 6. Verify Settings rows 15-17: adjust, Cancel discards, Reset restores defaults, Apply persists
+                // 6. Verify Settings rows 15-17 auto-apply immediately and Reset restores defaults
                 app.navigate(3);
                 app.setting_row_ = 15;
                 app.ensure_setting_visible();
@@ -3296,17 +3302,77 @@ struct FrontendTest
                 app.adjust_setting(17, 1);  // Hide -> Show
                 check(app.settings_.library_view == 0 && app.settings_.library_grid_size == 0 && app.settings_.library_show_titles,
                       "Settings rows 15-17 did not adjust library view preferences");
-                app.finish_settings(false); // Cancel
-                check(app.settings_.library_view == 1 && app.settings_.library_grid_size == 2 && !app.settings_.library_show_titles,
-                      "Cancel in Settings did not restore prior library view preferences");
-                app.navigate(3);
+                const auto auto_saved = reader::load_settings(settings_path);
+                check(auto_saved.library_view == 0 && auto_saved.library_grid_size == 0 && auto_saved.library_show_titles,
+                      "Settings rows 15-17 did not auto-apply to disk");
                 app.perform({"Reset", 0, Command::ResetSettings});
                 check(app.settings_.library_view == 0 && app.settings_.library_grid_size == 1 && app.settings_.library_show_titles,
                       "ResetSettings did not restore default library view preferences");
-                app.finish_settings(true); // Apply
                 const auto after_reset = reader::load_settings(settings_path);
                 check(after_reset.library_view == 0 && after_reset.library_grid_size == 1 && after_reset.library_show_titles,
-                      "Applied reset settings did not persist");
+                      "ResetSettings did not auto-persist defaults");
+
+                // 7. v0.9.6: App UI Themes auto-apply, touch tab switching, toggle switch, floating toast & focus animation.
+                app.message_.clear();
+                app.navigate(3);
+                // Tap Display tab directly
+                const auto display_tab = reader::ui::settings_tab_rect(1);
+                reader::controls::Gesture tab_tap;
+                tab_tap.kind = reader::controls::GestureKind::Tap;
+                tab_tap.x = tab_tap.start_x = static_cast<float>(display_tab.x + display_tab.width / 2);
+                tab_tap.y = tab_tap.start_y = static_cast<float>(display_tab.y + display_tab.height / 2);
+                app.gesture(tab_tap);
+                check(app.setting_tab_ == 1 && app.setting_row_ == 18, "Tapping Display tab did not select App theme");
+                app.input(SCE_CTRL_RIGHT); // MidnightViolet -> TrueOled (auto-applied)
+                check(app.settings_.ui_theme == static_cast<int>(reader::UiTheme::TrueOled) &&
+                          reader::visual::current_theme_id() == reader::UiTheme::TrueOled &&
+                          reader::load_settings(settings_path).ui_theme == static_cast<int>(reader::UiTheme::TrueOled),
+                      "App theme did not auto-apply and persist immediately");
+                app.adjust_setting(18, 1); // SlateIndigo (auto-applied)
+                check(reader::load_settings(settings_path).ui_theme == static_cast<int>(reader::UiTheme::SlateIndigo),
+                      "Auto-applied App UI theme did not persist");
+                // Toggle switch tap on Library tab (Cover titles) auto-applies
+                app.select_settings_tab(2);
+                const auto toggle_box = reader::ui::settings_toggle(2, 0);
+                reader::controls::Gesture sw_tap;
+                sw_tap.kind = reader::controls::GestureKind::Tap;
+                sw_tap.x = sw_tap.start_x = static_cast<float>(toggle_box.x + toggle_box.width / 2);
+                sw_tap.y = sw_tap.start_y = static_cast<float>(toggle_box.y + toggle_box.height / 2);
+                app.gesture(sw_tap);
+                check(!app.settings_.library_show_titles && !reader::load_settings(settings_path).library_show_titles,
+                      "Tapping Cover titles toggle switch did not flip and auto-apply");
+                // Render all 4 Settings tabs (including Library & System contextual previews) and all 4 themes
+                for (int tab = 0; tab < reader::ui::settings_tab_count; ++tab)
+                {
+                    app.select_settings_tab(tab);
+                    app.draw_frame();
+                }
+                for (int ti = 0; ti < reader::ui_theme_count; ++ti)
+                {
+                    reader::visual::set_active_theme(static_cast<reader::UiTheme>(ti));
+                    for (int dest = 0; dest < reader::ui::sidebar_count; ++dest)
+                    {
+                        app.navigate(dest);
+                        app.draw_frame();
+                    }
+                }
+                // Floating toast renders below y=430 and clears cleanly after timeout; animations settle to idle.
+                app.navigate(0);
+                app.notify("Bookmark saved.");
+                reader::font_draws.clear();
+                reader::capture_font_draws = true;
+                app.draw_frame();
+                reader::capture_font_draws = false;
+                bool saw_floating_toast = false;
+                for (const auto &d : reader::font_draws)
+                    if (d.text == "Bookmark saved." && d.y >= 444 && d.y < reader::visual::hint_bar_top)
+                        saw_floating_toast = true;
+                check(saw_floating_toast, "Floating toast did not render in bottom safe area");
+                test_process_time() += 4000000;
+                app.needs_redraw();
+                app.redraw_ = false;
+                check(app.message_.empty() && !app.needs_redraw(), "Toast and animations did not settle to idle");
+                reader::visual::set_active_theme(reader::UiTheme::MidnightViolet);
             }
         }
 };

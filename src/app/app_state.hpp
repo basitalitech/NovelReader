@@ -194,7 +194,8 @@ namespace novelreader
         LibraryGridLarge,
         LibraryGridNormal,
         LibraryGridCompact,
-        LibraryToggleTitles
+        LibraryToggleTitles,
+        SettingsNextTab
     };
     enum class KeyboardPurpose
     {
@@ -338,11 +339,14 @@ namespace novelreader
         void normalize_focus();
         void set_focus(int id);
         void ensure_setting_visible();
+        void select_settings_tab(int tab);
+        void sync_ui_theme() const;
         int typeface_index() const;
         int typeface_count() const;
         void sync_custom_font();
         void adjust_setting(int row, int delta);
         void set_font_step(int step);
+        void commit_settings_live(bool layout_affecting = false);
         void cancel_settings();
         void finish_settings(bool apply);
         bool activate(const Widget &control);
@@ -380,7 +384,9 @@ namespace novelreader
 #ifdef NOVELREADER_PROFILE
         void record_view_timing();
 #endif
+        static std::uint32_t cover_seed(const reader::LibraryItem &item);
         void draw_cover(const reader::LibraryItem &item, int x, int y, int width, int height, bool selected = false) const;
+        std::string breadcrumb_text() const;
         void draw_background() const;
         void draw_sidebar() const;
         void query_system_params();
@@ -507,7 +513,13 @@ namespace novelreader
         void clamp_pan();
 
         void show_illustration(std::size_t index, Screen return_to);
-        const Palette &palette() const { return screen_ == Screen::Reader && !interface_layer_ ? palettes[settings_.theme] : menu_palette; }
+        Palette palette() const
+        {
+            if (screen_ == Screen::Reader && !interface_layer_)
+                return palettes[settings_.theme];
+            const auto &t = reader::visual::active_theme();
+            return {t.bg_top, t.surface, t.text, t.muted, t.accent};
+        }
         unsigned reading_pixels() const { return 22 + settings_.font * 4 + settings_.font_half_step * 2; }
         int reading_left() const { return 32 + settings_.margin * 16; }
         int reading_width() const { return 960 - 2 * reading_left(); }
@@ -593,6 +605,8 @@ namespace novelreader
         void draw_illustrations() const;
         void draw_image() const;
         void draw_settings() const;
+        void draw_settings_library_preview(const reader::ui::Rect &box) const;
+        void draw_settings_system_preview(const reader::ui::Rect &box) const;
 
         std::size_t current_page_index() const;
         reader::ReadingEstimate current_reading_estimate() const;
@@ -755,7 +769,15 @@ namespace novelreader
             int battery_percent = -1;
             int wifi_state = -1;
         };
-        int setting_row_ = 0, setting_first_ = 0;
+        int setting_tab_ = 0, setting_row_ = 0, setting_first_ = 0;
+        bool settings_reflow_pending_ = false;
+        static constexpr std::uint64_t focus_anim_duration = 110000;
+        mutable float focus_x_ = 0, focus_y_ = 0, focus_w_ = 0, focus_h_ = 0;
+        mutable float focus_from_x_ = 0, focus_from_y_ = 0, focus_from_w_ = 0, focus_from_h_ = 0;
+        mutable float focus_to_x_ = 0, focus_to_y_ = 0, focus_to_w_ = 0, focus_to_h_ = 0;
+        mutable std::uint64_t focus_anim_until_ = 0;
+        mutable int focus_anim_key_ = -1;
+        mutable int focus_anim_id_ = -1;
         bool system_circle_confirm_ = false, system_time_24h_ = true;
         StatusSnapshot status_;
         bool status_polled_ = false;

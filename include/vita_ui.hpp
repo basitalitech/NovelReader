@@ -11,6 +11,32 @@ namespace reader
         constexpr unsigned background = color(22, 20, 31), surface = color(31, 27, 43);
         constexpr unsigned border = color(76, 62, 99), accent = color(180, 125, 239);
         constexpr unsigned text = color(245, 242, 248), muted = color(192, 184, 205);
+
+        struct ThemeColors
+        {
+            unsigned bg_top, bg_bottom, sidebar;
+            unsigned chrome_top, chrome_bottom;
+            unsigned surface, surface_raised;
+            unsigned border, border_bright;
+            unsigned accent, accent_soft;
+            unsigned text, muted;
+            unsigned shadow, badge_bg;
+            unsigned success, warning;
+        };
+        const ThemeColors &theme_colors(UiTheme theme);
+        const ThemeColors &active_theme();
+        void set_active_theme(UiTheme theme);
+        UiTheme current_theme_id();
+
+        enum class CardStyle
+        {
+            Standard,
+            Elevated,
+            Glass,
+            Recessed,
+            Accent
+        };
+
         enum class Icon
         {
             Book,
@@ -27,6 +53,7 @@ namespace reader
             Play,
             PlayCircle,
             Chevron,
+            ChevronLeft,
             Check,
             Refresh,
             Document,
@@ -45,12 +72,24 @@ namespace reader
             Indent,
             Tag,
             Upload,
-            List
+            List,
+            Palette,
+            Folder
         };
         unsigned mix(unsigned a, unsigned b, float amount);
         void gradient(int x, int y, int width, int height, unsigned top, unsigned bottom);
         void rounded(int x, int y, int width, int height, unsigned fill, int radius = 9);
         void panel(int x, int y, int width, int height, bool selected = false);
+        void card(int x, int y, int width, int height, CardStyle style = CardStyle::Standard,
+                  bool selected = false, int radius = 10);
+        void pill(int x, int y, int width, int height, unsigned fill, unsigned border_color = 0,
+                  bool active = false);
+        void toggle_switch(int x, int y, bool on, bool focused = false);
+        void color_swatch(int cx, int cy, int radius, unsigned fill, unsigned rim, bool selected);
+        void focus_ring(float x, float y, float width, float height, float radius = 10.f, float alpha_scale = 1.f);
+        void toast_box(int x, int y, int width, int height, float opacity = 1.f);
+        void bookmark_ribbon(int x, int y, int width, int height, unsigned top_color, unsigned bottom_color);
+        void procedural_cover_bg(int x, int y, int width, int height, std::uint32_t seed);
         enum class ButtonState
         {
             Normal,
@@ -73,6 +112,7 @@ namespace reader
         constexpr int hint_bar_top = 496, hint_bar_height = 48, hint_bar_center = 520;
         int controller_icon_width(ControllerButton button);
         void controller_icon(ControllerButton button, int x, int center_y, unsigned tint = text);
+        void controller_icon_scaled(ControllerButton button, int x, int center_y, float scale, unsigned tint = text);
         void hint_bar();
         void button(int x, int y, int width, int height, ButtonState state = ButtonState::Normal);
         void button_focus(int x, int y, int width, int height);

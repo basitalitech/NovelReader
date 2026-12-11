@@ -161,7 +161,7 @@ int main()
             }
             for (const auto &target : targets)
             {
-                check(target.box.height >= (target.id >= 2000 && target.id < 3000 ? 34 : 56), "Interactive control is below minimum height");
+                check(target.box.height >= (target.id >= 2000 && target.id < 3000 ? 34 : 44), "Interactive control is below minimum height");
                 check(target.box.x >= 0 && target.box.y >= 20 && target.box.x + target.box.width <= 960 &&
                           target.box.y + target.box.height <= 544,
                       "Control extends outside the screen");

@@ -693,7 +693,12 @@ namespace reader
                                                                 {
                                                                     result.library_grid_size = bounded(library_grid_size);
                                                                     if (input >> library_show_titles)
+                                                                    {
                                                                         result.library_show_titles = library_show_titles != 0;
+                                                                        int ui_theme = 0;
+                                                                        if (input >> ui_theme)
+                                                                            result.ui_theme = std::max(0, std::min(ui_theme_count - 1, ui_theme));
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -726,6 +731,7 @@ namespace reader
         result.paragraph_spacing = bounded(result.paragraph_spacing);
         result.library_view = std::max(0, std::min(1, result.library_view));
         result.library_grid_size = bounded(result.library_grid_size);
+        result.ui_theme = std::max(0, std::min(ui_theme_count - 1, result.ui_theme));
         return result;
     }
 
@@ -756,7 +762,8 @@ namespace reader
                << std::quoted(safe_shelf) << ' '
                << std::max(0, std::min(1, settings.library_view)) << ' '
                << bounded(settings.library_grid_size) << ' '
-               << (settings.library_show_titles ? 1 : 0) << '\n';
+               << (settings.library_show_titles ? 1 : 0) << ' '
+               << std::max(0, std::min(ui_theme_count - 1, settings.ui_theme)) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

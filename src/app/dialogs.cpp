@@ -127,9 +127,13 @@ namespace novelreader
         }
         else if (screen_ == Screen::Settings)
         {
-            const int last = std::min(reader::ui::settings_count, setting_first_ + reader::ui::settings_visible);
-            for (int i = setting_first_; i < last; ++i)
-                add(1000 + i, reader::ui::settings_row(i, setting_first_), {"Adjust"}, WidgetKind::Setting, i);
+            const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
+            const int last = std::min(static_cast<int>(items.size()), setting_first_ + reader::ui::settings_visible);
+            for (int slot = setting_first_; slot < last; ++slot)
+            {
+                const int id = items[static_cast<std::size_t>(slot)];
+                add(1000 + id, reader::ui::settings_row(slot, setting_first_), {"Adjust"}, WidgetKind::Setting, id);
+            }
         }
         else if (screen_ == Screen::About)
         {
@@ -307,7 +311,15 @@ namespace novelreader
         }
         if (screen_ == Screen::Settings && menu_.empty() && !feedback_active() && !online_busy_ && (pressed & SCE_CTRL_CROSS))
         {
-            return perform({"Apply", SCE_CTRL_CROSS, Command::ApplySettings});
+            if (setting_row_ == 14 || setting_row_ == 17)
+            {
+                if (setting_row_ == 14)
+                    settings_.auto_scan_books = !settings_.auto_scan_books;
+                else
+                    settings_.library_show_titles = !settings_.library_show_titles;
+                commit_settings_live(false);
+            }
+            return true;
         }
         if (pressed & SCE_CTRL_CIRCLE)
         {
@@ -388,7 +400,10 @@ namespace novelreader
                 adjust_setting(current->index, pressed & SCE_CTRL_LEFT ? -1 : 1);
             else
             {
-                setting_row_ = std::max(0, std::min(reader::ui::settings_count - 1, current->index + (pressed & SCE_CTRL_UP ? -1 : 1)));
+                const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
+                const int slot = reader::ui::settings_slot_in_tab(current->index);
+                const int next_slot = std::max(0, std::min(static_cast<int>(items.size()) - 1, slot + (pressed & SCE_CTRL_UP ? -1 : 1)));
+                setting_row_ = items[static_cast<std::size_t>(next_slot)];
                 ensure_setting_visible();
                 focus_memory_[focus_key()] = 1000 + setting_row_;
             }
@@ -452,7 +467,8 @@ namespace novelreader
     {
         if (!menu_.empty())
             return; // Popup rows already draw the selected state.
-        const auto found = focus_memory_.find(focus_key());
+        const int key = focus_key();
+        const auto found = focus_memory_.find(key);
         if (found == focus_memory_.end())
             return;
         for (const auto &control : widgets())
@@ -461,10 +477,54 @@ namespace novelreader
                 if (screen_ == Screen::Library && !importing_ && control.kind == WidgetKind::Item)
                     return; // The grid draws its focus within the scrolling clip.
                 const auto &b = control.target.box;
-                if (b.y >= reader::ui::toolbar_top)
-                    reader::visual::button_focus(b.x, reader::visual::hint_bar_top + 5, b.width, 38);
+                const float tx = static_cast<float>(b.x);
+                const float ty = static_cast<float>(b.y >= reader::ui::toolbar_top ? reader::visual::hint_bar_top + 5 : b.y);
+                const float tw = static_cast<float>(b.width);
+                const float th = static_cast<float>(b.y >= reader::ui::toolbar_top ? 38 : b.height);
+                const auto now = sceKernelGetProcessTimeWide();
+                if (focus_anim_key_ != key || focus_w_ <= 0.f)
+                {
+                    focus_anim_key_ = key;
+                    focus_anim_id_ = control.target.id;
+                    focus_x_ = focus_from_x_ = focus_to_x_ = tx;
+                    focus_y_ = focus_from_y_ = focus_to_y_ = ty;
+                    focus_w_ = focus_from_w_ = focus_to_w_ = tw;
+                    focus_h_ = focus_from_h_ = focus_to_h_ = th;
+                    focus_anim_until_ = 0;
+                }
+                else if (focus_anim_id_ != control.target.id ||
+                         std::abs(focus_to_x_ - tx) > 0.5f || std::abs(focus_to_y_ - ty) > 0.5f ||
+                         std::abs(focus_to_w_ - tw) > 0.5f || std::abs(focus_to_h_ - th) > 0.5f)
+                {
+                    focus_anim_id_ = control.target.id;
+                    focus_from_x_ = focus_x_;
+                    focus_from_y_ = focus_y_;
+                    focus_from_w_ = focus_w_;
+                    focus_from_h_ = focus_h_;
+                    focus_to_x_ = tx;
+                    focus_to_y_ = ty;
+                    focus_to_w_ = tw;
+                    focus_to_h_ = th;
+                    focus_anim_until_ = now + focus_anim_duration;
+                }
+                if (focus_anim_until_ > now)
+                {
+                    const float rem = static_cast<float>(focus_anim_until_ - now) / static_cast<float>(focus_anim_duration);
+                    const float p = 1.f - rem * rem * rem; // Ease-out cubic
+                    focus_x_ = focus_from_x_ + (focus_to_x_ - focus_from_x_) * p;
+                    focus_y_ = focus_from_y_ + (focus_to_y_ - focus_from_y_) * p;
+                    focus_w_ = focus_from_w_ + (focus_to_w_ - focus_from_w_) * p;
+                    focus_h_ = focus_from_h_ + (focus_to_h_ - focus_from_h_) * p;
+                }
                 else
-                    reader::visual::button_focus(b.x, b.y, b.width, b.height);
+                {
+                    focus_x_ = tx;
+                    focus_y_ = ty;
+                    focus_w_ = tw;
+                    focus_h_ = th;
+                }
+                const float ring_radius = (screen_ == Screen::Library && !importing_ && control.target.id == 200) ? 22.f : 10.f;
+                reader::visual::focus_ring(focus_x_, focus_y_, focus_w_, focus_h_, ring_radius, 1.f);
             }
     }
     void App::notify(const std::string &value)
@@ -765,7 +825,7 @@ namespace novelreader
                     options};
         }
         if (screen_ == Screen::Settings)
-            return {{"Apply", SCE_CTRL_CROSS, Command::ApplySettings}, {"Cancel", SCE_CTRL_CIRCLE, Command::CancelSettings}, {"Reset", SCE_CTRL_SELECT, Command::ResetSettings}, options};
+            return {{"Back", SCE_CTRL_CIRCLE, Command::CancelSettings}, {"Category", SCE_CTRL_TRIANGLE, Command::SettingsNextTab}, {"Reset", SCE_CTRL_SELECT, Command::ResetSettings}, options};
         if (screen_ == Screen::Contents && !publication_.contents.empty())
             return {{"Open", SCE_CTRL_CROSS}, {"Back", SCE_CTRL_CIRCLE}, {contents_sections_ ? "Chapters" : "Sections", SCE_CTRL_SQUARE, Command::ToggleSections}, options};
         if (paged_screen())
@@ -893,6 +953,9 @@ namespace novelreader
     void App::draw_menu() const
     {
         using namespace reader::visual;
+        const auto &t = active_theme();
+        const int scrim_top = has_sidebar() ? 0 : 44;
+        vita2d_draw_rectangle(0, scrim_top, 960, hint_bar_top - scrim_top, 0x58000000u);
         const auto layout = menu_layout();
         const auto &box = layout.box;
         popup(box);
@@ -900,33 +963,32 @@ namespace novelreader
         if (submenu)
         {
             const auto back = layout.back();
-            const int cx = back.x + 16, cy = back.y + 16;
-            vita2d_draw_line(cx + 7, cy, cx - 7, cy, accent);
-            vita2d_draw_line(cx - 7, cy, cx - 1, cy - 6, accent);
-            vita2d_draw_line(cx - 7, cy, cx - 1, cy + 6, accent);
+            icon(Icon::ChevronLeft, back.x + 16, back.y + 16, t.accent, 0.9f);
         }
-        const int title_left = submenu ? 44 : 14;
-        text(box.x + title_left, box.y + 25, reader::visual::text, 0.82f, menu_title_, box.width - title_left - 14, reader::FontRole::Heading);
+        const int title_left = submenu ? 40 : 14;
+        text(box.x + title_left, box.y + 25, t.text, 0.82f, menu_title_, box.width - title_left - 14, reader::FontRole::Heading);
+        vita2d_draw_rectangle(box.x + 12, box.y + 33, box.width - 24, 1, mix(t.surface, t.border, 0.55f));
         for (int i = layout.first; i < layout.first + layout.visible && i < static_cast<int>(menu_.size()); ++i)
         {
             const auto row = layout.row(i);
             const auto &action = menu_[i];
             const bool selected = i == static_cast<int>(menu_selected_);
             if (selected)
-                reader::visual::button(row.x, row.y, row.width, row.height, ButtonState::Focused);
+                card(row.x, row.y, row.width, row.height, CardStyle::Accent, true, 8);
             bool active = menu_option_active(action.command);
             if (action.command == Command::SelectShelf)
                 active = action.index == 0 ? active_shelf_.empty()
                                            : (action.index - 1 < shelves_.shelves.size() && shelves_.shelves[action.index - 1] == active_shelf_);
             else if (action.command == Command::ToggleBookShelf && action.index < shelves_.shelves.size())
                 active = reader::book_in_shelf(shelves_, shelf_book_target_, shelves_.shelves[action.index]);
-            const auto tint = action.enabled ? reader::visual::text : muted;
+            const auto tint = action.enabled ? t.text : t.muted;
             if (active)
-                icon(Icon::Check, row.x + 16, row.y + 17, accent, 0.55f);
+                icon(Icon::Check, row.x + 16, row.y + 17, t.accent, 0.60f);
             const bool child = menu_opens_submenu(action.command);
             if (child)
-                icon(Icon::Chevron, row.x + row.width - 16, row.y + 17, action.enabled ? accent : muted, 0.8f);
-            text(row.x + 32, row.y + 23, tint, 0.78f, action.label, row.width - (child ? 64 : 42));
+                icon(Icon::Chevron, row.x + row.width - 16, row.y + 17, action.enabled ? t.accent : t.muted, 0.8f);
+            text(row.x + 32, row.y + 23, tint, 0.78f, action.label, row.width - (child ? 64 : 42),
+                 selected ? reader::FontRole::Heading : reader::FontRole::Interface);
         }
     }
     bool App::menu_opens_submenu(Command command)
@@ -979,12 +1041,25 @@ namespace novelreader
     }
     void App::draw_feedback() const
     {
+        using namespace reader::visual;
+        const auto &t = active_theme();
         if (message_.empty())
             return;
         if (message_ == notice_)
         {
-            panel(24, 44, 912, 36);
-            text(40, 70, palette().text, 0.80f, message_, 880);
+            const auto now = sceKernelGetProcessTimeWide();
+            float opacity = 1.0f;
+            if (notice_until_ > now && (notice_until_ - now) < 300000)
+                opacity = static_cast<float>(notice_until_ - now) / 300000.f;
+            const std::string clipped = fit(message_, 0.76f, 576, reader::FontRole::Interface);
+            const int tw = fonts_.width(reader::FontRole::Interface, 20, clipped);
+            const auto tbox = reader::ui::toast_rect(tw);
+            toast_box(tbox.x, tbox.y, tbox.width, tbox.height, opacity);
+            const unsigned text_alpha = static_cast<unsigned>(255 * std::max(0.f, std::min(1.f, opacity)));
+            const unsigned tint = (t.text & 0x00ffffffu) | (text_alpha << 24);
+            const unsigned icon_tint = (t.accent & 0x00ffffffu) | (text_alpha << 24);
+            icon(Icon::Info, tbox.x + 28, tbox.y + tbox.height / 2, icon_tint, 0.66f);
+            fonts_.draw(reader::FontRole::Interface, 20, tbox.x + 44, tbox.y + 26, tint, clipped);
             return;
         }
         const auto rows = feedback_rows();
@@ -999,10 +1074,10 @@ namespace novelreader
         reader::visual::popup(box);
         const auto first = online_busy_ ? 0 : feedback_page_ * 6;
         for (std::size_t i = 0; i < count && first + i < rows.size(); ++i)
-            text(box.x + 24, box.y + 36 + i * 28, palette().text, 0.92f, rows[first + i].text, box.width - 48);
+            text(box.x + 24, box.y + 36 + i * 28, t.text, 0.92f, rows[first + i].text, box.width - 48);
         if (!online_busy_ && feedback_pages() > 1)
         {
-            text(box.x + 24, box.y + 203, palette().muted, 0.65f,
+            text(box.x + 24, box.y + 203, t.muted, 0.65f,
                  "Page " + std::to_string(feedback_page_ + 1) + " / " + std::to_string(feedback_pages()), box.width - 48);
             button(feedback_page_action(0), {"Previous", 0, Command::FeedbackPrevious, feedback_page_ > 0});
             button(feedback_page_action(1), {"Next", 0, Command::FeedbackNext, feedback_page_ + 1 < feedback_pages()});
@@ -1015,10 +1090,19 @@ namespace novelreader
             button(feedback_action(false), {"Dismiss"});
         if (online_busy_)
         {
-            reader::visual::progress(box.x + 24, bottom - 120, box.width - 48, download_total_ ? float(download_completed_) / download_total_ : 0, 6);
-            text(box.x + 24, bottom - 92, palette().muted, 0.8f, download_total_ ? std::to_string(download_completed_) + " / " + std::to_string(download_total_) + " completed" : removal_busy_ ? "Deleting saved data..."
-                                                                                                                                                                                                : "Connecting...",
-                 box.width - 48);
+            if (download_total_ > 0)
+            {
+                progress(box.x + 24, bottom - 120, box.width - 48, float(download_completed_) / download_total_, 6);
+                text(box.x + 24, bottom - 92, t.muted, 0.8f,
+                     std::to_string(download_completed_) + " / " + std::to_string(download_total_) + " completed", box.width - 48);
+            }
+            else
+            {
+                const float phase = static_cast<float>((sceKernelGetProcessTimeWide() / 16000) % 60) / 60.f;
+                spinner(box.x + 42, bottom - 104, 13, phase, t.accent);
+                text(box.x + 68, bottom - 97, t.muted, 0.82f,
+                     removal_busy_ ? "Deleting saved data..." : "Connecting...", box.width - 92);
+            }
             if (!removal_busy_)
                 button(feedback_action(false), {"Cancel",
                                                 (retry_request_.action == reader::online::Action::CheckUpdates ||

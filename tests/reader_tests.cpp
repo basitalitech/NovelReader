@@ -538,6 +538,33 @@ int main()
                 check(qb.valid && qb.entry == 1 && qb.index == 0,
                       "latest_bookmark did not select most recently read bookmarked entry");
             }
+            {
+                  // v0.9.6: UiTheme persistence & backward compatibility with v0.9.5 NRS4 files.
+                  {
+                        std::ofstream legacy_v095(settings_path);
+                        legacy_v095 << "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"\" 1 2 0\n";
+                  }
+                  const auto loaded_v095 = reader::load_settings(settings_path);
+                  check(loaded_v095.library_view == 1 && loaded_v095.library_grid_size == 2 && !loaded_v095.library_show_titles &&
+                            loaded_v095.ui_theme == static_cast<int>(reader::UiTheme::MidnightViolet),
+                        "Legacy v0.9.5 NRS4 should default ui_theme to MidnightViolet");
+
+                  for (int theme = 0; theme < reader::ui_theme_count; ++theme)
+                  {
+                        reader::Settings s;
+                        s.ui_theme = theme;
+                        check(reader::save_settings(settings_path, s), "Failed saving ui_theme setting");
+                        const auto reloaded = reader::load_settings(settings_path);
+                        check(reloaded.ui_theme == theme, "ui_theme did not round-trip");
+                  }
+                  {
+                        reader::Settings clamped;
+                        clamped.ui_theme = 99;
+                        check(reader::save_settings(settings_path, clamped), "Failed saving out-of-range ui_theme");
+                        const auto reloaded = reader::load_settings(settings_path);
+                        check(reloaded.ui_theme == reader::ui_theme_count - 1, "Out-of-range ui_theme did not clamp");
+                  }
+            }
             std::cout << "Reader tests passed\n";
       }
       catch (const std::exception &error)

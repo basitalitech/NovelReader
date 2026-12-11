@@ -150,6 +150,14 @@ namespace reader
         Normal = 1,  // 4 columns (default)
         Compact = 2  // 5 columns
     };
+    enum class UiTheme
+    {
+        MidnightViolet = 0, // Elevated signature moonlit violet (default)
+        TrueOled = 1,       // Pure #000000 OLED black with crisp borders
+        SlateIndigo = 2,    // Cool midnight slate-navy with sky-indigo accent
+        WarmSepia = 3       // Cozy dark espresso-umber with warm amber accent
+    };
+    constexpr int ui_theme_count = 4;
     constexpr int page_theme_count = 5;
     constexpr int night_dimmer_max = 5;      // 0 = Off, 1..5 = 15%..75% darkness.
     constexpr int blue_light_warmth_max = 3; // 0 = Off, 1 = Warm, 2 = Amber, 3 = Deep.
@@ -184,6 +192,7 @@ namespace reader
         int library_view = static_cast<int>(LibraryViewMode::Grid);
         int library_grid_size = static_cast<int>(LibraryGridSize::Normal);
         bool library_show_titles = true;
+        int ui_theme = static_cast<int>(UiTheme::MidnightViolet);
     };
 
     struct BookmarkPosition

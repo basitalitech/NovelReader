@@ -639,7 +639,10 @@ namespace novelreader
             list_row(y, label, sub, i == online_selected_, reading);
         }
         if (!size)
-            text(40, 188, palette().text, 1.0f, "No results. Try Search or another source.", 800);
+        {
+            reader::visual::card(160, 206, 640, 140, reader::visual::CardStyle::Recessed, false, 12);
+            text(200, 282, palette().muted, 0.94f, "No results. Try Search or another source.", 560);
+        }
         draw_pager(online_selected_, size);
     }
 } // namespace novelreader
