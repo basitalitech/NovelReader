@@ -192,9 +192,9 @@ else()
         FILE sce_sys/livearea/contents/bg0.png sce_sys/livearea/contents/bg0.png
         FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
         FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
-        FILE assets/fonts/SourceSans3-Regular.ttf fonts/SourceSans3-Regular.ttf
-        FILE assets/fonts/SourceSans3-Semibold.ttf fonts/SourceSans3-Semibold.ttf
-        FILE assets/fonts/SourceSans3-LICENSE.md fonts/SourceSans3-LICENSE.md
+        FILE assets/fonts/Inter-Regular.ttf fonts/Inter-Regular.ttf
+        FILE assets/fonts/Inter-SemiBold.ttf fonts/Inter-SemiBold.ttf
+        FILE assets/fonts/Inter-OFL.txt fonts/Inter-OFL.txt
         FILE assets/fonts/Literata-Regular.ttf fonts/Literata-Regular.ttf
         FILE assets/fonts/Literata-Bold.ttf fonts/Literata-Bold.ttf
         FILE assets/fonts/Literata-Italic.ttf fonts/Literata-Italic.ttf

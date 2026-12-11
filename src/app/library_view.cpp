@@ -386,6 +386,12 @@ namespace novelreader
             commit_settings_live(false);
             return;
         }
+        if (row == 19)
+        {
+            settings_.status_bar_position = std::max(0, std::min(reader::status_bar_position_count - 1, settings_.status_bar_position + delta));
+            commit_settings_live(false);
+            return;
+        }
         int *value = row == 2 ? &settings_.spacing
                      : row == 3 ? &settings_.theme
                      : row == 4 ? &settings_.page_effect
@@ -1518,7 +1524,7 @@ namespace novelreader
         fonts_.draw(reader::FontRole::Heading, 18, 345, 42, t.muted, total_badge);
         // Filter / Shelf / Search pill chips row (y = 60..84)
         int chip_x = 220;
-        const int chip_limit = 776;
+        const int chip_limit = 752;
         const auto draw_chip = [&](const std::string &label, bool accented)
         {
             const int max_w = chip_limit - chip_x;
@@ -1802,8 +1808,6 @@ namespace novelreader
                     tx += tw + 6;
                 }
             }
-            else
-                text(728, 392, t.muted, 0.64f, "Square: assign shelves", 188);
             text(24, 476, t.muted, 0.64f, item.filename, 880);
         }
     }
@@ -1884,10 +1888,19 @@ namespace novelreader
         {
             text(px + 12, box.y + 62, t.muted, 0.70f, "Hidden on all screens", pw - 24);
         }
+        else if (settings_.status_bar_position == static_cast<int>(reader::StatusBarPosition::BottomSplit))
+        {
+            battery_icon(px + 10, box.y + 56, 84, false, t.muted);
+            const std::string pct = "42%";
+            const int pct_w = fonts_.width(reader::FontRole::Heading, 16, pct);
+            fonts_.draw(reader::FontRole::Heading, 16, px + (pw - pct_w) / 2, box.y + 62, t.accent, pct);
+            fonts_.draw(reader::FontRole::Interface, 16, px + pw - 48, box.y + 62, t.text, "12:30");
+        }
         else
         {
-            const std::string mode = settings_.status_bar == static_cast<int>(reader::StatusBarMode::Always) ? "Always" : "Standard";
-            text(px + 12, box.y + 62, t.accent, 0.68f, mode, 100, reader::FontRole::Heading);
+            const char *pos_short[] = {"Top-R", "Top-L", "Bot-L", "Bot-R", "Split"};
+            const int pos_idx = std::max(0, std::min(reader::status_bar_position_count - 1, settings_.status_bar_position));
+            text(px + 12, box.y + 62, t.accent, 0.68f, pos_short[pos_idx], 80, reader::FontRole::Heading);
             wifi_icon(px + pw - 96, box.y + 56, true, t.muted);
             battery_icon(px + pw - 70, box.y + 56, 84, false, t.muted);
             fonts_.draw(reader::FontRole::Interface, 16, px + pw - 42, box.y + 62, t.text, "12:30");
@@ -1957,6 +1970,7 @@ namespace novelreader
         const char *effects[] = {"Page Curl", "Slide and Fade", "None"};
         const char *margins[] = {"Narrow", "Normal", "Wide"};
         const char *status_bars[] = {"Standard", "Always", "Off"};
+        const char *status_positions[] = {"Top right", "Top left", "Bottom left", "Bottom right", "Bottom split"};
         const char *confirms[] = {"Auto", "Cross", "Circle"};
         const char *rear_touches[] = {"Off", "Page turns", "Reversed"};
         const char *dimmer_labels[] = {"Off", "15%", "30%", "45%", "60%", "75%"};
@@ -1971,11 +1985,11 @@ namespace novelreader
         const char *labels[] = {"Typeface", "Font size", "Line spacing", "Page theme", "Page effect", "Margins",
                                 "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
                                 "Text alignment", "Paragraph indent", "Paragraph spacing", "Auto-scan books",
-                                "Library view", "Library grid size", "Cover titles", "App theme"};
+                                "Library view", "Library grid size", "Cover titles", "App theme", "Status position"};
         const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                               "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                               "Change the page-turn animation.", "Adjust the space on either side of the page.",
-                              "Show clock, battery, and Wi-Fi status in the top bar.",
+                              "Show clock, battery, chapter progress, and Wi-Fi status.",
                               "Match Vita system confirm button or override (applies on save).",
                               "Tap left or right rear touchpad zones to turn pages.",
                               "Software screen dimmer for comfortable low-light reading.",
@@ -1987,7 +2001,8 @@ namespace novelreader
                               "Display your Library as a cover grid or a detailed list.",
                               "Choose 3, 4, or 5 columns per row in Library grid view.",
                               "Show or hide book titles and progress below cover artwork.",
-                              "Switch the app-wide interface color theme (preview updates live)."};
+                              "Switch the app-wide interface color theme (preview updates live).",
+                              "Place the Reader status bar in any corner or split across bottom."};
         const int tf_idx = typeface_index();
         const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
                                                      : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
@@ -2003,7 +2018,8 @@ namespace novelreader
                                       lib_view_labels[std::max(0, std::min(1, settings_.library_view))],
                                       lib_grid_labels[std::max(0, std::min(2, settings_.library_grid_size))],
                                       lib_titles_labels[settings_.library_show_titles ? 1 : 0],
-                                      ui_themes[std::max(0, std::min(reader::ui_theme_count - 1, settings_.ui_theme))]};
+                                      ui_themes[std::max(0, std::min(reader::ui_theme_count - 1, settings_.ui_theme))],
+                                      status_positions[std::max(0, std::min(reader::status_bar_position_count - 1, settings_.status_bar_position))]};
 
         card(220, 106, 408, 324, CardStyle::Standard, false, 8);
         const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
@@ -2015,10 +2031,7 @@ namespace novelreader
             const auto box = reader::ui::settings_row(slot, setting_first_);
             const bool focused = setting_row_ == i;
             if (focused)
-            {
                 rounded(box.x, box.y, box.width, box.height, t.surface_raised, 6);
-                rounded(box.x + 2, box.y + 10, 3, box.height - 20, t.accent, 1);
-            }
             if (slot + 1 < last)
                 divider(236, box.y + box.height + 1, 376, false, t.border);
             const auto tint = focused ? t.text : t.muted;
@@ -2064,9 +2077,11 @@ namespace novelreader
                                                 : i == 13  ? settings_.paragraph_spacing
                                                 : i == 15  ? std::max(0, std::min(1, settings_.library_view))
                                                 : i == 16  ? std::max(0, std::min(2, settings_.library_grid_size))
-                                                           : std::max(0, std::min(reader::ui_theme_count - 1, settings_.ui_theme));
+                                                : i == 18  ? std::max(0, std::min(reader::ui_theme_count - 1, settings_.ui_theme))
+                                                           : std::max(0, std::min(reader::status_bar_position_count - 1, settings_.status_bar_position));
                 const int max_value = i == 0 ? typeface_count() - 1 : i == 3 ? reader::page_theme_count - 1
                                                                   : i == 18  ? reader::ui_theme_count - 1
+                                                                  : i == 19  ? reader::status_bar_position_count - 1
                                                                   : i == 10  ? reader::blue_light_warmth_max
                                                                   : (i == 11 || i == 15) ? 1
                                                                                          : 2;

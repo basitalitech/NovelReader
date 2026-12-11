@@ -1066,8 +1066,8 @@ namespace novelreader
             const unsigned text_alpha = static_cast<unsigned>(255 * std::max(0.f, std::min(1.f, opacity)));
             const unsigned tint = (t.text & 0x00ffffffu) | (text_alpha << 24);
             const unsigned icon_tint = (t.accent & 0x00ffffffu) | (text_alpha << 24);
-            icon(Icon::Info, tbox.x + 29, tbox.y + tbox.height / 2, icon_tint, 0.90f);
-            fonts_.draw(reader::FontRole::Interface, 21, tbox.x + 46, tbox.y + 26, tint, clipped);
+            icon(Icon::Info, tbox.x + 22, tbox.y + tbox.height / 2, icon_tint, 0.90f);
+            fonts_.draw(reader::FontRole::Interface, 21, tbox.x + 40, tbox.y + 26, tint, clipped);
             return;
         }
         const auto rows = feedback_rows();

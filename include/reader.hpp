@@ -127,6 +127,15 @@ namespace reader
         Always = 1,   // Also shown as a subtle pill in immersive mode.
         Off = 2       // Hidden everywhere.
     };
+    enum class StatusBarPosition
+    {
+        TopRight = 0,
+        TopLeft = 1,
+        BottomLeft = 2,
+        BottomRight = 3,
+        BottomSplit = 4 // Bottom-left battery/Wi-Fi, bottom-center chapter %, bottom-right clock.
+    };
+    constexpr int status_bar_position_count = 5;
     enum class ConfirmButtonMode
     {
         Auto = 0,   // Follow SCE_SYSTEM_PARAM_ID_ENTER_BUTTON.
@@ -195,6 +204,7 @@ namespace reader
         int library_grid_size = static_cast<int>(LibraryGridSize::Normal);
         bool library_show_titles = true;
         int ui_theme = static_cast<int>(UiTheme::MidnightViolet);
+        int status_bar_position = static_cast<int>(StatusBarPosition::TopRight);
     };
 
     struct BookmarkPosition

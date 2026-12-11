@@ -697,7 +697,12 @@ namespace reader
                                                                         result.library_show_titles = library_show_titles != 0;
                                                                         int ui_theme = 0;
                                                                         if (input >> ui_theme)
+                                                                        {
                                                                             result.ui_theme = std::max(0, std::min(ui_theme_count - 1, ui_theme));
+                                                                            int status_pos = 0;
+                                                                            if (input >> status_pos)
+                                                                                result.status_bar_position = std::max(0, std::min(status_bar_position_count - 1, status_pos));
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -732,6 +737,7 @@ namespace reader
         result.library_view = std::max(0, std::min(1, result.library_view));
         result.library_grid_size = bounded(result.library_grid_size);
         result.ui_theme = std::max(0, std::min(ui_theme_count - 1, result.ui_theme));
+        result.status_bar_position = std::max(0, std::min(status_bar_position_count - 1, result.status_bar_position));
         return result;
     }
 
@@ -763,7 +769,8 @@ namespace reader
                << std::max(0, std::min(1, settings.library_view)) << ' '
                << bounded(settings.library_grid_size) << ' '
                << (settings.library_show_titles ? 1 : 0) << ' '
-               << std::max(0, std::min(ui_theme_count - 1, settings.ui_theme)) << '\n';
+               << std::max(0, std::min(ui_theme_count - 1, settings.ui_theme)) << ' '
+               << std::max(0, std::min(status_bar_position_count - 1, settings.status_bar_position)) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

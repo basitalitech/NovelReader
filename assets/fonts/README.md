@@ -9,11 +9,11 @@ notices are included in the Vita package. Checksums are recorded in
 
 | Family | Included faces | Upstream revision | License |
 | --- | --- | --- | --- |
-| Source Sans 3 | Regular, Semibold | [Adobe Source Sans](https://github.com/adobe-fonts/source-sans/tree/87b37a2daaed80fcb8e8ccb0085c4d72ddade12e/TTF) | [OFL](SourceSans3-LICENSE.md) |
+| Inter | Regular, SemiBold | [Inter v4.1](https://github.com/rsms/inter/releases/tag/v4.1) | [OFL](Inter-OFL.txt) |
 | Literata | Regular, Bold, Italic, BoldItalic | [Google Fonts Literata](https://github.com/googlefonts/literata/tree/0c2761b727a1b3a7cffd313c37f0f5163dfc7a63/fonts/ttf) | [OFL](Literata-OFL.txt) |
 | Atkinson Hyperlegible Next | Regular, Bold, Italic, BoldItalic | [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next/tree/7925f50f649b3813257faf2f4c0b381011f434f1/fonts/ttf) | [OFL](AtkinsonHyperlegibleNext-OFL.txt) |
 
-Source Sans 3 supplies interface text and headings. Reader Settings selects
+Inter supplies interface text and headings. Reader Settings selects
 Literata, Atkinson Hyperlegible Next, the Vita system font, or any custom
 `.ttf`/`.otf` family placed in `ux0:data/NovelReader/fonts/`. Saved reading-font
 identifiers remain 0 = Literata, 1 = Atkinson, 2 = system, 3 = custom (persisted

@@ -1645,21 +1645,21 @@ namespace novelreader
         const int bar_y = 434;
         const unsigned border_col = (reader::visual::mix(palette().panel, palette().muted, 0.28f) & 0x00ffffffu) | 0xd8000000u;
         const unsigned scrim = (palette().panel & 0x00ffffffu) | 0xd8000000u;
-        reader::visual::rounded(24, 424, 912, 62, border_col, 8);
-        reader::visual::rounded(25, 425, 910, 60, scrim, 7);
+        reader::visual::rounded(24, 424, 912, 62, border_col, 31);
+        reader::visual::rounded(25, 425, 910, 60, scrim, 30);
         if (visible_illustration() != reader::no_illustration)
-            text(48, 418, palette().muted, 0.6f, "Right stick up: inspect illustration", 864, reader::FontRole::Interface);
-        reader::visual::progress(40, bar_y, 880, std::max(0, percent) / 100.f, 4);
+            text(54, 418, palette().muted, 0.6f, "Right stick up: inspect illustration", 852, reader::FontRole::Interface);
+        reader::visual::progress(54, bar_y, 852, std::max(0, percent) / 100.f, 4);
         const auto speech_state = speech_.status().state;
         const std::string narration = speech_state == reader::speech::State::Speaking ? " · Speaking" : speech_state == reader::speech::State::Paused ? " · Paused"
                                                                                                                                                       : "";
-        text(40, 468, palette().text, 0.76f, "Chapter " + std::to_string(chapter_ + 1) + " / " + std::to_string(publication_.chapters.size()) + narration, 520, reader::FontRole::Interface);
+        text(54, 468, palette().text, 0.76f, "Chapter " + std::to_string(chapter_ + 1) + " / " + std::to_string(publication_.chapters.size()) + narration, 500, reader::FontRole::Interface);
         const auto page_num = current_page_index() + 1;
         const auto eta = reader::format_reading_time(current_reading_estimate(), true);
         const std::string right_status = (eta.empty() ? std::string() : eta + " · ") +
                                          std::to_string(page_num) + " / " + std::to_string(std::max<std::size_t>(1, pages_.size()));
         const auto width = fonts_.width(reader::FontRole::Interface, 20, right_status);
-        text(920 - width, 468, palette().text, 0.76f, right_status, 360, reader::FontRole::Interface);
+        text(906 - width, 468, palette().text, 0.76f, right_status, 340, reader::FontRole::Interface);
         if (progress_.has_bookmark)
         {
             const auto &at = reader::visual::active_theme();
@@ -1844,13 +1844,17 @@ namespace novelreader
                  reading || is_sel ? reader::FontRole::Heading : reader::FontRole::Interface);
             if (reading)
             {
-                pill(row.x + row.width - 106, center - 12, 78, 24, t.accent_soft, t.accent);
-                fonts_.draw(reader::FontRole::Heading, 17, row.x + row.width - 96, center + 6, t.text, "Reading");
+                const int rw = fonts_.width(reader::FontRole::Heading, 17, "Reading") + 24;
+                const int rx = row.x + row.width - 18 - rw;
+                pill(rx, center - 12, rw, 24, t.accent_soft, t.accent);
+                fonts_.draw(reader::FontRole::Heading, 17, rx + 12, center + 6, t.text, "Reading");
             }
             else if (read)
             {
-                pill(row.x + row.width - 86, center - 12, 60, 24, mix(t.surface, t.success, 0.22f), t.success);
-                fonts_.draw(reader::FontRole::Heading, 17, row.x + row.width - 75, center + 6, t.success, "Done");
+                const int dw = fonts_.width(reader::FontRole::Heading, 17, "Done") + 24;
+                const int dx = row.x + row.width - 18 - dw;
+                pill(dx, center - 12, dw, 24, mix(t.surface, t.success, 0.22f), t.success);
+                fonts_.draw(reader::FontRole::Heading, 17, dx + 12, center + 6, t.success, "Done");
             }
             else
             {
@@ -2300,7 +2304,7 @@ namespace novelreader
             }
             const unsigned tint = focused ? t.text : t.muted;
             icon(Icon::Sun, row.x + 22, row.y + 20, tint, 0.92f);
-            text(row.x + 42, row.y + 27, tint, 0.84f, "Night dimmer", 140, focused ? reader::FontRole::Heading : reader::FontRole::Interface);
+            text(row.x + 42, row.y + 27, tint, 0.84f, "Night dimmer", 158, focused ? reader::FontRole::Heading : reader::FontRole::Interface);
             const auto track = QuickHud::dimmer_track();
             const int step = std::max(0, std::min(reader::night_dimmer_max, settings_.night_dimmer));
             const float frac = static_cast<float>(step) / reader::night_dimmer_max;

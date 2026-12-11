@@ -390,8 +390,6 @@ namespace reader
                        alpha(t.border_bright, static_cast<unsigned>(235 * op)), alpha(t.border_bright, static_cast<unsigned>(235 * op)));
             mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f),
                        alpha(t.surface_raised, static_cast<unsigned>(250 * op)), alpha(t.surface_raised, static_cast<unsigned>(250 * op)));
-            mesh.shape(x + 12, y + 9, 4, height - 18, 2.f,
-                       alpha(t.accent, static_cast<unsigned>(255 * op)), alpha(t.accent, static_cast<unsigned>(255 * op)));
             mesh.draw();
         }
         void bookmark_ribbon(int x, int y, int width, int height, unsigned top_color, unsigned bottom_color)
@@ -537,8 +535,8 @@ namespace reader
         }
         int controller_icon_width(ControllerButton key)
         {
-            return key == ControllerButton::None ? 0 : key == ControllerButton::Start ? 58
-                                                   : key == ControllerButton::Select  ? 64
+            return key == ControllerButton::None ? 0 : key == ControllerButton::Start ? 70
+                                                   : key == ControllerButton::Select  ? 78
                                                                                       : 30;
         }
         void hint_bar()

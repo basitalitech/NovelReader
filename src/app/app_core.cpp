@@ -1224,8 +1224,8 @@ namespace novelreader
         const int sw = reader::ui::sidebar_width;
         vita2d_draw_rectangle(0, 0, sw, hint_bar_top, t.sidebar);
         divider(sw - 1, 0, hint_bar_top, true, t.border);
-        this->text(18, 45, t.text, 1.08f, "NovelReader", sw - 32, reader::FontRole::Heading);
-        divider(14, 60, sw - 28, false, t.border);
+        this->text(16, 45, t.text, 1.00f, "NovelReader", sw - 28, reader::FontRole::Heading);
+        divider(12, 60, sw - 24, false, t.border);
         const char *names[] = {"Home", "Library", "Bookmarks", "Settings", "About"};
         const Icon icons[] = {Icon::Home, Icon::Library, Icon::Bookmark, Icon::Settings, Icon::Info};
         for (int i = 0; i < reader::ui::sidebar_count; ++i)
@@ -1238,11 +1238,9 @@ namespace novelreader
                 rounded(box.x, box.y, box.width, box.height, t.accent_soft, 8);
             else if (focused)
                 rounded(box.x, box.y, box.width, box.height, t.surface_raised, 8);
-            if (active)
-                rounded(box.x + 2, box.y + 10, 3, box.height - 20, t.accent, 1);
             const unsigned item_tint = (active || focused) ? t.text : t.muted;
-            icon(icons[i], box.x + 24, box.y + box.height / 2, active ? t.accent : item_tint, 1.05f);
-            this->text(box.x + 48, box.y + box.height / 2 + 8, item_tint, 0.96f, names[i], box.width - 54,
+            icon(icons[i], box.x + 21, box.y + box.height / 2, active ? t.accent : item_tint, 1.05f);
+            this->text(box.x + 41, box.y + box.height / 2 + 8, item_tint, 0.90f, names[i], box.width - 45,
                        active ? reader::FontRole::Heading : reader::FontRole::Interface);
         }
         // Subtle L/R switch affordance near sidebar bottom.
@@ -1312,34 +1310,101 @@ namespace novelreader
     {
         if (settings_.status_bar == static_cast<int>(reader::StatusBarMode::Off))
             return;
-        const bool immersive_reader = screen_ == Screen::Reader && immersive_;
+        const bool in_reader = screen_ == Screen::Reader;
+        const bool immersive_reader = in_reader && immersive_;
         if (immersive_reader && settings_.status_bar != static_cast<int>(reader::StatusBarMode::Always))
             return;
         const std::string clock_text = format_clock();
         const bool show_battery = status_.battery_percent >= 0;
         const bool show_wifi = status_.wifi_state >= 0;
-        if (clock_text.empty() && !show_battery && !show_wifi)
+        const bool show_chapter_pct = in_reader && !lines_.empty();
+        std::string ch_pct_text;
+        if (show_chapter_pct)
+        {
+            const int ch_pct = std::max(0, reader::reading_percent(0, 1, lines_[top_].offset, book_.text.size(), visible_end() >= lines_.size()));
+            ch_pct_text = std::to_string(ch_pct) + "%";
+        }
+        if (clock_text.empty() && !show_battery && !show_wifi && !show_chapter_pct)
             return;
         const unsigned pixels = 19;
         const int clock_w = clock_text.empty() ? 0 : fonts_.width(reader::FontRole::Interface, pixels, clock_text);
         const std::string batt_text = show_battery ? std::to_string(status_.battery_percent) + "%" : std::string();
         const int batt_w = show_battery ? fonts_.width(reader::FontRole::Interface, pixels, batt_text) : 0;
-        int total_w = clock_w;
-        if (show_battery)
-            total_w += (total_w ? 10 : 0) + batt_w + 6 + 24;
-        if (show_wifi)
-            total_w += (total_w ? 10 : 0) + 18;
-        const auto strip = reader::ui::status_strip();
-        const int right = has_sidebar() ? 936 : strip.x + strip.width;
-        const int center_y = strip.y + strip.height / 2;
-        const int baseline = center_y + 6;
+        const int ch_w = show_chapter_pct ? fonts_.width(reader::FontRole::Heading, pixels, ch_pct_text) : 0;
+        const auto pos = static_cast<reader::StatusBarPosition>(
+            std::max(0, std::min(reader::status_bar_position_count - 1, settings_.status_bar_position)));
         const unsigned tone = immersive_reader ? palette().muted : reader::visual::active_theme().muted;
         const unsigned text_tone = immersive_reader ? palette().muted : reader::visual::active_theme().text;
+        const unsigned accent_tone = immersive_reader ? palette().accent : reader::visual::active_theme().accent;
+        const unsigned pill_fill = (palette().panel & 0x00ffffffu) | 0xb8000000u;
+
+        // Bottom-split mode in immersive Reader: Battery/Wi-Fi left, chapter % center, clock right.
+        if (immersive_reader && pos == reader::StatusBarPosition::BottomSplit)
+        {
+            const int bar_y = 510, bar_h = 26, center_y = bar_y + bar_h / 2, baseline = center_y + 6;
+            const int pad_x = 10;
+            // Left: Wi-Fi + Battery
+            int left_w = 0;
+            if (show_wifi)
+                left_w += 18;
+            if (show_battery)
+                left_w += (left_w ? 10 : 0) + 24 + 6 + batt_w;
+            if (left_w > 0)
+            {
+                const int lx = 20;
+                reader::visual::rounded(lx - pad_x, bar_y, left_w + pad_x * 2, bar_h, pill_fill, 13);
+                int cx = lx;
+                if (show_wifi)
+                {
+                    reader::visual::wifi_icon(cx, center_y, status_.wifi_state == 3, tone);
+                    cx += 18 + 10;
+                }
+                if (show_battery)
+                {
+                    reader::visual::battery_icon(cx, center_y, status_.battery_percent, status_.charging, tone);
+                    cx += 24 + 6;
+                    fonts_.draw(reader::FontRole::Interface, pixels, cx, baseline, tone, batt_text);
+                }
+            }
+            // Center: Chapter progress %
+            if (show_chapter_pct)
+            {
+                const int cx = 480 - ch_w / 2;
+                reader::visual::rounded(cx - pad_x, bar_y, ch_w + pad_x * 2, bar_h, pill_fill, 13);
+                fonts_.draw(reader::FontRole::Heading, pixels, cx, baseline, accent_tone, ch_pct_text);
+            }
+            // Right: Clock
+            if (!clock_text.empty())
+            {
+                const int rx = 940 - clock_w;
+                reader::visual::rounded(rx - pad_x, bar_y, clock_w + pad_x * 2, bar_h, pill_fill, 13);
+                fonts_.draw(reader::FontRole::Interface, pixels, rx, baseline, text_tone, clock_text);
+            }
+            return;
+        }
+
+        int total_w = clock_w;
+        if (show_chapter_pct)
+            total_w += (total_w ? 12 : 0) + ch_w;
+        if (show_battery)
+            total_w += (total_w ? 12 : 0) + batt_w + 6 + 24;
+        if (show_wifi)
+            total_w += (total_w ? 10 : 0) + 18;
+
+        const auto strip = reader::ui::status_strip();
+        const bool align_left = in_reader && (pos == reader::StatusBarPosition::TopLeft ||
+                                              (immersive_reader && pos == reader::StatusBarPosition::BottomLeft));
+        const bool align_bottom = immersive_reader && (pos == reader::StatusBarPosition::BottomLeft ||
+                                                       pos == reader::StatusBarPosition::BottomRight);
+        const int y = align_bottom ? 510 : (immersive_reader ? 4 : strip.y);
+        const int h = align_bottom ? 26 : strip.height;
+        const int right = align_left ? (20 + total_w) : (has_sidebar() ? 936 : strip.x + strip.width);
+        const int center_y = y + h / 2;
+        const int baseline = center_y + 6;
         if (immersive_reader)
         {
             const int pad_x = 10;
-            const unsigned pill = (palette().panel & 0x00ffffffu) | 0xb8000000u;
-            reader::visual::rounded(right - total_w - pad_x, strip.y, total_w + pad_x * 2, strip.height, pill, 10);
+            reader::visual::rounded(right - total_w - pad_x, y, total_w + pad_x * 2, h, pill_fill, h / 2);
         }
         int cursor = right;
         if (!clock_text.empty())
@@ -1347,10 +1412,17 @@ namespace novelreader
             cursor -= clock_w;
             fonts_.draw(reader::FontRole::Interface, pixels, cursor, baseline, text_tone, clock_text);
         }
-        if (show_battery)
+        if (show_chapter_pct)
         {
             if (!clock_text.empty())
-                cursor -= 10;
+                cursor -= 12;
+            cursor -= ch_w;
+            fonts_.draw(reader::FontRole::Heading, pixels, cursor, baseline, accent_tone, ch_pct_text);
+        }
+        if (show_battery)
+        {
+            if (!clock_text.empty() || show_chapter_pct)
+                cursor -= 12;
             cursor -= batt_w;
             fonts_.draw(reader::FontRole::Interface, pixels, cursor, baseline, tone, batt_text);
             cursor -= 6 + 24;
@@ -1358,7 +1430,7 @@ namespace novelreader
         }
         if (show_wifi)
         {
-            if (!clock_text.empty() || show_battery)
+            if (!clock_text.empty() || show_chapter_pct || show_battery)
                 cursor -= 10;
             cursor -= 18;
             reader::visual::wifi_icon(cursor, center_y, status_.wifi_state == 3, tone);
@@ -1373,10 +1445,13 @@ namespace novelreader
         vita2d_draw_rectangle(0, 0, 960, 44, t.sidebar);
         if (screen_ == Screen::Reader)
         {
-            this->text(16, 30, t.muted, 0.88f, "NovelReader", 190, reader::FontRole::Heading);
-            const auto title = fit(publication_.title, 0.96f, 520, reader::FontRole::Interface);
+            const bool status_top_left = settings_.status_bar != static_cast<int>(reader::StatusBarMode::Off) &&
+                                         settings_.status_bar_position == static_cast<int>(reader::StatusBarPosition::TopLeft);
+            if (!status_top_left)
+                this->text(16, 30, t.muted, 0.88f, "NovelReader", 190, reader::FontRole::Heading);
+            const auto title = fit(publication_.title, 0.96f, 480, reader::FontRole::Interface);
             const int width = fonts_.width(reader::FontRole::Interface, 25, title);
-            this->text(480 - width / 2, 30, t.text, 0.96f, title, 520, reader::FontRole::Interface);
+            this->text(480 - width / 2, 30, t.text, 0.96f, title, 480, reader::FontRole::Interface);
         }
         else
         {
@@ -1457,8 +1532,7 @@ namespace novelreader
         };
         metric_cell(sbox.x + 16, sbox.y + 79, "Today", reader::format_duration(stats_.today_seconds), t.accent);
         metric_cell(mid_x + 12, sbox.y + 79, "Total", reader::format_duration(stats_.total_seconds), t.text);
-        metric_cell(sbox.x + 16, mid_y + 32, "Active / Done",
-                    std::to_string(hs.books_reading) + " / " + std::to_string(hs.books_finished), t.text);
+        metric_cell(sbox.x + 16, mid_y + 32, "Finished", std::to_string(hs.books_finished), t.text);
         metric_cell(mid_x + 12, mid_y + 32, stats_.pages_turned > 0 ? "Pages" : "Chapters",
                     std::to_string(stats_.pages_turned > 0 ? stats_.pages_turned : hs.chapters_completed), t.text);
 
@@ -1489,8 +1563,8 @@ namespace novelreader
             fonts_.draw(reader::FontRole::Interface, 21, 220 + (472 - w) / 2, 406, t.muted, empty_msg);
         }
 
-        // Bottom-right: Flat Quick Bookmark card
-        this->text(708, 312, t.text, 0.88f, "Quick Bookmark", 228, reader::FontRole::Heading);
+        // Bottom-right: Flat Last Bookmark card
+        this->text(708, 312, t.text, 0.88f, "Last Bookmark", 228, reader::FontRole::Heading);
         const auto qbox = reader::ui::home_bookmark_card();
         card(qbox.x, qbox.y, qbox.width, qbox.height, CardStyle::Standard, false, 8);
         const auto qb = reader::ui::latest_bookmark(entries_);
@@ -1499,7 +1573,7 @@ namespace novelreader
             const auto &item = entries_[qb.entry];
             const auto mark = item.progress.bookmark_at(qb.index);
             icon(Icon::BookmarkFilled, qbox.x + 22, qbox.y + 24, t.accent, 0.95f);
-            this->text(qbox.x + 38, qbox.y + 31, t.text, 0.84f, "Resume Passage", qbox.width - 50, reader::FontRole::Heading);
+            this->text(qbox.x + 38, qbox.y + 31, t.text, 0.84f, "Go to Passage", qbox.width - 50, reader::FontRole::Heading);
             std::string quote = item.title;
             const auto key = bookmark_key(item, mark);
             for (const auto &preview : bookmark_previews_)
@@ -2109,7 +2183,7 @@ namespace novelreader
             retry_available_ = false;
             message_ = "Credits\nNovelReader by basitalitech.\n"
                        "Platform: VitaSDK and vita2d; font rendering: FreeType and the Vita system font.\n"
-                       "Interface: Source Sans 3 by Adobe. Reading: Literata and Atkinson Hyperlegible Next project authors.\n"
+                       "Interface: Inter by Rasmus Andersson. Reading: Literata and Atkinson Hyperlegible Next project authors.\n"
                        "EPUB: TinyXML-2 10.0.0, minizip from zlib 1.3.1, and zlib. Images: libpng, libjpeg-turbo and JPEG.\n"
                        "Online: Lua 5.4.8, curl 8.17.0, Mbed TLS 3.6.5 and Mozilla CA certificates.\n"
                        "Offline narration: Flite 2.2 by Carnegie Mellon University and contributors, with the CMU SLT English voice.\n"
@@ -2118,7 +2192,7 @@ namespace novelreader
         case Command::License:
             retry_available_ = false;
             message_ = "Licenses and notices\nThird-party licenses apply to their respective components. Books and artwork retain their original copyrights.\n"
-                       "Fonts: Source Sans 3, Literata and Atkinson Hyperlegible Next use SIL Open Font License 1.1. Full notices are in app0:/fonts/.\n"
+                       "Fonts: Inter, Literata and Atkinson Hyperlegible Next use SIL Open Font License 1.1. Full notices are in app0:/fonts/.\n"
                        "TinyXML-2: zlib license. minizip and zlib: zlib-style permissive licenses. Lua: MIT license. curl: curl permission notice.\n"
                        "Mbed TLS: distributed using its Apache License 2.0 option. Mozilla CA bundle: provenance and license link are in app0:/cacert.pem.\n"
                        "Flite and CMU SLT: Carnegie Mellon University and contributor permissive licenses, with additional notices in Flite COPYING and ACKNOWLEDGEMENTS.\n"

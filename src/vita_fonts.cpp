@@ -109,7 +109,7 @@ namespace reader
     struct VitaFonts::Impl
     {
         // Face slots:
-        // 0: SourceSans3-Regular (UI), 1: SourceSans3-Semibold (Heading)
+        // 0: Inter-Regular (UI), 1: Inter-SemiBold (Heading)
         // 2..5: Literata (Regular, Italic, Bold, BoldItalic)
         // 6..9: Atkinson (Regular, Italic, Bold, BoldItalic)
         // 10..13: Active Custom font (Regular, Italic, Bold, BoldItalic)
@@ -329,8 +329,8 @@ namespace reader
         static const std::array<Spec, face_count> &default_specs()
         {
             static const std::array<Spec, face_count> specs = {{
-                {"app0:/fonts/SourceSans3-Regular.ttf", nullptr, false},
-                {"app0:/fonts/SourceSans3-Semibold.ttf", nullptr, false},
+                {"app0:/fonts/Inter-Regular.ttf", nullptr, false},
+                {"app0:/fonts/Inter-SemiBold.ttf", nullptr, false},
                 {"app0:/fonts/Literata-Regular.ttf", nullptr, false},
                 {"app0:/fonts/Literata-Italic.ttf", nullptr, true},
                 {"app0:/fonts/Literata-Bold.ttf", nullptr, true},

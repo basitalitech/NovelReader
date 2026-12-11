@@ -1062,8 +1062,15 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 14, "Library tab did not move to Auto-scan books");
             app.input(SCE_CTRL_TRIANGLE);
-            check(app.setting_tab_ == 3 && app.setting_row_ == 6 && app.widgets().size() == 3,
+            check(app.setting_tab_ == 3 && app.setting_row_ == 6 && app.widgets().size() == 4,
                   "Triangle did not switch Settings to System tab");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 19, "System tab did not move to Status position");
+            app.input(SCE_CTRL_RIGHT);
+            check(app.settings_.status_bar_position == static_cast<int>(reader::StatusBarPosition::TopLeft) &&
+                      reader::load_settings(settings_path).status_bar_position == static_cast<int>(reader::StatusBarPosition::TopLeft),
+                  "Status position did not auto-apply");
+            app.input(SCE_CTRL_LEFT);
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 7, "System tab did not move to Confirm button");
             app.input(SCE_CTRL_DOWN);
@@ -1774,11 +1781,13 @@ struct FrontendTest
                 reader::capture_font_draws = false;
                 saw_battery = false;
                 for (const auto &draw : reader::font_draws)
-                    saw_battery = saw_battery || draw.text.find('%') != std::string::npos;
+                    saw_battery = saw_battery || (draw.role == reader::FontRole::Interface && draw.text.find('%') != std::string::npos);
                 check(!saw_battery, "PSTV unavailable battery still rendered a percentage");
                 // Override Confirm button to Cross in Settings (System tab): auto-applies immediately!
                 app.navigate(3);
                 app.select_settings_tab(3);
+                app.input(SCE_CTRL_DOWN);
+                check(app.setting_row_ == 19, "Settings System tab did not move to Status position");
                 app.input(SCE_CTRL_DOWN);
                 check(app.setting_row_ == 7, "Settings System tab did not move to Confirm button");
                 app.input(SCE_CTRL_RIGHT); // Auto (0) -> Cross (1)

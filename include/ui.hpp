@@ -33,10 +33,10 @@ namespace reader
         inline Rect home_shelf_item(int index) { return {220 + index * 160, 322, 152, 156}; }
         inline Rect home_bookmark_card() { return {708, 322, 228, 156}; }
         constexpr int grid_columns = 4, grid_page_size = 4, contents_page_size = 5;
-        inline Rect sidebar_item(int index) { return {12, 74 + index * 58, 172, 50}; }
+        inline Rect sidebar_item(int index) { return {8, 74 + index * 58, 180, 50}; }
         inline Rect library_action(int index)
         {
-            return index == 0 ? Rect{784, 42, 152, 44} : Rect{0, 0, 0, 0};
+            return index == 0 ? Rect{764, 42, 172, 44} : Rect{0, 0, 0, 0};
         }
         inline Rect status_strip() { return {748, 8, 196, 28}; }
         inline Rect reader_progress_strip() { return {32, 418, 896, 62}; }
@@ -46,8 +46,8 @@ namespace reader
             static constexpr int action_count = 3; // 0: TTS, 1: Immersive, 2: Settings
             static Rect box() { return {48, 248, 864, 236}; }
             static Rect row(int index) { return {64, 294 + index * 44, 832, 40}; }
-            static Rect scrub_track() { return {180, 304, 588, 22}; }
-            static Rect dimmer_track() { return {236, 348, 532, 22}; }
+            static Rect scrub_track() { return {204, 304, 560, 22}; }
+            static Rect dimmer_track() { return {268, 348, 496, 22}; }
             static Rect warmth_selector() { return {584, 386, 296, 34}; }
             static Rect action_pill(int index) { return {68 + index * 278, 430, 266, 38}; }
         };
@@ -241,7 +241,7 @@ namespace reader
             System = 3
         };
         constexpr int settings_tab_count = 4;
-        constexpr int settings_count = 19; // 0..17 legacy + 18 App theme
+        constexpr int settings_count = 20; // 0..17 legacy + 18 App theme + 19 Status bar position
         constexpr int settings_visible = 5;
         constexpr int settings_pitch = 62;
         inline Rect settings_tab_rect(int tab) { return {224 + tab * 100, 65, 96, 30}; }
@@ -256,7 +256,7 @@ namespace reader
             case SettingsTab::Library:
                 return {15, 16, 17, 14};
             case SettingsTab::System:
-                return {6, 7, 8};
+                return {6, 19, 7, 8};
             }
             return {0, 1, 2, 5, 11, 12, 13};
         }
