@@ -44,7 +44,8 @@ namespace reader
             AlignJustify,
             Indent,
             Tag,
-            Upload
+            Upload,
+            List
         };
         unsigned mix(unsigned a, unsigned b, float amount);
         void gradient(int x, int y, int width, int height, unsigned top, unsigned bottom);

@@ -68,7 +68,172 @@ namespace reader
         {
             return {232 + index % grid_columns * 180, grid_top + index / grid_columns * grid_pitch - scroll, 164, grid_height};
         }
-        constexpr int settings_count = 15;
+        struct LibraryLayout
+        {
+            bool list = false;
+            int columns = grid_columns;
+            int item_width = 164;
+            int item_height = grid_height;
+            int cover_height = grid_cover_height;
+            int step_x = 180;
+            int pitch_y = grid_pitch;
+            bool show_titles = true;
+            int title_pixels = 22;
+            int title_offset_y = 232;
+            int title_line_pitch = 24;
+            int meta_offset_y = 288;
+            float meta_scale = 0.80f;
+
+            Rect item_rect(int index, int scroll = 0) const
+            {
+                return {232 + (index % columns) * step_x,
+                        grid_top + (index / columns) * pitch_y - scroll,
+                        item_width, item_height};
+            }
+            int content_height(std::size_t count) const
+            {
+                if (!count)
+                    return 0;
+                const auto rows = (count + static_cast<std::size_t>(columns) - 1) / static_cast<std::size_t>(columns);
+                return static_cast<int>(rows - 1) * pitch_y + item_height;
+            }
+            int max_scroll(std::size_t count, int viewport = grid_bottom - grid_top) const
+            {
+                return std::max(0, content_height(count) - viewport);
+            }
+            std::size_t first_visible(int scroll) const
+            {
+                const int clamped = std::max(0, scroll);
+                const int row = (clamped + pitch_y - item_height) / pitch_y;
+                return static_cast<std::size_t>(std::max(0, row)) * static_cast<std::size_t>(columns);
+            }
+            std::size_t end_visible(std::size_t count, int scroll, int viewport = grid_bottom - grid_top) const
+            {
+                const int clamped = std::max(0, scroll);
+                const int rows = (clamped + viewport + pitch_y - 1) / pitch_y;
+                return std::min(count, static_cast<std::size_t>(std::max(0, rows)) * static_cast<std::size_t>(columns));
+            }
+        };
+        inline LibraryLayout library_layout(LibraryViewMode view, LibraryGridSize grid_size, bool show_titles)
+        {
+            LibraryLayout layout;
+            if (view == LibraryViewMode::List)
+            {
+                layout.list = true;
+                layout.columns = 1;
+                layout.item_width = 704;
+                layout.item_height = 84;
+                layout.cover_height = 70;
+                layout.step_x = 704;
+                layout.pitch_y = 96;
+                layout.show_titles = true;
+                return layout;
+            }
+            layout.show_titles = show_titles;
+            if (grid_size == LibraryGridSize::Large)
+            {
+                layout.columns = 3;
+                layout.item_width = 224;
+                layout.step_x = 240;
+                if (show_titles)
+                {
+                    layout.cover_height = 264;
+                    layout.item_height = 364;
+                    layout.pitch_y = 380;
+                    layout.title_pixels = 22;
+                    layout.title_offset_y = 288;
+                    layout.title_line_pitch = 24;
+                    layout.meta_offset_y = 342;
+                    layout.meta_scale = 0.80f;
+                }
+                else
+                {
+                    layout.cover_height = 300;
+                    layout.item_height = 300;
+                    layout.pitch_y = 316;
+                }
+            }
+            else if (grid_size == LibraryGridSize::Compact)
+            {
+                layout.columns = 5;
+                layout.item_width = 132;
+                layout.step_x = 143;
+                if (show_titles)
+                {
+                    layout.cover_height = 176;
+                    layout.item_height = 250;
+                    layout.pitch_y = 262;
+                    layout.title_pixels = 18;
+                    layout.title_offset_y = 196;
+                    layout.title_line_pitch = 20;
+                    layout.meta_offset_y = 238;
+                    layout.meta_scale = 0.68f;
+                }
+                else
+                {
+                    layout.cover_height = 180;
+                    layout.item_height = 180;
+                    layout.pitch_y = 192;
+                }
+            }
+            else
+            {
+                layout.columns = 4;
+                layout.item_width = 164;
+                layout.step_x = 180;
+                if (show_titles)
+                {
+                    layout.cover_height = grid_cover_height;
+                    layout.item_height = grid_height;
+                    layout.pitch_y = grid_pitch;
+                    layout.title_pixels = 22;
+                    layout.title_offset_y = 232;
+                    layout.title_line_pitch = 24;
+                    layout.meta_offset_y = 288;
+                    layout.meta_scale = 0.80f;
+                }
+                else
+                {
+                    layout.cover_height = 224;
+                    layout.item_height = 224;
+                    layout.pitch_y = 238;
+                }
+            }
+            return layout;
+        }
+        inline int library_hit(const LibraryLayout &layout, int x, int y, int count, int scroll = 0)
+        {
+            if (y < grid_top || y >= grid_bottom || count <= 0)
+                return -1;
+            const auto first = layout.first_visible(scroll);
+            const auto end = layout.end_visible(static_cast<std::size_t>(count), scroll);
+            for (auto i = first; i < end; ++i)
+            {
+                auto box = layout.item_rect(static_cast<int>(i), scroll);
+                const int bottom = std::min(box.y + box.height, grid_bottom);
+                box.y = std::max(box.y, grid_top);
+                box.height = bottom - box.y;
+                if (box.height > 0 && box.contains(x, y))
+                    return static_cast<int>(i);
+            }
+            return -1;
+        }
+        inline int marquee_offset(int overflow, std::uint64_t elapsed_us)
+        {
+            if (overflow <= 0)
+                return 0;
+            constexpr std::uint64_t pause_us = 1000000;
+            constexpr std::uint64_t px_per_sec = 48;
+            const std::uint64_t scroll_us = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(overflow) * 1000000 / px_per_sec);
+            const std::uint64_t cycle = pause_us + scroll_us + pause_us;
+            const std::uint64_t t = elapsed_us % cycle;
+            if (t <= pause_us)
+                return 0;
+            if (t >= pause_us + scroll_us)
+                return overflow;
+            return static_cast<int>((t - pause_us) * static_cast<std::uint64_t>(overflow) / scroll_us);
+        }
+        constexpr int settings_count = 18;
         constexpr int settings_visible = 6;
         constexpr int settings_pitch = 59;
         inline Rect settings_row(int index, int first = 0) { return {236, 82 + (index - first) * settings_pitch, 384, settings_pitch - 2}; }

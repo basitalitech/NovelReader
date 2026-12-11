@@ -472,6 +472,15 @@ namespace reader
                         line(a, b + 8, a, b);
                     }
             }
+            else if (kind == Icon::List)
+            {
+                for (int row = 0; row < 3; ++row)
+                {
+                    const float ry = -8.f + row * 8.f;
+                    vita2d_draw_fill_circle(x - 9 * scale, y + ry * scale, std::max(1.2f, 1.8f * scale), tint);
+                    line(-4, ry, 11, ry);
+                }
+            }
             else if (kind == Icon::Play || kind == Icon::PlayCircle)
             {
                 if (kind == Icon::PlayCircle)

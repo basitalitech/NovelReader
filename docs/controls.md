@@ -28,7 +28,7 @@ controls in the reader. Home and About have no Options menu.
 | Screen | Controls |
 | --- | --- |
 | Home | Cross resumes the recent available book, or opens Library if none exists |
-| Library | Left/Right moves through books across row boundaries. Up/Down moves one row. Cross opens a cover or Add Book. Square searches titles, Triangle sorts or filters, and Circle clears an active search before returning Home |
+| Library | In Grid view, Left/Right moves across row boundaries and Up/Down moves one row. In List view, Up/Down moves one book and Left/Right jumps by page. Cross opens details or Add Book. Square searches titles, Triangle opens Sort, Filter & View, Start opens Options (including View and layout), and Circle clears an active search before returning Home |
 | Import browser | Cross opens a folder or toggles a book; Square imports the selection; Start → Import folder (recursive) imports a subfolder tree; Triangle refreshes; Circle goes to parent, storage list (`ux0:`, `uma0:`, `imc0:`, `grw0:`), then Library |
 | Wi-Fi upload | Displays the local `http://<vita-ip>:8080` upload address and live transfer progress; Circle stops the server and returns to Library |
 | Local book details | Cross opens the selected action. Square manages Shelves / Tags. Locate file appears when an imported TXT or EPUB is missing. Circle returns to Library |
@@ -73,7 +73,7 @@ shoulders together have no shortcut.
 | Area | Gesture |
 | --- | --- |
 | Sidebar, footer, buttons, lists | Tap an enabled target to activate its labeled action |
-| Library | Tap a cover for details. Drag vertically to scroll the grid |
+| Library | Tap a cover or list row for details. Drag vertically to scroll |
 | Paged lists and Bookmarks | Tap an entry; swipe to browse pages |
 | Reader body | Tap left/right zones to turn pages; tap center to show/hide reading bars; tap progress strip to open Quick-HUD |
 | Reader Quick-HUD | Drag or tap the Progress or Night dimmer sliders; tap left/right on Blue-light filter; tap TTS, Reading bar, or Settings pills; tap outside to close |

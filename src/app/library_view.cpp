@@ -36,17 +36,33 @@ namespace novelreader
         }
         if (!importing_)
         {
-            if ((pressed & SCE_CTRL_UP) && selected_ >= 4)
-                selected_ -= 4;
-            if ((pressed & SCE_CTRL_DOWN) && (selected_ / 4 + 1) * 4 < order_.size())
-                selected_ = std::min(selected_ + 4, order_.size() - 1);
-            if (pressed & SCE_CTRL_LEFT)
+            const auto layout = current_library_layout();
+            const auto columns = static_cast<std::size_t>(layout.columns);
+            if (layout.list)
             {
-                if (selected_ > 0)
+                if ((pressed & SCE_CTRL_UP) && selected_ > 0)
                     --selected_;
+                if ((pressed & SCE_CTRL_DOWN) && selected_ + 1 < order_.size())
+                    ++selected_;
+                if ((pressed & SCE_CTRL_LEFT) && !order_.empty())
+                    selected_ = selected_ > list_page ? selected_ - list_page : 0;
+                if ((pressed & SCE_CTRL_RIGHT) && !order_.empty())
+                    selected_ = std::min(selected_ + list_page, order_.size() - 1);
             }
-            if ((pressed & SCE_CTRL_RIGHT) && selected_ + 1 < order_.size())
-                ++selected_;
+            else
+            {
+                if ((pressed & SCE_CTRL_UP) && selected_ >= columns)
+                    selected_ -= columns;
+                if ((pressed & SCE_CTRL_DOWN) && (selected_ / columns + 1) * columns < order_.size())
+                    selected_ = std::min(selected_ + columns, order_.size() - 1);
+                if (pressed & SCE_CTRL_LEFT)
+                {
+                    if (selected_ > 0)
+                        --selected_;
+                }
+                if ((pressed & SCE_CTRL_RIGHT) && selected_ + 1 < order_.size())
+                    ++selected_;
+            }
         }
         else
         {
@@ -89,11 +105,26 @@ namespace novelreader
         }
         return true;
     }
+    reader::ui::LibraryLayout App::current_library_layout() const
+    {
+        return reader::ui::library_layout(
+            static_cast<reader::LibraryViewMode>(std::max(0, std::min(1, settings_.library_view))),
+            static_cast<reader::LibraryGridSize>(std::max(0, std::min(2, settings_.library_grid_size))),
+            settings_.library_show_titles);
+    }
+    void App::apply_library_layout_change()
+    {
+        library_dragging_ = false;
+        library_scroll_started_ = 0;
+        library_assets_.discard_queued_covers();
+        ensure_library_visible(false);
+        save_library_preferences(true);
+        ++folder_revision_;
+        redraw_ = true;
+    }
     int App::max_library_scroll() const
     {
-        const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
-        const auto rows = (order_.size() + columns - 1) / columns;
-        return std::max(0, (static_cast<int>(rows) - 1) * reader::ui::grid_pitch + reader::ui::grid_height - library_viewport);
+        return current_library_layout().max_scroll(order_.size(), library_viewport);
     }
     void App::ensure_library_visible(bool animate)
     {
@@ -111,8 +142,9 @@ namespace novelreader
             library_scroll_started_ = 0;
             return;
         }
-        const int top = static_cast<int>(selected_ / reader::ui::grid_columns) * reader::ui::grid_pitch;
-        const int minimum = top + reader::ui::grid_height - library_viewport;
+        const auto layout = current_library_layout();
+        const int top = static_cast<int>(selected_ / static_cast<std::size_t>(layout.columns)) * layout.pitch_y;
+        const int minimum = top + layout.item_height - library_viewport;
         const int next = std::max(0, std::min(max_library_scroll(), std::max(minimum, std::min(top, library_scroll_))));
         if (animate && next == library_scroll_)
             return;
@@ -130,12 +162,11 @@ namespace novelreader
     }
     std::size_t App::library_first() const
     {
-        return (library_scroll_drawn_ + reader::ui::grid_pitch - reader::ui::grid_height) / reader::ui::grid_pitch * reader::ui::grid_columns;
+        return current_library_layout().first_visible(library_scroll_drawn_);
     }
     std::size_t App::library_end() const
     {
-        const auto rows = (library_scroll_drawn_ + library_viewport + reader::ui::grid_pitch - 1) / reader::ui::grid_pitch;
-        return std::min(order_.size(), static_cast<std::size_t>(rows * reader::ui::grid_columns));
+        return current_library_layout().end_visible(order_.size(), library_scroll_drawn_, library_viewport);
     }
     void App::finish_library_drag()
     {
@@ -144,8 +175,9 @@ namespace novelreader
         library_dragging_ = false;
         if (order_.empty() || screen_ != Screen::Library || importing_)
             return;
-        const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
-        const auto row = (library_scroll_drawn_ + library_viewport / 2) / reader::ui::grid_pitch;
+        const auto layout = current_library_layout();
+        const auto columns = static_cast<std::size_t>(layout.columns);
+        const auto row = static_cast<std::size_t>((library_scroll_drawn_ + library_viewport / 2) / layout.pitch_y);
         selected_ = std::min(row * columns + selected_ % columns, order_.size() - 1);
         focus_memory_[focus_key()] = 1000 + selected_;
         redraw_ = true;
@@ -166,11 +198,12 @@ namespace novelreader
             library_scroll_started_ = 0;
             library_drag_origin_ = library_scroll_drawn_;
         }
+        const auto layout = current_library_layout();
         const auto position = std::max(0, std::min(max_library_scroll(), library_drag_origin_ - static_cast<int>(std::lround(gesture.dy))));
         if (position != library_scroll_drawn_)
         {
             library_scrolling_down_ = position > library_scroll_drawn_;
-            if (position / reader::ui::grid_pitch != library_scroll_drawn_ / reader::ui::grid_pitch)
+            if (position / layout.pitch_y != library_scroll_drawn_ / layout.pitch_y)
                 library_assets_.discard_queued_covers();
         }
         library_scroll_drawn_ = library_scroll_ = position;
@@ -180,7 +213,7 @@ namespace novelreader
     {
         if (order_.empty())
             return;
-        const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
+        const auto columns = static_cast<std::size_t>(current_library_layout().columns);
         auto next = selected_;
         if (forward && (selected_ / columns + 1) * columns < order_.size())
             next = std::min(selected_ + columns, order_.size() - 1);
@@ -297,6 +330,21 @@ namespace novelreader
         if (row == 14)
         {
             settings_.auto_scan_books = delta > 0 ? true : delta < 0 ? false : settings_.auto_scan_books;
+            return;
+        }
+        if (row == 15)
+        {
+            settings_.library_view = std::max(0, std::min(1, settings_.library_view + delta));
+            return;
+        }
+        if (row == 16)
+        {
+            settings_.library_grid_size = std::max(0, std::min(2, settings_.library_grid_size + delta));
+            return;
+        }
+        if (row == 17)
+        {
+            settings_.library_show_titles = delta > 0 ? true : delta < 0 ? false : settings_.library_show_titles;
             return;
         }
         int *value = row == 2 ? &settings_.spacing
@@ -442,6 +490,10 @@ namespace novelreader
             message_ = "Could not save settings. Check storage.";
             applied = false;
         }
+        if (settings_.library_view != previous_settings_.library_view ||
+            settings_.library_grid_size != previous_settings_.library_grid_size ||
+            settings_.library_show_titles != previous_settings_.library_show_titles)
+            ensure_library_visible(false);
         return applied;
     }
     const std::vector<App::BookmarkRow> &App::bookmarks() const
@@ -667,15 +719,16 @@ namespace novelreader
         }
         else
         {
+            const auto layout = current_library_layout();
             const auto first = library_first(), end = library_end();
             for (auto i = first; i < end; ++i)
                 add(entries_[order_[i]]);
-            // Warm at most one adjacent row without evicting the visible grid.
-            if (end - first <= 8)
+            // Warm adjacent rows without evicting currently visible covers.
+            const auto lookahead = layout.list ? std::size_t(3) : static_cast<std::size_t>(layout.columns);
+            if (end >= first && (end - first) + lookahead <= cover_cache_limit)
             {
-                const auto columns = static_cast<std::size_t>(reader::ui::grid_columns);
-                const auto ahead = library_scrolling_down_ ? end : first - std::min(columns, first);
-                const auto limit = library_scrolling_down_ ? std::min(ahead + columns, order_.size()) : first;
+                const auto ahead = library_scrolling_down_ ? end : first - std::min(lookahead, first);
+                const auto limit = library_scrolling_down_ ? std::min(ahead + lookahead, order_.size()) : first;
                 for (auto i = ahead; i < limit; ++i)
                     add(entries_[order_[i]]);
             }
@@ -729,10 +782,10 @@ namespace novelreader
     {
         if (asset.kind == LibraryAsset::Kind::Cover)
         {
-            // 12 RGBA thumbnails of at most 144x200: <= 1.4 MiB plus padding.
+            // Up to 24 RGBA thumbnails of at most 144x200: <= 3.0 MiB plus padding.
             CoverTexture cover{std::move(asset.key), {}};
             cover.texture.reset(upload_thumbnail(asset.pixels));
-            if (covers_.size() >= 12)
+            if (covers_.size() >= cover_cache_limit)
                 covers_.erase(covers_.begin());
             covers_.push_back(std::move(cover));
             return;
@@ -764,25 +817,33 @@ namespace novelreader
         if ((screen_ == Screen::Book || screen_ == Screen::Novel || screen_ == Screen::Contents || screen_ == Screen::OnlineChapters) && image_)
             texture = image_;
         vita2d_enable_clipping();
-        vita2d_set_clip_rectangle(x + 3, grid ? std::max(y + 3, reader::ui::grid_top) : y + 3,
-                                  x + width - 3, grid ? std::min(y + height - 3, reader::ui::grid_bottom) : y + height - 3);
-        if (texture)
+        const int clip_top = grid ? std::max(y + 3, reader::ui::grid_top) : y + 3;
+        const int clip_bottom = grid ? std::min(y + height - 3, reader::ui::grid_bottom) : y + height - 3;
+        if (clip_bottom > clip_top)
         {
-            const float scale = std::max(float(width - 6) / vita2d_texture_get_width(texture), float(height - 6) / vita2d_texture_get_height(texture));
-            vita2d_draw_texture_scale(texture, x + width / 2 - vita2d_texture_get_width(texture) * scale / 2,
-                                      y + height / 2 - vita2d_texture_get_height(texture) * scale / 2, scale, scale);
-        }
-        else
-        {
-            const int pixels = width > 100 ? 24 : 20, pitch = pixels + 2;
-            const auto rows = ui_wrap(item.title, width - 20, pixels, reader::FontRole::Interface);
-            const auto count = std::min<std::size_t>(rows.size(), 3);
-            int ty = y + (height - (static_cast<int>(count) - 1) * pitch) / 2 + pixels / 3;
-            for (std::size_t i = 0; i < count; ++i)
+            vita2d_set_clip_rectangle(x + 3, clip_top, x + width - 3, clip_bottom);
+            if (texture)
             {
-                const auto w = fonts_.width(reader::FontRole::Interface, pixels, rows[i].text);
-                fonts_.draw(reader::FontRole::Interface, pixels, x + (width - w) / 2, ty, reader::visual::text, rows[i].text);
-                ty += pitch;
+                const float scale = std::max(float(width - 6) / vita2d_texture_get_width(texture), float(height - 6) / vita2d_texture_get_height(texture));
+                vita2d_draw_texture_scale(texture, x + width / 2 - vita2d_texture_get_width(texture) * scale / 2,
+                                          y + height / 2 - vita2d_texture_get_height(texture) * scale / 2, scale, scale);
+            }
+            else if (width < 72)
+            {
+                icon(Icon::Book, x + width / 2, y + height / 2, palette().muted, 0.85f);
+            }
+            else
+            {
+                const int pixels = width > 150 ? 24 : width > 110 ? 20 : 18, pitch = pixels + 2;
+                const auto rows = ui_wrap(item.title, width - 20, pixels, reader::FontRole::Interface);
+                const auto count = std::min<std::size_t>(rows.size(), 3);
+                int ty = y + (height - (static_cast<int>(count) - 1) * pitch) / 2 + pixels / 3;
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    const auto w = fonts_.width(reader::FontRole::Interface, pixels, rows[i].text);
+                    fonts_.draw(reader::FontRole::Interface, pixels, x + (width - w) / 2, ty, reader::visual::text, rows[i].text);
+                    ty += pitch;
+                }
             }
         }
         if (grid)
@@ -830,9 +891,9 @@ namespace novelreader
             centered(363, 21, palette().muted, "Reading controls → Bookmarks → Save bookmark keeps your place.");
         }
     }
-    void App::save_library_preferences()
+    void App::save_library_preferences(bool force)
     {
-        if (!library_preferences_pending_ &&
+        if (!force && !library_preferences_pending_ &&
             settings_.library_sort == static_cast<int>(sort_) &&
             settings_.library_filter == static_cast<int>(filter_) &&
             settings_.library_shelf == active_shelf_)
@@ -1362,6 +1423,7 @@ namespace novelreader
         if (library_search_active_)
             subtitle += "  /  Search: " + library_query_;
         text(232, 66, palette().muted, 0.78f, subtitle, 512);
+        const auto layout = current_library_layout();
         const auto add = reader::ui::library_action(0);
         panel(add.x, add.y, add.width, add.height);
         const int add_cy = add.y + add.height / 2;
@@ -1374,22 +1436,118 @@ namespace novelreader
         vita2d_set_clip_rectangle(232, reader::ui::grid_top, 936, reader::ui::grid_bottom);
         for (auto i = library_first(); i < library_end(); ++i)
         {
-            const auto box = reader::ui::grid_book(i, library_scroll_drawn_);
+            const auto box = layout.item_rect(static_cast<int>(i), library_scroll_drawn_);
             const auto &item = entries_[order_[i]];
             reader::visual::panel(box.x, box.y, box.width, box.height, false);
-            draw_cover(item, box.x, box.y, box.width, reader::ui::grid_cover_height);
-            const auto title = ui_wrap(item.title, box.width - 16, 22, reader::FontRole::Heading);
-            for (std::size_t line = 0; line < std::min<std::size_t>(title.size(), 2); ++line)
+            if (layout.list)
             {
-                const auto label = title[line].text + (line == 1 && title.size() > 2 ? "..." : "");
-                text(box.x + 8, box.y + 232 + static_cast<int>(line) * 24, palette().text, 22.f / 26, label, box.width - 16, reader::FontRole::Heading);
+                draw_cover(item, box.x + 10, box.y + 7, 50, layout.cover_height);
+                const int title_max_w = 452;
+                const unsigned title_px = 23;
+                const int full_title_w = fonts_.width(reader::FontRole::Heading, title_px, item.title);
+                if (static_cast<int>(i) == focused_book && full_title_w > title_max_w)
+                {
+                    const auto now = sceKernelGetProcessTimeWide();
+                    if (list_marquee_key_ != item.filename)
+                    {
+                        list_marquee_key_ = item.filename;
+                        list_marquee_started_ = now;
+                    }
+                    const int dx = reader::ui::marquee_offset(full_title_w - title_max_w, now >= list_marquee_started_ ? now - list_marquee_started_ : 0);
+                    const int clip_top = std::max(box.y, reader::ui::grid_top);
+                    const int clip_bottom = std::min(box.y + box.height, reader::ui::grid_bottom);
+                    if (clip_bottom > clip_top)
+                    {
+                        vita2d_set_clip_rectangle(box.x + 74, clip_top, box.x + 74 + title_max_w, clip_bottom);
+                        fonts_.draw(reader::FontRole::Heading, title_px, box.x + 74 - dx, box.y + 29, palette().text, item.title);
+                        vita2d_set_clip_rectangle(232, reader::ui::grid_top, 936, reader::ui::grid_bottom);
+                    }
+                }
+                else
+                {
+                    if (static_cast<int>(i) == focused_book)
+                        list_marquee_key_.clear();
+                    text(box.x + 74, box.y + 29, palette().text, 0.88f, item.title, title_max_w, reader::FontRole::Heading);
+                }
+                const std::string fmt = reader::is_online_book(item.filename) ? "Online" : reader::is_epub_book(item.filename) ? "EPUB"
+                                                                                                                               : "TXT";
+                std::string line2 = item.author.empty() ? (item.guide ? "Built-in guide" : fmt) : (item.author + "  ·  " + fmt);
+                if (item.chapters > 1 || reader::is_epub_book(item.filename) || reader::is_online_book(item.filename))
+                    line2 += "  ·  " + std::to_string(item.chapters) + " ch";
+                text(box.x + 74, box.y + 52, palette().muted, 0.72f, line2, 452);
+                std::string line3;
+                unsigned line3_color = palette().muted;
+                if (!item.error.empty())
+                {
+                    line3 = item.error;
+                    line3_color = palette().accent;
+                }
+                else
+                {
+                    const auto tags = reader::book_shelves(shelves_, item.filename);
+                    if (!tags.empty())
+                    {
+                        line3 = "Shelves: ";
+                        for (std::size_t t = 0; t < tags.size(); ++t)
+                        {
+                            if (t)
+                                line3 += ", ";
+                            line3 += tags[t];
+                        }
+                    }
+                    else if (item.progress.last_read)
+                    {
+                        const auto stamp = static_cast<std::time_t>(item.progress.last_read);
+                        const auto *date = std::localtime(&stamp);
+                        char buffer[32]{};
+                        if (date && std::strftime(buffer, sizeof(buffer), "%b %d", date))
+                            line3 = std::string("Last read ") + buffer;
+                    }
+                    else
+                        line3 = "Not yet opened";
+                }
+                text(box.x + 74, box.y + 73, line3_color, 0.65f, line3, 452);
+                const std::string status = item.progress.percent == 100
+                                               ? "Finished"
+                                               : item.progress.percent >= 0
+                                                     ? std::to_string(item.progress.percent) + "% read"
+                                                     : "Not started";
+                text(box.x + 544, box.y + 33, item.progress.percent == 100 ? palette().accent : palette().text, 0.74f, status, 144);
+                reader::visual::progress(box.x + 544, box.y + 45, 140, std::max(0, item.progress.percent) / 100.f, 6);
+                std::string badge;
+                if (const auto marks = item.progress.bookmark_count())
+                    badge = std::to_string(marks) + (marks == 1 ? " bookmark" : " bookmarks");
+                else if (item.chapters > 1 && reader::reading_started(item.progress))
+                    badge = "Ch. " + std::to_string(item.progress.chapter + 1) + " / " + std::to_string(item.chapters);
+                if (!badge.empty())
+                    text(box.x + 544, box.y + 72, palette().muted, 0.64f, badge, 144);
             }
-            text(box.x + 8, box.y + 288, palette().muted, 0.80f, item.progress.percent >= 0 ? std::to_string(item.progress.percent) + "% read" : "Not started", box.width - 16);
+            else
+            {
+                draw_cover(item, box.x, box.y, box.width, layout.cover_height);
+                if (layout.show_titles)
+                {
+                    const auto title = ui_wrap(item.title, box.width - 16, layout.title_pixels, reader::FontRole::Heading);
+                    for (std::size_t line = 0; line < std::min<std::size_t>(title.size(), 2); ++line)
+                    {
+                        const auto label = title[line].text + (line == 1 && title.size() > 2 ? "..." : "");
+                        text(box.x + 8, box.y + layout.title_offset_y + static_cast<int>(line) * layout.title_line_pitch,
+                             palette().text, static_cast<float>(layout.title_pixels) / 26.f, label, box.width - 16, reader::FontRole::Heading);
+                    }
+                    text(box.x + 8, box.y + layout.meta_offset_y, palette().muted, layout.meta_scale,
+                         item.progress.percent >= 0 ? std::to_string(item.progress.percent) + "% read" : "Not started", box.width - 16);
+                }
+                else if (item.progress.percent > 0)
+                {
+                    vita2d_draw_rectangle(box.x + 3, box.y + box.height - 9, box.width - 6, 6, 0xb016141fu);
+                    reader::visual::progress(box.x + 5, box.y + box.height - 8, box.width - 10, item.progress.percent / 100.f, 4);
+                }
+            }
             if (static_cast<int>(i) == focused_book)
                 reader::visual::button_focus(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
         }
         vita2d_disable_clipping();
-        const int content_height = order_.empty() ? 0 : static_cast<int>((order_.size() + 3) / 4 - 1) * reader::ui::grid_pitch + reader::ui::grid_height;
+        const int content_height = layout.content_height(order_.size());
         const int viewport = reader::ui::grid_bottom - reader::ui::grid_top;
         if (content_height > viewport)
         {
@@ -1506,9 +1664,13 @@ namespace novelreader
         const char *indent_labels[] = {"Off", "Small", "Medium"};
         const char *para_space_labels[] = {"Tight", "Normal", "Relaxed"};
         const char *auto_scan_labels[] = {"Off", "On"};
+        const char *lib_view_labels[] = {"Grid", "List"};
+        const char *lib_grid_labels[] = {"3 columns", "4 columns", "5 columns"};
+        const char *lib_titles_labels[] = {"Hide", "Show"};
         const char *labels[] = {"Typeface", "Font size", "Line spacing", "Page theme", "Page effect", "Margins",
                                 "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
-                                "Text alignment", "Paragraph indent", "Paragraph spacing", "Auto-scan books"};
+                                "Text alignment", "Paragraph indent", "Paragraph spacing", "Auto-scan books",
+                                "Library view", "Library grid size", "Cover titles"};
         const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                               "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                               "Change the page-turn animation.", "Adjust the space on either side of the page.",
@@ -1520,7 +1682,10 @@ namespace novelreader
                               "Align text to the left edge or justify both margins.",
                               "Indent the first line of each paragraph.",
                               "Adjust vertical spacing between paragraphs.",
-                              "Automatically add new books placed in ux0:data/NovelReader/books/."};
+                              "Automatically add new books placed in ux0:data/NovelReader/books/.",
+                              "Display your Library as a cover grid or a detailed list.",
+                              "Choose 3, 4, or 5 columns per row in Library grid view.",
+                              "Show or hide book titles and progress below cover artwork."};
         const int tf_idx = typeface_index();
         const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
                                                      : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
@@ -1532,7 +1697,10 @@ namespace novelreader
                                       align_labels[std::max(0, std::min(1, settings_.text_align))],
                                       indent_labels[std::max(0, std::min(2, settings_.paragraph_indent))],
                                       para_space_labels[std::max(0, std::min(2, settings_.paragraph_spacing))],
-                                      auto_scan_labels[settings_.auto_scan_books ? 1 : 0]};
+                                      auto_scan_labels[settings_.auto_scan_books ? 1 : 0],
+                                      lib_view_labels[std::max(0, std::min(1, settings_.library_view))],
+                                      lib_grid_labels[std::max(0, std::min(2, settings_.library_grid_size))],
+                                      lib_titles_labels[settings_.library_show_titles ? 1 : 0]};
         rounded(232, 78, 400, 358, mix(surface, border, 0.42f), 12);
         rounded(233, 79, 398, 356, surface, 11);
         const int last = std::min(reader::ui::settings_count, setting_first_ + reader::ui::settings_visible);
@@ -1567,6 +1735,9 @@ namespace novelreader
                                                         : i == 12  ? Icon::Indent
                                                         : i == 13  ? Icon::AlignJustify
                                                         : i == 14  ? Icon::Refresh
+                                                        : i == 15  ? (settings_.library_view == 1 ? Icon::List : Icon::Grid)
+                                                        : i == 16  ? Icon::Grid
+                                                        : i == 17  ? Icon::Book
                                                                    : Icon::Settings;
                 icon(row_icon, 256, box.y + 35, tint, 0.72f);
             }
@@ -1597,10 +1768,13 @@ namespace novelreader
                                                 : i == 11  ? settings_.text_align
                                                 : i == 12  ? settings_.paragraph_indent
                                                 : i == 13  ? settings_.paragraph_spacing
-                                                           : (settings_.auto_scan_books ? 1 : 0);
+                                                : i == 14  ? (settings_.auto_scan_books ? 1 : 0)
+                                                : i == 15  ? std::max(0, std::min(1, settings_.library_view))
+                                                : i == 16  ? std::max(0, std::min(2, settings_.library_grid_size))
+                                                           : (settings_.library_show_titles ? 1 : 0);
                 const int max_value = i == 0 ? typeface_count() - 1 : i == 3 ? reader::page_theme_count - 1
                                                                   : i == 10  ? reader::blue_light_warmth_max
-                                                                  : (i == 11 || i == 14) ? 1
+                                                                  : (i == 11 || i == 14 || i == 15 || i == 17) ? 1
                                                                              : 2;
                 const auto chevron = [&](int cx, int direction, unsigned color)
                 {

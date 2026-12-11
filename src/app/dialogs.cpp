@@ -106,13 +106,15 @@ namespace novelreader
         else if (screen_ == Screen::Library && !importing_)
         {
             add(200, reader::ui::library_action(0), {"Add Book", 0, Command::AddBook});
+            const auto layout = current_library_layout();
             for (auto i = library_first(); i < library_end(); ++i)
             {
-                auto box = reader::ui::grid_book(i, library_scroll_drawn_);
+                auto box = layout.item_rect(static_cast<int>(i), library_scroll_drawn_);
                 const auto bottom = std::min(box.y + box.height, reader::ui::grid_bottom);
                 box.y = std::max(box.y, reader::ui::grid_top);
                 box.height = bottom - box.y;
-                add(1000 + i, box, {"Open", 0, Command::Details}, WidgetKind::Item, i);
+                if (box.height > 0)
+                    add(1000 + i, box, {"Open", 0, Command::Details}, WidgetKind::Item, i);
             }
             if (order_.empty() && (!library_query_.empty() || filter_ != reader::LibraryFilter::All || !active_shelf_.empty()))
                 add(204, {400, 328, 336, 56}, {library_search_active_ ? "Clear search" : "Show all books", 0, Command::ClearSearch});
@@ -334,6 +336,7 @@ namespace novelreader
         const int id = focus_memory_[focus_key()];
         if (can_drag_library() && !order_.empty() && id == 1000 + static_cast<int>(selected_))
         {
+            const auto layout = current_library_layout();
             if (pressed & SCE_CTRL_CROSS)
             {
                 focus_result_ = perform({"Open", 0, Command::Details});
@@ -341,17 +344,21 @@ namespace novelreader
             }
             if (pressed & SCE_CTRL_LEFT)
             {
-                if (selected_ > 0)
+                if (layout.list)
+                    focus_library_book(selected_ > list_page ? selected_ - list_page : 0);
+                else if (selected_ > 0)
                     focus_library_book(selected_ - 1);
                 return true;
             }
             if (pressed & SCE_CTRL_RIGHT)
             {
-                if (selected_ + 1 < order_.size())
+                if (layout.list)
+                    focus_library_book(std::min(selected_ + list_page, order_.size() - 1));
+                else if (selected_ + 1 < order_.size())
                     focus_library_book(selected_ + 1);
                 return true;
             }
-            if ((pressed & SCE_CTRL_DOWN) || ((pressed & SCE_CTRL_UP) && selected_ >= reader::ui::grid_columns))
+            if ((pressed & SCE_CTRL_DOWN) || ((pressed & SCE_CTRL_UP) && selected_ >= static_cast<std::size_t>(layout.columns)))
             {
                 move_library_row((pressed & SCE_CTRL_DOWN) != 0);
                 return true;
@@ -511,8 +518,24 @@ namespace novelreader
                  {"Filter: All books", 0, Command::FilterAll},
                  {"Filter: Reading", 0, Command::FilterReading},
                  {"Filter: Finished", 0, Command::FilterFinished},
-                 {shelf_label, 0, Command::ShelvesMenu}};
+                 {shelf_label, 0, Command::ShelvesMenu},
+                 {"View and layout", 0, Command::LibraryLayoutMenu}};
         menu_selected_ = static_cast<std::size_t>(sort_);
+        ++folder_revision_;
+    }
+    void App::show_library_layout()
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        menu_title_ = "View and layout";
+        const bool is_grid = settings_.library_view == static_cast<int>(reader::LibraryViewMode::Grid);
+        menu_ = {{"View: Grid", 0, Command::LibraryViewGrid},
+                 {"View: List", 0, Command::LibraryViewList},
+                 {"Grid size: Large (3 cols)", 0, Command::LibraryGridLarge, is_grid},
+                 {"Grid size: Normal (4 cols)", 0, Command::LibraryGridNormal, is_grid},
+                 {"Grid size: Compact (5 cols)", 0, Command::LibraryGridCompact, is_grid},
+                 {"Show titles below covers", 0, Command::LibraryToggleTitles, is_grid}};
+        menu_selected_ = is_grid ? 0 : 1;
         ++folder_revision_;
     }
     void App::show_shelves_menu()
@@ -596,6 +619,7 @@ namespace novelreader
                      {"Search Library", 0, Command::Search},
                      {"Sort and Filter", 0, Command::Sort},
                      {"Shelves / Tags", 0, Command::ShelvesMenu},
+                     {"View and layout", 0, Command::LibraryLayoutMenu},
                      {"Add a new book", 0, Command::AddBook},
                      {"Scan books folder", 0, Command::ScanBooksFolder},
                      {"Save and exit app", 0, Command::Exit}};
@@ -907,16 +931,23 @@ namespace novelreader
     }
     bool App::menu_opens_submenu(Command command)
     {
-        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf;
+        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf || command == Command::LibraryLayoutMenu;
     }
     bool App::menu_option_active(Command command) const
     {
+        const bool is_grid = settings_.library_view == static_cast<int>(reader::LibraryViewMode::Grid);
         return (command == Command::SortTitle && sort_ == reader::LibrarySort::Title) ||
                (command == Command::SortRecent && sort_ == reader::LibrarySort::Recent) ||
                (command == Command::SortProgress && sort_ == reader::LibrarySort::Progress) ||
                (command == Command::FilterAll && filter_ == reader::LibraryFilter::All) ||
                (command == Command::FilterReading && filter_ == reader::LibraryFilter::Reading) ||
-               (command == Command::FilterFinished && filter_ == reader::LibraryFilter::Finished);
+               (command == Command::FilterFinished && filter_ == reader::LibraryFilter::Finished) ||
+               (command == Command::LibraryViewGrid && is_grid) ||
+               (command == Command::LibraryViewList && !is_grid) ||
+               (command == Command::LibraryGridLarge && is_grid && settings_.library_grid_size == static_cast<int>(reader::LibraryGridSize::Large)) ||
+               (command == Command::LibraryGridNormal && is_grid && settings_.library_grid_size == static_cast<int>(reader::LibraryGridSize::Normal)) ||
+               (command == Command::LibraryGridCompact && is_grid && settings_.library_grid_size == static_cast<int>(reader::LibraryGridSize::Compact)) ||
+               (command == Command::LibraryToggleTitles && is_grid && settings_.library_show_titles);
     }
     std::vector<reader::Line> App::feedback_rows() const
     {

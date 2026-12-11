@@ -241,6 +241,61 @@ int main()
         }
         check(reader::ui::grid_hit(412, 142, 1) == -1 && reader::ui::grid_hit(100, 200, 8) == -1,
               "Empty grid cells or sidebar open a book");
+        // v0.9.5 LibraryLayout presets: exact 232..936 horizontal span, non-overlapping cards, hit-testing, and scroll bounds.
+        {
+            const struct
+            {
+                reader::LibraryViewMode view;
+                reader::LibraryGridSize size;
+                bool titles;
+                int expected_cols;
+            } cases[] = {
+                {reader::LibraryViewMode::List, reader::LibraryGridSize::Normal, true, 1},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Large, true, 3},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Large, false, 3},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Normal, true, 4},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Normal, false, 4},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Compact, true, 5},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Compact, false, 5},
+            };
+            for (const auto &c : cases)
+            {
+                const auto layout = reader::ui::library_layout(c.view, c.size, c.titles);
+                check(layout.columns == c.expected_cols, "LibraryLayout column count mismatch");
+                const auto first_cell = layout.item_rect(0, 0);
+                const auto last_in_row = layout.item_rect(layout.columns - 1, 0);
+                check(first_cell.x == 232 && last_in_row.x + last_in_row.width == 936,
+                      "LibraryLayout row does not align cleanly across 232..936");
+                for (int col = 0; col + 1 < layout.columns; ++col)
+                {
+                    const auto a = layout.item_rect(col, 0), b = layout.item_rect(col + 1, 0);
+                    check(a.x + a.width < b.x, "Adjacent LibraryLayout cards overlap horizontally");
+                }
+                check(reader::ui::library_hit(layout, first_cell.x + first_cell.width / 2,
+                                              first_cell.y + first_cell.height / 2, 20, 0) == 0,
+                      "LibraryLayout hit-test missed item 0");
+                check(reader::ui::library_hit(layout, 100, 200, 20, 0) == -1,
+                      "LibraryLayout hit-test accepted sidebar coordinates");
+                const int max_scroll = layout.max_scroll(20);
+                check(max_scroll > 0, "20 books should require vertical scrolling");
+                check(layout.first_visible(layout.item_height - 1) == 0 &&
+                          layout.first_visible(layout.item_height) == static_cast<std::size_t>(layout.columns),
+                      "LibraryLayout first_visible boundary off by one");
+            }
+            const auto compact_no_titles = reader::ui::library_layout(
+                reader::LibraryViewMode::Grid, reader::LibraryGridSize::Compact, false);
+            check(compact_no_titles.end_visible(20, 0) == 10,
+                  "Compact cover-only grid should display 2 full rows (10 covers) at scroll=0");
+            const auto list_layout = reader::ui::library_layout(
+                reader::LibraryViewMode::List, reader::LibraryGridSize::Normal, true);
+            check(list_layout.end_visible(20, 0) == 4 && list_layout.item_rect(3, 0).y + list_layout.item_height <= reader::ui::grid_bottom,
+                  "List layout should fit 4 complete rows inside the viewport");
+            check(reader::ui::marquee_offset(0, 2000000) == 0 &&
+                      reader::ui::marquee_offset(96, 500000) == 0 &&
+                      reader::ui::marquee_offset(96, 2000000) == 48 &&
+                      reader::ui::marquee_offset(96, 3500000) == 96,
+                  "List marquee offset timing is wrong");
+        }
         for (int i = 0; i < 6; ++i)
         {
             const auto nav = reader::ui::sidebar_item(i);

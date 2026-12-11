@@ -267,6 +267,10 @@ namespace novelreader
             notice_until_ = 0;
             redraw_ = true;
         }
+        if (screen_ == Screen::Library && !importing_ && menu_.empty() && !feedback_active() &&
+            current_library_layout().list && !order_.empty() && selected_ < order_.size() &&
+            fonts_.width(reader::FontRole::Heading, 23, entries_[order_[selected_]].title) > 452)
+            redraw_ = true;
         // System dialogs require regular common-dialog updates even without input.
         return redraw_ || ime_active_ || reader_busy_ || page_turn_until_ || scroll_until_ || bars_until_;
     }
@@ -2048,6 +2052,36 @@ namespace novelreader
         }
         case Command::Sort:
             show_sort();
+            break;
+        case Command::LibraryLayoutMenu:
+            show_library_layout();
+            break;
+        case Command::LibraryViewGrid:
+            settings_.library_view = static_cast<int>(reader::LibraryViewMode::Grid);
+            apply_library_layout_change();
+            break;
+        case Command::LibraryViewList:
+            settings_.library_view = static_cast<int>(reader::LibraryViewMode::List);
+            apply_library_layout_change();
+            break;
+        case Command::LibraryGridLarge:
+            settings_.library_view = static_cast<int>(reader::LibraryViewMode::Grid);
+            settings_.library_grid_size = static_cast<int>(reader::LibraryGridSize::Large);
+            apply_library_layout_change();
+            break;
+        case Command::LibraryGridNormal:
+            settings_.library_view = static_cast<int>(reader::LibraryViewMode::Grid);
+            settings_.library_grid_size = static_cast<int>(reader::LibraryGridSize::Normal);
+            apply_library_layout_change();
+            break;
+        case Command::LibraryGridCompact:
+            settings_.library_view = static_cast<int>(reader::LibraryViewMode::Grid);
+            settings_.library_grid_size = static_cast<int>(reader::LibraryGridSize::Compact);
+            apply_library_layout_change();
+            break;
+        case Command::LibraryToggleTitles:
+            settings_.library_show_titles = !settings_.library_show_titles;
+            apply_library_layout_change();
             break;
         case Command::Jump:
             jump_to_chapter();

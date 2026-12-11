@@ -6,11 +6,17 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.4**.
+**0.9.5**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.5
+
+- **Adjustable Library grid size**: Switch the Library cover grid between **Large (3 columns)**, **Normal (4 columns, default)**, and **Compact (5 columns)** from **Library → Options (`Start`) / Filter (`Triangle`) → View and layout** or **Settings → Library grid size**.
+- **Show or hide titles below artwork**: Toggle **Show titles below covers** off for a clean cover-only grid (displaying up to 10 covers simultaneously in 5-column mode), with a subtle bottom progress bar on started covers.
+- **Library List view**: Switch to **View: List** for a single-column detailed view with compact cover thumbnails, title, author/format/chapters, shelves or last-read date, and a right-aligned reading progress bar (`Up/Down` moves by row, `Left/Right` jumps by page).
 
 ## What's new in 0.9.4
 

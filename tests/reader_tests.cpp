@@ -333,6 +333,26 @@ int main()
             check(!reloaded.auto_scan_books && reloaded.library_shelf == "Sci-Fi",
                   "v0.9.4 auto_scan_books / library_shelf settings did not round-trip");
 
+            // v0.9.5 library view customization: legacy v0.9.4 defaults, round-trip, and bounds clamping.
+            write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"Sci-Fi\"\n");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.library_view == 0 && reloaded.library_grid_size == 1 && reloaded.library_show_titles &&
+                      reloaded.library_shelf == "Sci-Fi",
+                  "Legacy v0.9.4 settings did not default v0.9.5 library view preferences");
+            settings.library_view = static_cast<int>(reader::LibraryViewMode::List);
+            settings.library_grid_size = static_cast<int>(reader::LibraryGridSize::Compact);
+            settings.library_show_titles = false;
+            check(reader::save_settings(settings_path, settings), "Could not save v0.9.5 settings");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.library_view == static_cast<int>(reader::LibraryViewMode::List) &&
+                      reloaded.library_grid_size == static_cast<int>(reader::LibraryGridSize::Compact) &&
+                      !reloaded.library_show_titles,
+                  "v0.9.5 library view settings did not round-trip");
+            write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"\" 99 -5 0\n");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.library_view == 1 && reloaded.library_grid_size == 0 && !reloaded.library_show_titles,
+                  "v0.9.5 out-of-range library view values were not clamped");
+
             // TXT auto-chapter detection: English, CJK, Korean, front matter, TOC filtering, prose guard.
             {
                 const std::string novel =

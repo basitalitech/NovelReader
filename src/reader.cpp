@@ -681,8 +681,22 @@ namespace reader
                                                     {
                                                         result.auto_scan_books = auto_scan != 0;
                                                         std::string shelf;
-                                                        if (input >> std::quoted(shelf) && shelf.size() <= max_shelf_name_bytes)
-                                                            result.library_shelf = std::move(shelf);
+                                                        if (input >> std::quoted(shelf))
+                                                        {
+                                                            if (shelf.size() <= max_shelf_name_bytes)
+                                                                result.library_shelf = std::move(shelf);
+                                                            int library_view = 0, library_grid_size = 1, library_show_titles = 1;
+                                                            if (input >> library_view)
+                                                            {
+                                                                result.library_view = std::max(0, std::min(1, library_view));
+                                                                if (input >> library_grid_size)
+                                                                {
+                                                                    result.library_grid_size = bounded(library_grid_size);
+                                                                    if (input >> library_show_titles)
+                                                                        result.library_show_titles = library_show_titles != 0;
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -710,6 +724,8 @@ namespace reader
         result.text_align = std::max(0, std::min(1, result.text_align));
         result.paragraph_indent = bounded(result.paragraph_indent);
         result.paragraph_spacing = bounded(result.paragraph_spacing);
+        result.library_view = std::max(0, std::min(1, result.library_view));
+        result.library_grid_size = bounded(result.library_grid_size);
         return result;
     }
 
@@ -737,7 +753,10 @@ namespace reader
                << bounded(settings.paragraph_spacing) << ' '
                << std::quoted(safe_custom) << ' '
                << (settings.auto_scan_books ? 1 : 0) << ' '
-               << std::quoted(safe_shelf) << '\n';
+               << std::quoted(safe_shelf) << ' '
+               << std::max(0, std::min(1, settings.library_view)) << ' '
+               << bounded(settings.library_grid_size) << ' '
+               << (settings.library_show_titles ? 1 : 0) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

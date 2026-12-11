@@ -32,13 +32,13 @@ excerpts continue loading when their screens become visible.
 | Screen | Current behavior |
 | --- | --- |
 | Home | Moonlit background with a 2×2 dashboard: Continue Reading hero card, Reading Stats card (today/total time, library counts, pages/chapters), Recently Read shelf (up to 3 additional books), and Quick Bookmark resume card |
-| Library | Four-column scrolling cover grid; Add Book opens the Import books/Online novels menu; Search and Filter shortcuts are in the footer |
+| Library | Customizable cover grid (3, 4, or 5 columns with optional cover-only mode) or detailed List view; Add Book opens Import books/Online novels/Wi-Fi upload; Search, Filter/View, and Options shortcuts are in the footer |
 | Book details | Cover, title/author, progress, last-read time, chapter count, and local format; Start/Continue Reading and Chapters actions |
 | Online details | Shared details layout, scrollable description, offline count, library membership, and reading/chapter/download/refresh actions |
 | Chapters | Five rows with progress and offline indicators, numeric Jump, and an EPUB Sections view for nested table-of-contents entries |
 | Illustrations and viewer | Four-entry illustration lists; separate fit/zoom/pan viewer, plus inspection of images directly from Reader |
 | Bookmarks | Three passage rows per page with Open and confirmed Remove actions |
-| Settings | Fourteen scrollable reading and system preferences (six visible at a time) and a live two-paragraph styled preview, with Apply, Cancel, and Reset |
+| Settings | Eighteen scrollable reading, library, and system preferences (six visible at a time) and a live two-paragraph styled preview, with Apply, Cancel, and Reset |
 | About | App version and author, Check for Updates, Credits, and pageable License summaries |
 
 Missing covers use a title-card fallback. Missing fonts fall back to the Vita
@@ -63,6 +63,10 @@ system font and produce a startup notice. The packaged
 | Text alignment | Left, Justified |
 | Paragraph indent | Off, Small, Medium (first-line indentation; skips headings, lists, and pre-indented text) |
 | Paragraph spacing | Tight, Normal, Relaxed |
+| Auto-scan books | Off, On (auto-discover books placed in `ux0:data/NovelReader/books/`) |
+| Library view | Grid, List |
+| Library grid size | 3 columns, 4 columns, 5 columns |
+| Cover titles | Show, Hide (title and progress below artwork in Grid view) |
 
 **Find in book** searches local and downloaded text without contacting a source.
 Results include a passage preview and retain the first 256 matches. Latin ASCII

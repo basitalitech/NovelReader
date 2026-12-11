@@ -187,7 +187,14 @@ namespace novelreader
         ConfirmDeleteShelf,
         BookShelves,
         ToggleBookShelf,
-        DownloadUpdate
+        DownloadUpdate,
+        LibraryLayoutMenu,
+        LibraryViewGrid,
+        LibraryViewList,
+        LibraryGridLarge,
+        LibraryGridNormal,
+        LibraryGridCompact,
+        LibraryToggleTitles
     };
     enum class KeyboardPurpose
     {
@@ -314,6 +321,9 @@ namespace novelreader
         std::size_t page_selection() const;
         bool paged_screen() const;
         static constexpr int library_viewport = reader::ui::grid_bottom - reader::ui::grid_top;
+        static constexpr std::size_t cover_cache_limit = 24;
+        reader::ui::LibraryLayout current_library_layout() const;
+        void apply_library_layout_change();
         int max_library_scroll() const;
         void ensure_library_visible(bool animate = false);
         std::size_t library_first() const;
@@ -390,6 +400,7 @@ namespace novelreader
         void back_menu();
         void show_add_book();
         void show_sort();
+        void show_library_layout();
         void show_shelves_menu();
         void show_manage_shelves();
         void show_book_shelves(const std::string &book_id);
@@ -482,7 +493,7 @@ namespace novelreader
 
         void draw_inline_image(const reader::LayoutBlock &block, int y, int shift = 0) const;
 
-        void save_library_preferences();
+        void save_library_preferences(bool force = false);
         void release_image();
         std::string selected_filename() const;
         void refresh_library(const std::string &keep);
@@ -633,6 +644,8 @@ namespace novelreader
         bool library_search_active_ = false, add_book_menu_ = false;
         int library_scroll_ = 0, library_scroll_drawn_ = 0, library_scroll_from_ = 0, library_drag_origin_ = 0;
         std::uint64_t library_scroll_started_ = 0;
+        mutable std::uint64_t list_marquee_started_ = 0;
+        mutable std::string list_marquee_key_;
         bool library_scrolling_down_ = true, library_dragging_ = false;
         std::string library_query_;
         Screen settings_return_ = Screen::Home, bookmarks_return_ = Screen::Home;

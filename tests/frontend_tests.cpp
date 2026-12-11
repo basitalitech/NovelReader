@@ -1053,7 +1053,13 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 14 && app.setting_first_ == 9, "Settings did not scroll down to Auto-scan books");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 14 && app.setting_first_ == 9, "Focus moved below Auto-scan books");
+            check(app.setting_row_ == 15 && app.setting_first_ == 10, "Settings did not scroll down to Library view");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 16 && app.setting_first_ == 11, "Settings did not scroll down to Library grid size");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 17 && app.setting_first_ == 12, "Settings did not scroll down to Cover titles");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 17 && app.setting_first_ == 12, "Focus moved below Cover titles");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0, "Touch Settings reset failed");
             footer(SCE_CTRL_CIRCLE);
@@ -1368,7 +1374,7 @@ struct FrontendTest
                 app.ensure_library_visible();
                 settle_visible_assets(app);
             }
-            check(app.covers_.size() == 12, "Cover cache is not bounded");
+            check(app.covers_.size() == App::cover_cache_limit, "Cover cache is not bounded");
             const auto count = app.covers_.size();
             app.navigate(2);
             app.sync_covers();
@@ -2586,19 +2592,19 @@ struct FrontendTest
             tap.y = back.y + 16;
             app.gesture(tap);
             check(app.menu_title_ == "Options" && app.menu_selected_ == 2, "Submenu arrow did not restore parent selection");
-            check(app.menu_.size() == 7 && app.menu_[0].command == Command::Details && app.menu_[1].command == Command::Search &&
+            check(app.menu_.size() == 8 && app.menu_[0].command == Command::Details && app.menu_[1].command == Command::Search &&
                       app.menu_[2].command == Command::Sort && app.menu_[3].command == Command::ShelvesMenu &&
-                      app.menu_[4].command == Command::AddBook && app.menu_[5].command == Command::ScanBooksFolder &&
-                      app.menu_[6].command == Command::Exit,
+                      app.menu_[4].command == Command::LibraryLayoutMenu && app.menu_[5].command == Command::AddBook &&
+                      app.menu_[6].command == Command::ScanBooksFolder && app.menu_[7].command == Command::Exit,
                   "Library Options order changed");
-            app.set_focus(2004);
+            app.set_focus(2005);
             app.input(SCE_CTRL_CROSS);
             check(app.menu_title_ == "Add a new book" && app.menu_parents_.size() == 1 && app.menu_.size() == 3 &&
                       app.menu_[0].command == Command::Import && app.menu_[1].command == Command::Online &&
                       app.menu_[2].command == Command::WifiUpload,
                   "Library Add a new book did not open the import/online/wifi submenu");
             app.input(SCE_CTRL_CIRCLE);
-            check(app.menu_title_ == "Options" && app.menu_selected_ == 4, "Add book Back did not restore Library Options");
+            check(app.menu_title_ == "Options" && app.menu_selected_ == 5, "Add book Back did not restore Library Options");
             tap.x = 300;
             tap.y = 200;
             app.gesture(tap);
@@ -3174,6 +3180,133 @@ struct FrontendTest
                 rmdir("uma0:/RecTest");
                 std::remove(shelves_path.c_str());
                 std::remove(ignored_path.c_str());
+            }
+
+            // v0.9.5 Library View Customization tests: 3/4/5-col grid sizes, cover-only titles toggle, List view, and Settings rows 15-17.
+            {
+                reader::Settings view_settings;
+                view_settings.auto_scan_books = false;
+                reader::save_settings(settings_path, view_settings);
+                vita2d_pgf font;
+                App app(&font);
+                app.navigate(1);
+                app.entries_.clear();
+                for (int i = 0; i < 16; ++i)
+                {
+                    reader::LibraryItem item;
+                    item.filename = "view_book_" + std::to_string(i) + ".txt";
+                    item.title = "View Book " + std::to_string(i);
+                    item.author = "Author " + std::to_string(i);
+                    item.path = books_directory + "/" + item.filename;
+                    item.chapters = 5;
+                    item.progress.percent = (i * 7) % 101;
+                    item.progress.last_read = i ? static_cast<std::uint64_t>(1700000000 + i * 100) : 0;
+                    app.entries_.push_back(std::move(item));
+                }
+                app.sort_ = reader::LibrarySort::Title;
+                app.filter_ = reader::LibraryFilter::All;
+                app.active_shelf_.clear();
+                app.refresh_library("");
+
+                // 1. Open View and layout from Library -> Options (Start) and verify submenu + active states
+                app.show_more();
+                check(std::any_of(app.menu_.begin(), app.menu_.end(), [](const Action &a)
+                                  { return a.command == Command::LibraryLayoutMenu; }),
+                      "Library Options missing View and layout");
+                app.show_sort();
+                check(std::any_of(app.menu_.begin(), app.menu_.end(), [](const Action &a)
+                                  { return a.command == Command::LibraryLayoutMenu; }),
+                      "Library Sort/Filter missing View and layout");
+                app.perform({"View and layout", 0, Command::LibraryLayoutMenu});
+                check(app.menu_.size() == 6 && app.menu_option_active(Command::LibraryViewGrid) &&
+                          app.menu_option_active(Command::LibraryGridNormal) &&
+                          app.menu_option_active(Command::LibraryToggleTitles),
+                      "View and layout popup defaults mismatch");
+
+                // 2. Switch to Large (3 columns) and verify Up/Down row stride == 3
+                app.perform({"Grid size: Large (3 cols)", 0, Command::LibraryGridLarge});
+                app.close_menu();
+                check(app.current_library_layout().columns == 3, "Large grid did not switch to 3 columns");
+                app.set_focus(1000);
+                app.input(SCE_CTRL_DOWN);
+                check(app.selected_ == 3, "Large 3-col grid Down did not advance by 3");
+                app.input(SCE_CTRL_UP);
+                check(app.selected_ == 0, "Large 3-col grid Up did not return to 0");
+                app.input(SCE_CTRL_UP);
+                check(focus(app) == 200, "Up from top row of 3-col grid did not reach Add Book");
+                app.draw_library();
+
+                // 3. Switch to Compact (5 columns) + hide titles below covers
+                app.perform({"Grid size: Compact (5 cols)", 0, Command::LibraryGridCompact});
+                app.perform({"Show titles below covers", 0, Command::LibraryToggleTitles});
+                check(app.current_library_layout().columns == 5 && !app.current_library_layout().show_titles,
+                      "Compact cover-only settings did not apply");
+                app.set_focus(1000);
+                app.input(SCE_CTRL_DOWN);
+                check(app.selected_ == 5, "Compact 5-col grid Down did not advance by 5");
+                app.draw_library();
+
+                // 4. Switch to List view: verify selected item stays visible, disabled grid options in popup, Up/Down by 1, Left/Right page jump, touch drag & tap
+                app.perform({"View: List", 0, Command::LibraryViewList});
+                check(app.current_library_layout().list && app.current_library_layout().columns == 1 &&
+                          app.selected_ == 5 && app.selected_ >= app.library_first() && app.selected_ < app.library_end(),
+                      "List view did not activate or keep selected book visible");
+                app.show_library_layout();
+                check(!app.menu_[2].enabled && !app.menu_[3].enabled && !app.menu_[4].enabled && !app.menu_[5].enabled,
+                      "Grid options should be disabled in View and layout popup while in List view");
+                app.close_menu();
+                app.focus_library_book(0);
+                app.ensure_library_visible(false);
+                app.input(SCE_CTRL_DOWN);
+                check(app.selected_ == 1, "List view Down did not advance by 1");
+                app.input(SCE_CTRL_RIGHT);
+                check(app.selected_ == 5, "List view Right did not jump forward by list_page");
+                app.input(SCE_CTRL_LEFT);
+                check(app.selected_ == 1, "List view Left did not jump backward by list_page");
+                app.input(SCE_CTRL_UP);
+                check(app.selected_ == 0, "List view Up did not return to 0");
+                app.input(SCE_CTRL_UP);
+                check(focus(app) == 200, "List view Up from row 0 did not reach Add Book");
+                app.draw_library();
+                verify_graph(app);
+
+                // Tap row 1 in List view opens Book details
+                const auto row1 = app.current_library_layout().item_rect(1, app.library_scroll_drawn_);
+                app.gesture({reader::controls::GestureKind::Tap, static_cast<float>(row1.x + 120),
+                             static_cast<float>(row1.y + 40), 0, 0, 1,
+                             static_cast<float>(row1.x + 120), static_cast<float>(row1.y + 40)});
+                check(app.screen_ == Screen::Book && app.selected_ == 1, "Tap in List view did not open Book details");
+                app.input(SCE_CTRL_CIRCLE);
+                check(app.screen_ == Screen::Library && app.current_library_layout().list, "Returning from Book details lost List view");
+
+                // 5. Verify persistence to disk
+                const auto persisted = reader::load_settings(settings_path);
+                check(persisted.library_view == static_cast<int>(reader::LibraryViewMode::List) &&
+                          persisted.library_grid_size == static_cast<int>(reader::LibraryGridSize::Compact) &&
+                          !persisted.library_show_titles,
+                      "Library layout changes did not persist to settings.txt");
+
+                // 6. Verify Settings rows 15-17: adjust, Cancel discards, Reset restores defaults, Apply persists
+                app.navigate(3);
+                app.setting_row_ = 15;
+                app.ensure_setting_visible();
+                app.draw_settings();
+                app.adjust_setting(15, -1); // List -> Grid
+                app.adjust_setting(16, -2); // Compact -> Large
+                app.adjust_setting(17, 1);  // Hide -> Show
+                check(app.settings_.library_view == 0 && app.settings_.library_grid_size == 0 && app.settings_.library_show_titles,
+                      "Settings rows 15-17 did not adjust library view preferences");
+                app.finish_settings(false); // Cancel
+                check(app.settings_.library_view == 1 && app.settings_.library_grid_size == 2 && !app.settings_.library_show_titles,
+                      "Cancel in Settings did not restore prior library view preferences");
+                app.navigate(3);
+                app.perform({"Reset", 0, Command::ResetSettings});
+                check(app.settings_.library_view == 0 && app.settings_.library_grid_size == 1 && app.settings_.library_show_titles,
+                      "ResetSettings did not restore default library view preferences");
+                app.finish_settings(true); // Apply
+                const auto after_reset = reader::load_settings(settings_path);
+                check(after_reset.library_view == 0 && after_reset.library_grid_size == 1 && after_reset.library_show_titles,
+                      "Applied reset settings did not persist");
             }
         }
 };

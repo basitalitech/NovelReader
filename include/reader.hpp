@@ -139,6 +139,17 @@ namespace reader
         PageTurns = 1, // Right zone = next page, left zone = previous page.
         Reversed = 2   // Left zone = next page, right zone = previous page.
     };
+    enum class LibraryViewMode
+    {
+        Grid = 0,
+        List = 1
+    };
+    enum class LibraryGridSize
+    {
+        Large = 0,   // 3 columns
+        Normal = 1,  // 4 columns (default)
+        Compact = 2  // 5 columns
+    };
     constexpr int page_theme_count = 5;
     constexpr int night_dimmer_max = 5;      // 0 = Off, 1..5 = 15%..75% darkness.
     constexpr int blue_light_warmth_max = 3; // 0 = Off, 1 = Warm, 2 = Amber, 3 = Deep.
@@ -170,6 +181,9 @@ namespace reader
         std::string custom_font = {};
         bool auto_scan_books = true;
         std::string library_shelf = {};
+        int library_view = static_cast<int>(LibraryViewMode::Grid);
+        int library_grid_size = static_cast<int>(LibraryGridSize::Normal);
+        bool library_show_titles = true;
     };
 
     struct BookmarkPosition
