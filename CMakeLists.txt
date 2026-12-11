@@ -8,7 +8,7 @@ if(NOT NOVELREADER_HOST_TESTS AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "Vita toolchain")
 endif()
 
-project(NovelReader VERSION 0.9.3 LANGUAGES C CXX)
+project(NovelReader VERSION 0.9.4 LANGUAGES C CXX)
 option(NOVELREADER_PROFILE "Aggregate performance timings (Vita: performance.csv on clean exit)" OFF)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,7 +47,7 @@ endif()
 target_link_libraries(reader_core PRIVATE epub_dependencies mbedcrypto)
 target_include_directories(reader_core PUBLIC include)
 target_compile_options(reader_core PRIVATE -Wall -Wextra -Wpedantic)
-add_library(reader_online src/online_html.cpp src/online_adapter.cpp src/online_service.cpp)
+add_library(reader_online src/online_html.cpp src/online_adapter.cpp src/online_service.cpp src/wifi_server.cpp)
 target_include_directories(reader_online PUBLIC include)
 target_link_libraries(reader_online PUBLIC reader_core PRIVATE novel_lua CURL::libcurl)
 target_compile_options(reader_online PRIVATE -Wall -Wextra -Wpedantic)
@@ -98,6 +98,11 @@ if(NOVELREADER_HOST_TESTS)
         NOVELREADER_TEST_ICON="${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/icon0.png")
     target_compile_options(online_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME online_sources COMMAND online_tests)
+    add_executable(wifi_server_tests tests/wifi_server_tests.cpp)
+    target_link_libraries(wifi_server_tests PRIVATE reader_online epub_dependencies)
+    target_compile_options(wifi_server_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME wifi_book_uploader COMMAND wifi_server_tests)
+    set_tests_properties(wifi_book_uploader PROPERTIES TIMEOUT 30)
     # Exercise the actual Vita initialization path without Vita hardware or HTTP.
     add_executable(vita_network_tests tests/vita_network_tests.cpp src/online_service.cpp)
     target_include_directories(vita_network_tests PRIVATE tests/vita_stubs)
@@ -171,7 +176,7 @@ else()
     vita_create_self(eboot.bin novelreader UNSAFE)
     include(cmake/CheckLiveAreaAssets.cmake)
     vita_create_vpk(NovelReader.vpk NVRD00001 eboot.bin
-        VERSION "00.93" NAME "NovelReader"
+        VERSION "00.94" NAME "NovelReader"
         FILE third_party/flite/COPYING licenses/flite-COPYING.txt
         FILE third_party/flite/ACKNOWLEDGEMENTS licenses/flite-ACKNOWLEDGEMENTS.txt
         FILE third_party/tinyxml2/LICENSE.txt licenses/tinyxml2-LICENSE.txt

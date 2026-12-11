@@ -221,8 +221,10 @@ struct FrontendTest
                 book << "A rare phrase to find in the book.\n";
             }
             reader::Progress saved;
+            reader::Settings relink_settings{};
+            relink_settings.auto_scan_books = false;
             check(saved.add_bookmark({0, 0, {}}) && reader::save_progress(original_save, saved) &&
-                      reader::save_library(library_path, {original}) && reader::save_settings(settings_path, {}),
+                      reader::save_library(library_path, {original}) && reader::save_settings(settings_path, relink_settings),
                   "Relink fixture failed");
             vita2d_pgf font;
             App app(&font);
@@ -303,6 +305,11 @@ struct FrontendTest
                 write("ux0:/First/Folder/Row " + std::to_string(i) + ".txt");
             symlink("Book.TXT", "ux0:/First/linked.txt");
             check(reader::save_library(library_path, {}), "Reset browser collection");
+            {
+                reader::Settings s{};
+                s.auto_scan_books = false;
+                check(reader::save_settings(settings_path, s), "Disable auto-scan for legacy browser fixture");
+            }
             vita2d_pgf font;
             App app(&font);
             app.message_.clear();
@@ -318,11 +325,13 @@ struct FrontendTest
                 app.input(SCE_CTRL_CROSS);
                 wait_browser(app);
             };
-            check(app.entries_.size() == 1 && app.entries_.front().path == "ux0:/",
-                  "Only ux0:/ should be listed as navigable storage");
-            app.browse_folder("uma0:/");
+            check(app.entries_.size() == 2 &&
+                      std::any_of(app.entries_.begin(), app.entries_.end(), [](const reader::LibraryItem &i) { return i.path == "ux0:/"; }) &&
+                      std::any_of(app.entries_.begin(), app.entries_.end(), [](const reader::LibraryItem &i) { return i.path == "uma0:/"; }),
+                  "Mounted user partitions ux0:/ and uma0:/ should be listed as navigable storage");
+            app.browse_folder("os0:/");
             wait_browser(app);
-            check(app.order_.empty() && !app.browser_error_.empty(), "Non-ux0 storage should not be navigable");
+            check(app.order_.empty() && !app.browser_error_.empty(), "System partition os0:/ should not be navigable");
             app.browse_folder("");
             wait_browser(app);
             choose("ux0:/");
@@ -607,7 +616,9 @@ struct FrontendTest
                 saved.has_bookmark = true;
                 check(reader::save_progress(reader::progress_path(progress_directory, name), saved), "Input bookmark fixture");
             }
-            check(reader::save_library(library_path, names) && reader::save_settings(settings_path, {}), "Input library fixture");
+            reader::Settings input_settings{};
+            input_settings.auto_scan_books = false;
+            check(reader::save_library(library_path, names) && reader::save_settings(settings_path, input_settings), "Input library fixture");
             vita2d_pgf font;
             App app(&font);
             app.message_.clear();
@@ -689,8 +700,10 @@ struct FrontendTest
             check(app.widgets().size() == 2 && app.toolbar()[0].label == "Select" && app.toolbar()[0].enabled,
                   "Book details retained Bookmark or lost the Select hint");
             app.show_more();
-            check(app.menu_.size() == 2 &&
-                      app.menu_[0].command == Command::RemoveBook && app.menu_[1].button == SCE_CTRL_CIRCLE,
+            check(app.menu_.size() == 3 &&
+                      app.menu_[0].command == Command::BookShelves &&
+                      app.menu_[1].command == Command::RemoveBook &&
+                      app.menu_[2].button == SCE_CTRL_CIRCLE,
                   "Book details Options retained reading, bookmark, full title or exit actions");
             app.input(SCE_CTRL_CIRCLE);
             reader::font_draws.clear();
@@ -1038,7 +1051,9 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 13 && app.setting_first_ == 8, "Settings did not scroll down to Paragraph spacing");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 13 && app.setting_first_ == 8, "Focus moved below Paragraph spacing");
+            check(app.setting_row_ == 14 && app.setting_first_ == 9, "Settings did not scroll down to Auto-scan books");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 14 && app.setting_first_ == 9, "Focus moved below Auto-scan books");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0, "Touch Settings reset failed");
             footer(SCE_CTRL_CIRCLE);
@@ -1202,7 +1217,9 @@ struct FrontendTest
                 check(reader::save_progress(reader::progress_path(progress_directory, name), saved), "Cache progress fixture");
             }
             check(reader::save_library(library_path, names), "Cache library fixture");
-            check(reader::save_settings(settings_path, {}), "Cache settings fixture");
+            reader::Settings cache_settings{};
+            cache_settings.auto_scan_books = false;
+            check(reader::save_settings(settings_path, cache_settings), "Cache settings fixture");
             vita2d_pgf font;
             App app(&font);
             app.message_.clear();
@@ -1831,7 +1848,9 @@ struct FrontendTest
             }
             check(reader::save_library(library_path, {comfort_book}), "Cannot save comfort fixture library");
             check(reader::save_progress(reader::progress_path(progress_directory, comfort_book), {}), "Cannot reset comfort progress");
-            check(reader::save_settings(settings_path, reader::Settings{}), "Cannot reset settings for comfort test");
+            reader::Settings comfort_settings{};
+            comfort_settings.auto_scan_books = false;
+            check(reader::save_settings(settings_path, comfort_settings), "Cannot reset settings for comfort test");
 
             test_power_tick_count() = 0;
             test_last_power_tick_type() = -1;
@@ -2035,7 +2054,9 @@ struct FrontendTest
                 std::ofstream legacy(reader::progress_path(progress_directory, chapters_txt));
                 legacy << "NRP1\n" << ch2_global << " 0 0\n";
             }
-            check(reader::save_settings(settings_path, reader::Settings{}), "Cannot reset settings for typography test");
+            reader::Settings typo_settings{};
+            typo_settings.auto_scan_books = false;
+            check(reader::save_settings(settings_path, typo_settings), "Cannot reset settings for typography test");
 
             {
                 App app(&pgf);
@@ -2117,7 +2138,9 @@ struct FrontendTest
         static void run()
         {
             mkdir(thumbnails_directory.c_str(), 0777);
-            check(reader::save_settings(settings_path, reader::Settings{}), "Cannot initialize fixture preferences");
+            reader::Settings init_settings{};
+            init_settings.auto_scan_books = false;
+            check(reader::save_settings(settings_path, init_settings), "Cannot initialize fixture preferences");
             check(reader::save_library(library_path, {}), "Cannot reset fixture library");
             check(reader::save_progress(reader::progress_path(progress_directory, "@welcome"), {}), "Cannot reset guide history");
             reader::font_draws.clear();
@@ -2261,7 +2284,7 @@ struct FrontendTest
             check(focus(app) >= 1000, "Down moved focus out of the book row");
             app.set_focus(200);
             app.input(SCE_CTRL_CROSS);
-            check(app.add_book_menu_ && app.menu_.size() == 2, "Add Book does not show two import choices");
+            check(app.add_book_menu_ && app.menu_.size() == 3, "Add Book does not show three import choices");
             const auto selection = app.selected_;
             verify_graph(app);
             app.input(SCE_CTRL_DOWN);
@@ -2563,16 +2586,19 @@ struct FrontendTest
             tap.y = back.y + 16;
             app.gesture(tap);
             check(app.menu_title_ == "Options" && app.menu_selected_ == 2, "Submenu arrow did not restore parent selection");
-            check(app.menu_.size() == 5 && app.menu_[0].command == Command::Details && app.menu_[1].command == Command::Search &&
-                      app.menu_[2].command == Command::Sort && app.menu_[3].command == Command::AddBook && app.menu_[4].command == Command::Exit,
+            check(app.menu_.size() == 7 && app.menu_[0].command == Command::Details && app.menu_[1].command == Command::Search &&
+                      app.menu_[2].command == Command::Sort && app.menu_[3].command == Command::ShelvesMenu &&
+                      app.menu_[4].command == Command::AddBook && app.menu_[5].command == Command::ScanBooksFolder &&
+                      app.menu_[6].command == Command::Exit,
                   "Library Options order changed");
-            app.set_focus(2003);
+            app.set_focus(2004);
             app.input(SCE_CTRL_CROSS);
-            check(app.menu_title_ == "Add a new book" && app.menu_parents_.size() == 1 && app.menu_.size() == 2 &&
-                      app.menu_[0].command == Command::Import && app.menu_[1].command == Command::Online,
-                  "Library Add a new book did not open the import/online submenu");
+            check(app.menu_title_ == "Add a new book" && app.menu_parents_.size() == 1 && app.menu_.size() == 3 &&
+                      app.menu_[0].command == Command::Import && app.menu_[1].command == Command::Online &&
+                      app.menu_[2].command == Command::WifiUpload,
+                  "Library Add a new book did not open the import/online/wifi submenu");
             app.input(SCE_CTRL_CIRCLE);
-            check(app.menu_title_ == "Options" && app.menu_selected_ == 3, "Add book Back did not restore Library Options");
+            check(app.menu_title_ == "Options" && app.menu_selected_ == 4, "Add book Back did not restore Library Options");
             tap.x = 300;
             tap.y = 200;
             app.gesture(tap);
@@ -2899,6 +2925,11 @@ struct FrontendTest
             seed_stats.today_ymd = 20261210;
             seed_stats.pages_turned = 42;
             check(reader::save_stats(stats_path, seed_stats), "Could not seed stats.txt");
+            {
+                reader::Settings home_settings{};
+                home_settings.auto_scan_books = false;
+                check(reader::save_settings(settings_path, home_settings), "Could not save Home polish settings");
+            }
 
             {
                 App app(&pgf);
@@ -3013,6 +3044,137 @@ struct FrontendTest
                 std::remove(reader::progress_path(progress_directory, books[i]).c_str());
             }
             std::remove(stats_path.c_str());
+
+            // v0.9.4: Auto-scan, recursive import, custom shelves, Wi-Fi upload screen, and VPK update prompt.
+            {
+                std::remove(shelves_path.c_str());
+                std::remove(ignored_path.c_str());
+                mkdir((books_directory + "/AutoSub").c_str(), 0777);
+                const std::string auto_book = "AutoSub/discovered.txt";
+                {
+                    std::ofstream out(books_directory + "/" + auto_book);
+                    out << "Auto-discovered story text.\n";
+                }
+                reader::Settings s{};
+                s.auto_scan_books = true;
+                check(reader::save_settings(settings_path, s), "Save auto-scan enabled settings");
+                check(reader::save_library(library_path, {}), "Reset library for v0.9.4 tests");
+
+                // 1. Startup auto-scan discovers books in ux0:data/NovelReader/books/
+                {
+                    vita2d_pgf font;
+                    App app(&font);
+                    check(std::find(app.library_books_.begin(), app.library_books_.end(), auto_book) != app.library_books_.end(),
+                          "Startup auto-scan did not discover book in books/");
+                    // Remove book -> recorded in ignored.txt
+                    app.navigate(1);
+                    app.refresh_library(auto_book);
+                    app.perform({"Confirm remove", 0, Command::ConfirmRemoveBook});
+                    check(std::find(app.library_books_.begin(), app.library_books_.end(), auto_book) == app.library_books_.end(),
+                          "Book was not removed");
+                    check(std::find(app.ignored_books_.begin(), app.ignored_books_.end(), auto_book) != app.ignored_books_.end(),
+                          "Removed local book was not added to ignored list");
+                }
+                // 2. Relaunch does not resurrect ignored book
+                {
+                    vita2d_pgf font;
+                    App app(&font);
+                    check(std::find(app.library_books_.begin(), app.library_books_.end(), auto_book) == app.library_books_.end(),
+                          "Auto-scan resurrected removed book");
+                }
+
+                // 3. Recursive folder import from uma0:/
+                mkdir("uma0:/RecTest", 0777);
+                mkdir("uma0:/RecTest/Nested", 0777);
+                {
+                    std::ofstream a("uma0:/RecTest/One.txt");
+                    a << "Book one.\n";
+                    std::ofstream b("uma0:/RecTest/Nested/Two.txt");
+                    b << "Book two.\n";
+                }
+                {
+                    vita2d_pgf font;
+                    App app(&font);
+                    app.navigate(1);
+                    app.begin_import();
+                    wait_browser(app);
+                    app.browse_folder("uma0:/RecTest");
+                    wait_browser(app);
+                    check(app.recursive_import_target() == "uma0:/RecTest/Nested", "Highlighted subfolder recursive target mismatch");
+                    app.set_item(1); // Highlight One.txt -> targets current folder uma0:/RecTest
+                    check(app.recursive_import_target() == "uma0:/RecTest", "Current folder recursive target mismatch");
+                    app.begin_recursive_import();
+                    for (int i = 0; i < 400 && app.browser_import_busy_; ++i)
+                    {
+                        app.tick_browser();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    check(!app.browser_import_busy_, "Recursive import timed out");
+                    check(std::find(app.library_books_.begin(), app.library_books_.end(), "uma0:/RecTest/One.txt") != app.library_books_.end() &&
+                              std::find(app.library_books_.begin(), app.library_books_.end(), "uma0:/RecTest/Nested/Two.txt") != app.library_books_.end(),
+                          "Recursive import missed nested books");
+                    app.finish_import("");
+
+                    // 4. Custom shelves: create, assign, filter, rename, delete
+                    check(reader::add_shelf(app.shelves_, "Favorites") && reader::save_shelves(shelves_path, app.shelves_),
+                          "Add shelf failed");
+                    app.shelf_book_target_ = "uma0:/RecTest/One.txt";
+                    app.perform({"Favorites", 0, Command::ToggleBookShelf, true, 0});
+                    check(reader::book_in_shelf(app.shelves_, "uma0:/RecTest/One.txt", "Favorites"),
+                          "ToggleBookShelf did not assign book");
+                    app.close_menu();
+                    app.perform({"Favorites", 0, Command::SelectShelf, true, 1});
+                    check(app.active_shelf_ == "Favorites" && app.order_.size() == 1 &&
+                              app.entries_[app.order_[0]].filename == "uma0:/RecTest/One.txt",
+                          "Shelf filter did not narrow library");
+                    app.perform({"All shelves", 0, Command::SelectShelf, true, 0});
+                    check(app.active_shelf_.empty() && app.order_.size() >= 2, "Clearing shelf filter failed");
+
+                    // 5. Wi-Fi upload screen start & stop
+                    app.perform({"Wi-Fi upload", 0, Command::WifiUpload});
+                    check(app.screen_ == Screen::WifiUpload && app.wifi_server_.running() && app.keep_awake_active(),
+                          "Wi-Fi uploader screen did not start server or keep-awake");
+                    app.draw_frame();
+                    app.input(SCE_CTRL_CIRCLE);
+                    check(app.screen_ == Screen::Library && !app.wifi_server_.running(),
+                          "Circle did not stop Wi-Fi server and return to Library");
+                }
+
+                // 6. CheckUpdates with VPK asset exposes Download VPK action
+                {
+                    const std::string asset_url = "https://github.com/basitalitech/NovelReader/releases/download/v9.9.9/NovelReader.vpk";
+                    const std::string release_json =
+                        "{\"tag_name\":\"v9.9.9\",\"draft\":false,\"prerelease\":false,\"assets\":["
+                        "{\"name\":\"NovelReader.vpk\",\"browser_download_url\":\"" + asset_url + "\",\"size\":1024}]}";
+                    vita2d_pgf font;
+                    App app(&font, reader::speech::platform_audio,
+                            [&](const std::string &) { return release_json; });
+                    app.navigate(4);
+                    app.perform({"Check for Updates", 0, Command::CheckUpdates});
+                    for (int i = 0; i < 400 && app.online_busy_; ++i)
+                    {
+                        app.tick_online();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    check(!app.online_busy_ && app.update_download_ready_ && app.pending_update_url_ == asset_url,
+                          "CheckUpdates did not enable Download VPK prompt");
+                    const auto w = app.widgets();
+                    check(std::any_of(w.begin(), w.end(), [](const App::Widget &ctrl)
+                                      { return ctrl.action.command == Command::DownloadUpdate; }),
+                          "Feedback modal missing Download VPK widget");
+                    app.perform({"Dismiss", 0, Command::Dismiss});
+                    check(!app.update_download_ready_, "Dismiss did not clear update_download_ready_");
+                }
+
+                std::remove((books_directory + "/" + auto_book).c_str());
+                rmdir((books_directory + "/AutoSub").c_str());
+                std::remove("uma0:/RecTest/Nested/Two.txt");
+                rmdir("uma0:/RecTest/Nested");
+                std::remove("uma0:/RecTest/One.txt");
+                rmdir("uma0:/RecTest");
+                std::remove(shelves_path.c_str());
+                std::remove(ignored_path.c_str());
+            }
         }
 };
 int main(int argc, char **argv)

@@ -674,7 +674,17 @@ namespace reader
                                                 result.paragraph_spacing = bounded(paragraph_spacing);
                                                 std::string custom_font;
                                                 if (input >> std::quoted(custom_font) && custom_font.size() <= 128)
+                                                {
                                                     result.custom_font = std::move(custom_font);
+                                                    int auto_scan = 1;
+                                                    if (input >> auto_scan)
+                                                    {
+                                                        result.auto_scan_books = auto_scan != 0;
+                                                        std::string shelf;
+                                                        if (input >> std::quoted(shelf) && shelf.size() <= max_shelf_name_bytes)
+                                                            result.library_shelf = std::move(shelf);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -708,6 +718,7 @@ namespace reader
         const perf::Scope timing(perf::Event::SettingsWrite);
         std::ostringstream output;
         const std::string safe_custom = settings.custom_font.size() > 128 ? settings.custom_font.substr(0, 128) : settings.custom_font;
+        const std::string safe_shelf = valid_shelf_name(settings.library_shelf) ? settings.library_shelf : std::string{};
         output << "NRS4\n"
                << bounded(settings.font) << ' ' << bounded(settings.spacing) << ' '
                << std::max(0, std::min(page_theme_count - 1, settings.theme)) << ' ' << bounded(settings.library_sort) << ' '
@@ -724,7 +735,9 @@ namespace reader
                << std::max(0, std::min(1, settings.text_align)) << ' '
                << bounded(settings.paragraph_indent) << ' '
                << bounded(settings.paragraph_spacing) << ' '
-               << std::quoted(safe_custom) << '\n';
+               << std::quoted(safe_custom) << ' '
+               << (settings.auto_scan_books ? 1 : 0) << ' '
+               << std::quoted(safe_shelf) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

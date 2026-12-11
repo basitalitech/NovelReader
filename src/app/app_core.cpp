@@ -9,6 +9,9 @@ namespace novelreader
     const std::string settings_path = root + "/settings.txt";
     const std::string library_path = root + "/library.txt";
     const std::string stats_path = root + "/stats.txt";
+    const std::string shelves_path = root + "/shelves.txt";
+    const std::string ignored_path = root + "/ignored.txt";
+    const std::string updates_directory = root + "/updates";
 
     const Palette palettes[5] = {
         {rgb(23, 23, 25), rgb(41, 38, 46), rgb(239, 234, 225),
@@ -58,6 +61,13 @@ namespace novelreader
             SceIoStat state{};
             library_writable_ = sceIoGetstat(library_path.c_str(), &state) < 0;
         }
+        reader::load_shelves(shelves_path, shelves_);
+        reader::load_ignored_books(ignored_path, ignored_books_);
+        if (!settings_.library_shelf.empty() &&
+            std::find(shelves_.shelves.begin(), shelves_.shelves.end(), settings_.library_shelf) != shelves_.shelves.end())
+            active_shelf_ = settings_.library_shelf;
+        if (settings_.auto_scan_books && library_writable_)
+            scan_books_folder(false);
         draw_startup(0.25f, "Reading book metadata");
         scan({}, false, true);
         prepare_startup_views();
@@ -68,6 +78,7 @@ namespace novelreader
     App::~App()
     {
         reader_loader_.stop();
+        wifi_server_.stop();
         flush_stats();
         speech_.stop();
         online_.cancel();
@@ -194,6 +205,7 @@ namespace novelreader
     {
         tick_browser();
         tick_reader_load();
+        tick_wifi_upload();
         if (auto asset = library_assets_.poll())
         {
             if (asset->kind != LibraryAsset::Kind::CacheOnly && !asset->discarded)
@@ -310,6 +322,8 @@ namespace novelreader
             draw_illustrations();
         else if (screen_ == Screen::Image)
             draw_image();
+        else if (screen_ == Screen::WifiUpload)
+            draw_wifi_upload();
         else
             draw_settings();
         interface_layer_ = true;
@@ -373,7 +387,9 @@ namespace novelreader
     {
         return speech_.status().state == reader::speech::State::Speaking ||
                reader_busy_ ||
-               (online_busy_ && retry_request_.action == reader::online::Action::Download);
+               wifi_server_.running() ||
+               (online_busy_ && (retry_request_.action == reader::online::Action::Download ||
+                                 retry_request_.action == reader::online::Action::DownloadUpdate));
     }
     void App::tick_power(std::uint64_t now)
     {
@@ -401,6 +417,13 @@ namespace novelreader
             finish_library_drag();
             cancel_reader_drag();
             quick_hud_drag_row_ = -1;
+            if (wifi_server_.running())
+            {
+                wifi_server_.stop();
+                wifi_status_.running = false;
+                wifi_status_.uploading = false;
+                wifi_status_.error = "Server stopped on suspend. Return to Library and re-open Wi-Fi upload.";
+            }
             const auto status = speech_.status();
             if (status.state == reader::speech::State::Speaking)
             {
@@ -608,12 +631,23 @@ namespace novelreader
                 navigate(0);
             return true;
         }
+        if (screen_ == Screen::WifiUpload)
+        {
+            if (pressed & SCE_CTRL_CIRCLE)
+                stop_wifi_upload(true);
+            return true;
+        }
         if (screen_ == Screen::Book)
         {
             if (pressed & SCE_CTRL_CIRCLE)
             {
                 screen_ = Screen::Library;
                 message_.clear();
+            }
+            else if (pressed & SCE_CTRL_SQUARE)
+            {
+                if (!order_.empty() && !entries_[order_[selected_]].guide)
+                    show_book_shelves(entries_[order_[selected_]].filename);
             }
             else if (pressed & SCE_CTRL_CROSS)
             {
@@ -1447,6 +1481,7 @@ namespace novelreader
                 book_search_.cancel();
                 book_search_.matches.clear();
             }
+            update_download_ready_ = false;
             message_.clear();
             feedback_page_ = 0;
             break;
@@ -1461,11 +1496,123 @@ namespace novelreader
             break;
         case Command::CheckUpdates:
         {
+            update_download_ready_ = false;
             reader::online::Request request;
             request.action = reader::online::Action::CheckUpdates;
             start_online(request);
             break;
         }
+        case Command::DownloadUpdate:
+        {
+            if (!update_download_ready_ || pending_update_url_.empty())
+                break;
+            update_download_ready_ = false;
+            reader::online::Request request;
+            request.action = reader::online::Action::DownloadUpdate;
+            request.url = pending_update_url_;
+            request.target_path = pending_update_path_;
+            request.expected_size = pending_update_size_;
+            start_online(request);
+            break;
+        }
+        case Command::WifiUpload:
+            start_wifi_upload();
+            break;
+        case Command::ImportRecursive:
+            begin_recursive_import();
+            break;
+        case Command::ScanBooksFolder:
+            scan_books_folder(true);
+            break;
+        case Command::ShelvesMenu:
+            show_shelves_menu();
+            break;
+        case Command::ManageShelves:
+            show_manage_shelves();
+            break;
+        case Command::SelectShelf:
+            if (action.index == 0)
+                active_shelf_.clear();
+            else if (action.index - 1 < shelves_.shelves.size())
+                active_shelf_ = shelves_.shelves[action.index - 1];
+            selected_ = 0;
+            refresh_library("");
+            update_cover();
+            save_library_preferences();
+            break;
+        case Command::NewShelf:
+            new_shelf_for_book_ = action.index != 0;
+            if (shelves_.shelves.size() >= reader::max_shelves)
+            {
+                notify("Maximum of 32 shelves reached.");
+                break;
+            }
+            open_keyboard(KeyboardPurpose::NewShelf, u"New shelf name");
+            break;
+        case Command::RenameShelf:
+            if (action.index < shelves_.shelves.size())
+            {
+                renaming_shelf_ = shelves_.shelves[action.index];
+                open_keyboard(KeyboardPurpose::RenameShelf, u"Rename shelf");
+            }
+            break;
+        case Command::DeleteShelf:
+            if (action.index < shelves_.shelves.size())
+            {
+                pending_delete_shelf_ = shelves_.shelves[action.index];
+                menu_title_ = "Delete shelf '" + pending_delete_shelf_ + "'?";
+                menu_ = {{"Yes, delete shelf", 0, Command::ConfirmDeleteShelf}, {"Cancel", 0}};
+                menu_selected_ = 1;
+                focus_memory_.erase(100);
+                ++folder_revision_;
+            }
+            break;
+        case Command::ConfirmDeleteShelf:
+            if (!pending_delete_shelf_.empty())
+            {
+                const std::string target = pending_delete_shelf_;
+                pending_delete_shelf_.clear();
+                if (reader::delete_shelf(shelves_, target) && reader::save_shelves(shelves_path, shelves_))
+                {
+                    if (active_shelf_ == target)
+                    {
+                        active_shelf_.clear();
+                        refresh_library("");
+                        save_library_preferences();
+                    }
+                    notify("Shelf deleted.");
+                }
+                else
+                    message_ = "Could not delete shelf. Check storage.";
+            }
+            break;
+        case Command::BookShelves:
+        {
+            const std::string target = (screen_ == Screen::Novel || screen_ == Screen::OnlineChapters)
+                                           ? (in_library() ? reader::library_identity(online_manifest_, books_directory) : std::string())
+                                           : selected_filename();
+            if (!target.empty() && target != "@welcome")
+                show_book_shelves(target);
+            break;
+        }
+        case Command::ToggleBookShelf:
+            if (!shelf_book_target_.empty() && action.index < shelves_.shelves.size())
+            {
+                const auto &shelf = shelves_.shelves[action.index];
+                const bool added = reader::toggle_book_shelf(shelves_, shelf_book_target_, shelf);
+                if (reader::save_shelves(shelves_path, shelves_))
+                {
+                    library_order_dirty_ = true;
+                    show_book_shelves(shelf_book_target_);
+                    notify(added ? ("Added to " + shelf + ".") : ("Removed from " + shelf + "."));
+                }
+                else
+                {
+                    reader::toggle_book_shelf(shelves_, shelf_book_target_, shelf);
+                    message_ = "Could not save shelves. Check storage.";
+                }
+            }
+            break;
         case Command::SaveBookmark:
             if (!lines_.empty())
             {
@@ -1670,6 +1817,7 @@ namespace novelreader
             }
             library_query_.clear();
             filter_ = reader::LibraryFilter::All;
+            active_shelf_.clear();
             selected_ = 0;
             refresh_library("");
             update_cover();
@@ -1690,9 +1838,11 @@ namespace novelreader
         case Command::ResetSettings:
         {
             const int sort = settings_.library_sort, filter = settings_.library_filter;
+            const std::string shelf = settings_.library_shelf;
             settings_ = reader::Settings{};
             settings_.library_sort = sort;
             settings_.library_filter = filter;
+            settings_.library_shelf = shelf;
             break;
         }
         case Command::Illustrations:
@@ -1762,6 +1912,16 @@ namespace novelreader
                 if (reader::save_library(library_path, books))
                 {
                     library_books_ = std::move(books);
+                    reader::remove_book_shelves(shelves_, filename);
+                    reader::save_shelves(shelves_path, shelves_);
+                    if (!reader::is_online_book(filename) && !reader::valid_device_path(filename))
+                    {
+                        if (std::find(ignored_books_.begin(), ignored_books_.end(), filename) == ignored_books_.end())
+                        {
+                            ignored_books_.push_back(filename);
+                            reader::save_ignored_books(ignored_path, ignored_books_);
+                        }
+                    }
                     navigate(1);
                     sidebar_focus_ = false;
                     scan();

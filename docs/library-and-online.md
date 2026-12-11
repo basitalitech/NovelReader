@@ -4,22 +4,42 @@
 
 ## Importing local books
 
-Open **Library → Add Book → Import books**, browse `ux0:`, toggle supported files
+Open **Library → Add Book → Import books**, browse mounted user storage (`ux0:`, `uma0:`, `imc0:`, `grw0:`), toggle supported files
 with Cross or a tap, then press **Square / Import selected**. Selections persist while browsing
 folders. The last directory is remembered for the session. Circle moves to the
-parent folder, then the storage list, then Library.
+parent folder, then the storage list, then Library. To import an entire folder tree,
+highlight or open a subfolder and choose **Options → Import folder (recursive)**.
 
-Only `ux0:` is exposed by the importer. Listing is not recursive and is limited
-to 20,000 entries per folder. Dot-prefixed entries and unsupported files are
+Mounted user partitions (`ux0:`, `uma0:`, `imc0:`, `grw0:`) are exposed by the importer while
+system partitions are excluded. Listing is limited to 20,000 entries per folder, and
+recursive import traverses up to 16 levels deep (2,000 folders max). Dot-prefixed entries and unsupported files are
 excluded. TXT, EPUB, and saved `.nvr` indexes can be imported; importing an index
 does not copy or relocate its chapter cache.
 
-Import records file references and leaves originals in place. Copying files into
-`ux0:data/NovelReader/books/` does not automatically add them to Library. Same-named
+Import records file references and leaves originals in place. With **Settings → Auto-scan books** enabled
+(default), `.txt` and `.epub` files placed in `ux0:data/NovelReader/books/` (excluding `Online/`) are
+automatically added on launch, or on demand via **Library → Options → Scan books folder**. Removing a
+local book inside `books/` records it in `ux0:data/NovelReader/ignored.txt` so it is not re-added automatically
+unless you re-import or re-upload it. Same-named
 books in different folders have separate identities. If you move or rename an
 imported TXT or EPUB, open its library details, choose **Locate file**, and select
-the moved book. This transfers its reading position and bookmarks. The replacement
+the moved book. This transfers its reading position, bookmarks, and shelf tags. The replacement
 must have the same format and be outside the current library.
+
+## Local Wi-Fi book uploader
+
+Open **Library → Add Book → Wi-Fi upload** to start NovelReader's built-in HTTP server on your local Wi-Fi
+network (`http://<vita-ip>:8080`, falling back to `8081`–`8085` if occupied). Open that address in any
+desktop or mobile browser on the same Wi-Fi to drag and drop `.epub` or `.txt` files (up to 32 MiB each)
+and optionally pick a custom shelf. Uploaded books are validated, saved non-destructively to
+`ux0:data/NovelReader/books/`, and added to your Library automatically. The Vita stays awake while the
+uploader screen is open; press **Circle** to stop the server and return to Library.
+
+## Custom shelves and tags
+
+Create up to 32 custom shelves from **Library → Triangle → Shelves** or **Library → Options → Shelves / Tags**.
+Assign a book to one or more shelves from **Book details → Square (Shelves)** or **Options → Shelves / Tags**.
+Shelves compose with sorting, reading status filters, and title search, and persist in `ux0:data/NovelReader/shelves.txt`.
 
 Metadata is retained across screen visits. **Triangle / Refresh folder** in the
 import browser rereads that directory and refreshes metadata for imported books
@@ -82,6 +102,9 @@ connection failures. Limits include 4 MiB per response, 2 MiB per chapter text,
 | Location | Contents |
 | --- | --- |
 | `ux0:data/NovelReader/library.txt` | Imported membership and online favorites |
+| `ux0:data/NovelReader/shelves.txt` | Custom shelves / tags and book assignments |
+| `ux0:data/NovelReader/ignored.txt` | Books removed from Library that should be skipped by `books/` auto-scan |
+| `ux0:data/NovelReader/updates/` | Verified release `.vpk` packages downloaded from GitHub Releases |
 | `ux0:data/NovelReader/settings.txt` | Reader and library preferences |
 | `ux0:data/NovelReader/progress/` | Per-book reading position and bookmark |
 | `ux0:data/NovelReader/thumbnails/` | Reusable Library and Home cover thumbnails. Missing or stale thumbnails rebuild from the originals |

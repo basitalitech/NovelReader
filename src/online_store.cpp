@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <mbedtls/sha256.h>
+#include "unzip.h"
 #include <dirent.h>
 #include <unistd.h>
 #include <cerrno>
@@ -56,6 +57,57 @@ namespace reader
             if (host.find_first_not_of("0123456789.") == std::string::npos || host == "localhost" ||
                 (host.size() >= 6 && host.compare(host.size() - 6, 6, ".local") == 0))
                 return false;
+            return true;
+        }
+        bool allowed_release_asset_url(const std::string &url, bool is_redirect)
+        {
+            if (url.size() > 2048 || url.compare(0, 8, "https://") != 0)
+                return false;
+            for (unsigned char c : url)
+                if (c <= 32 || c == 127 || c == '\\')
+                    return false;
+            if (!is_redirect)
+            {
+                static const std::string prefix = "https://github.com/basitalitech/NovelReader/releases/download/";
+                return url.size() > prefix.size() && url.compare(0, prefix.size(), prefix) == 0;
+            }
+            const auto end = url.find_first_of("/?#", 8);
+            const auto host = url.substr(8, end == std::string::npos ? end : end - 8);
+            return host == "github.com" ||
+                   host == "objects.githubusercontent.com" ||
+                   host == "release-assets.githubusercontent.com" ||
+                   host == "github-releases.githubusercontent.com";
+        }
+        bool verify_vpk_archive(const std::string &path, std::string &error)
+        {
+            std::ifstream in(path, std::ios::binary);
+            if (!in)
+            {
+                error = "Downloaded VPK could not be opened.";
+                return false;
+            }
+            char magic[4]{};
+            if (!in.read(magic, 4) || magic[0] != 'P' || magic[1] != 'K' || magic[2] != 0x03 || magic[3] != 0x04)
+            {
+                error = "Downloaded file is not a valid VPK archive.";
+                return false;
+            }
+            in.close();
+            unzFile archive = unzOpen(path.c_str());
+            if (!archive)
+            {
+                error = "Downloaded VPK archive is corrupted.";
+                return false;
+            }
+            const bool has_eboot = unzLocateFile(archive, "eboot.bin", 2) == UNZ_OK;
+            const bool has_sfo = unzLocateFile(archive, "sce_sys/param.sfo", 2) == UNZ_OK;
+            unzClose(archive);
+            if (!has_eboot || !has_sfo)
+            {
+                error = "Downloaded VPK is missing required PS Vita package files.";
+                return false;
+            }
+            error.clear();
             return true;
         }
         std::string cover_path(const std::string &manifest) { return manifest + ".cover"; }

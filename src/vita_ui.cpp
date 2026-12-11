@@ -633,6 +633,24 @@ namespace reader
                 line(-11, 3, 11, 3);
                 line(-11, 8.5f, 4, 8.5f);
             }
+            else if (kind == Icon::Tag)
+            {
+                line(-10, -10, -1, -10);
+                line(-1, -10, 10, 1);
+                line(10, 1, 1, 10);
+                line(1, 10, -10, -1);
+                line(-10, -1, -10, -10);
+                vita2d_draw_fill_circle(x - 5.5f * scale, y - 5.5f * scale, 1.8f * scale, tint);
+            }
+            else if (kind == Icon::Upload)
+            {
+                line(0, -10, 0, 5);
+                line(0, -10, -6, -4);
+                line(0, -10, 6, -4);
+                line(-10, 6, -10, 10);
+                line(-10, 10, 10, 10);
+                line(10, 10, 10, 6);
+            }
             else
             {
                 line(-8, -12, 4, -12);

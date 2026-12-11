@@ -294,6 +294,11 @@ namespace novelreader
             set_font_step(settings_.font * 2 + settings_.font_half_step + delta);
             return;
         }
+        if (row == 14)
+        {
+            settings_.auto_scan_books = delta > 0 ? true : delta < 0 ? false : settings_.auto_scan_books;
+            return;
+        }
         int *value = row == 2 ? &settings_.spacing
                      : row == 3 ? &settings_.theme
                      : row == 4 ? &settings_.page_effect
@@ -827,10 +832,14 @@ namespace novelreader
     }
     void App::save_library_preferences()
     {
-        if (!library_preferences_pending_ && settings_.library_sort == static_cast<int>(sort_) && settings_.library_filter == static_cast<int>(filter_))
+        if (!library_preferences_pending_ &&
+            settings_.library_sort == static_cast<int>(sort_) &&
+            settings_.library_filter == static_cast<int>(filter_) &&
+            settings_.library_shelf == active_shelf_)
             return;
         settings_.library_sort = static_cast<int>(sort_);
         settings_.library_filter = static_cast<int>(filter_);
+        settings_.library_shelf = active_shelf_;
         library_preferences_pending_ = !reader::save_settings(settings_path, settings_);
         if (library_preferences_pending_)
             message_ = "Could not save library preferences.";
@@ -843,7 +852,8 @@ namespace novelreader
     {
         const reader::perf::Scope timing(reader::perf::Event::LibraryOrder);
         bookmarks_dirty_ = true;
-        order_ = reader::library_order(entries_, sort_, importing_ ? reader::LibraryFilter::All : filter_);
+        order_ = reader::library_order(entries_, sort_, importing_ ? reader::LibraryFilter::All : filter_,
+                                       importing_ ? nullptr : &shelves_, importing_ ? std::string{} : active_shelf_);
         if (!importing_ && !library_query_.empty())
         {
             auto query = library_query_;
@@ -859,6 +869,7 @@ namespace novelreader
         ordered_sort_ = sort_;
         ordered_filter_ = filter_;
         ordered_query_ = library_query_;
+        ordered_shelf_ = active_shelf_;
         ordered_importing_ = importing_;
         library_order_dirty_ = false;
         restore_library_selection(keep);
@@ -867,7 +878,7 @@ namespace novelreader
     void App::ensure_library_order(const std::string &keep)
     {
         if (library_order_dirty_ || ordered_sort_ != sort_ || ordered_filter_ != filter_ ||
-            ordered_query_ != library_query_ || ordered_importing_ != importing_)
+            ordered_query_ != library_query_ || ordered_shelf_ != active_shelf_ || ordered_importing_ != importing_)
             refresh_library(keep);
         else
             restore_library_selection(keep);
@@ -949,7 +960,7 @@ namespace novelreader
         selected_ = 0;
         browser_first_ = 0;
         current_folder_ = folder;
-        if (restore.empty() && !folder.empty() && folder.compare(0, 5, "ux0:/") == 0)
+        if (restore.empty() && !folder.empty() && reader::allowed_storage_root(folder))
             last_import_folder_ = folder;
         ++folder_revision_;
         scan(restore);
@@ -1032,7 +1043,11 @@ namespace novelreader
             browser_error_ = "Could not update Library. Check storage.";
             return;
         }
+        const std::string old_id = relink_filename_;
         library_books_ = std::move(books);
+        reader::rename_book_shelves(shelves_, old_id, identity);
+        reader::save_shelves(shelves_path, shelves_);
+        clear_ignored(identity);
         if (has_progress)
             std::remove(old_save.c_str());
         finish_import(identity);
@@ -1104,6 +1119,7 @@ namespace novelreader
         library_books_ = std::move(result->books);
         for (auto &item : result->items)
         {
+            clear_ignored(item.filename);
             defer_thumbnail(item);
             collection_entries_.push_back(std::move(item));
         }
@@ -1294,20 +1310,39 @@ namespace novelreader
                 const auto &item = entries_[order_[i]];
                 const bool marked = import_marks_.count(item.filename) > 0;
                 const bool imported = std::find(library_books_.begin(), library_books_.end(), item.filename) != library_books_.end();
+                const auto folder_subtitle = [&]() -> std::string
+                {
+                    if (!item.directory)
+                        return imported ? "Already in Library"
+                               : marked ? "Selected for import"
+                               : locating ? std::string(confirm_label()) + " to locate"
+                                          : std::string("Book — ") + confirm_label() + " to select";
+                    if (item.path == "ux0:/")
+                        return "Main storage (Memory Card / SD2Vita)";
+                    if (item.path == "uma0:/")
+                        return "USB / Secondary storage";
+                    if (item.path == "imc0:/")
+                        return "Internal memory";
+                    if (item.path == "grw0:/")
+                        return "Game card storage";
+                    return "Folder";
+                };
                 list_row(reader::ui::library_top + static_cast<int>(i - first) * reader::ui::library_pitch,
                          item.directory ? item.title + "/" : std::string(locating ? "" : marked ? "[x] "
                                                                                                 : "[ ] ") +
                                                                  item.path.substr(item.path.find_last_of('/') + 1),
-                         item.directory ? "Folder" : imported ? "Already in Library"
-                                                 : marked     ? "Selected for import"
-                                                 : locating   ? std::string(confirm_label()) + " to locate"
-                                                              : std::string("Book — ") + confirm_label() + " to select",
+                         folder_subtitle(),
                          false);
             }
             if (order_.empty())
                 text(40, 196, palette().muted, 0.92f, browser_loading_ ? "Loading folder..." : "No visible supported books or folders.", 880);
-            const auto status = browser_import_busy_ ? "Importing " + std::to_string(browser_.completed.load()) + " / " + std::to_string(browser_.total.load()) : browser_error_.empty() ? (locating ? "Select the moved or renamed book." : std::to_string(import_marks_.size()) + " selected — " + confirm_label() + ": open/select, Square: import")
-                                                                                                                                                                                         : browser_error_;
+            const auto status = browser_import_busy_
+                                    ? (browser_.scanning.load()
+                                           ? std::string("Scanning subfolders...")
+                                           : "Importing " + std::to_string(browser_.completed.load()) + " / " + std::to_string(browser_.total.load()))
+                                    : browser_error_.empty()
+                                          ? (locating ? "Select the moved or renamed book." : std::to_string(import_marks_.size()) + " selected — " + confirm_label() + ": open/select, Square: import")
+                                          : browser_error_;
             text(24, 477, palette().muted, 0.7f, status, 912);
             text(752, 102, palette().muted, 0.8f, std::to_string(order_.empty() ? 0 : selected_ + 1) + " / " + std::to_string(order_.size()), 184);
             if (order_.size() > list_page)
@@ -1322,9 +1357,11 @@ namespace novelreader
         const char *filters[] = {"All books", "Reading", "Finished"};
         text(232, 44, palette().text, 1.23f, "Library", 440, reader::FontRole::Heading);
         std::string subtitle = std::to_string(entries_.size()) + " books  /  " + filters[static_cast<int>(filter_)];
+        if (!active_shelf_.empty())
+            subtitle += "  /  " + active_shelf_;
         if (library_search_active_)
             subtitle += "  /  Search: " + library_query_;
-        text(232, 66, palette().muted, 0.78f, subtitle, 440);
+        text(232, 66, palette().muted, 0.78f, subtitle, 512);
         const auto add = reader::ui::library_action(0);
         panel(add.x, add.y, add.width, add.height);
         const int add_cy = add.y + add.height / 2;
@@ -1363,9 +1400,9 @@ namespace novelreader
         }
         if (order_.empty())
         {
-            text(280, 260, palette().text, 1.05f, library_query_.empty() && filter_ == reader::LibraryFilter::All ? "A new story starts here." : "No matching books.", 620, reader::FontRole::Heading);
+            text(280, 260, palette().text, 1.05f, library_query_.empty() && filter_ == reader::LibraryFilter::All && active_shelf_.empty() ? "A new story starts here." : "No matching books.", 620, reader::FontRole::Heading);
             text(280, 299, palette().muted, 0.85f, "Add a book or explore online novels above.", 620);
-            if (!library_query_.empty() || filter_ != reader::LibraryFilter::All)
+            if (!library_query_.empty() || filter_ != reader::LibraryFilter::All || !active_shelf_.empty())
                 button({400, 328, 336, 56}, {library_search_active_ ? "Clear search" : "Show all books", 0, Command::ClearSearch});
         }
     }
@@ -1435,7 +1472,21 @@ namespace novelreader
         if (online)
             text(730, 421, palette().muted, 0.7f, in_library() ? "In library" : "Not saved", 180);
         else
+        {
+            const auto tags = reader::book_shelves(shelves_, item.filename);
+            if (!tags.empty())
+            {
+                std::string joined = "Shelves: ";
+                for (std::size_t i = 0; i < tags.size(); ++i)
+                {
+                    if (i)
+                        joined += ", ";
+                    joined += tags[i];
+                }
+                text(730, 405, palette().muted, 0.66f, joined, 182);
+            }
             text(24, 475, palette().muted, 0.66f, item.filename, 880);
+        }
     }
     void App::draw_settings() const
     {
@@ -1454,9 +1505,10 @@ namespace novelreader
         const char *align_labels[] = {"Left", "Justified"};
         const char *indent_labels[] = {"Off", "Small", "Medium"};
         const char *para_space_labels[] = {"Tight", "Normal", "Relaxed"};
+        const char *auto_scan_labels[] = {"Off", "On"};
         const char *labels[] = {"Typeface", "Font size", "Line spacing", "Page theme", "Page effect", "Margins",
                                 "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
-                                "Text alignment", "Paragraph indent", "Paragraph spacing"};
+                                "Text alignment", "Paragraph indent", "Paragraph spacing", "Auto-scan books"};
         const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                               "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                               "Change the page-turn animation.", "Adjust the space on either side of the page.",
@@ -1467,7 +1519,8 @@ namespace novelreader
                               "Apply a warm amber tint to reduce blue light at night.",
                               "Align text to the left edge or justify both margins.",
                               "Indent the first line of each paragraph.",
-                              "Adjust vertical spacing between paragraphs."};
+                              "Adjust vertical spacing between paragraphs.",
+                              "Automatically add new books placed in ux0:data/NovelReader/books/."};
         const int tf_idx = typeface_index();
         const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
                                                      : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
@@ -1478,7 +1531,8 @@ namespace novelreader
                                       warmth_labels[std::max(0, std::min(reader::blue_light_warmth_max, settings_.blue_light_warmth))],
                                       align_labels[std::max(0, std::min(1, settings_.text_align))],
                                       indent_labels[std::max(0, std::min(2, settings_.paragraph_indent))],
-                                      para_space_labels[std::max(0, std::min(2, settings_.paragraph_spacing))]};
+                                      para_space_labels[std::max(0, std::min(2, settings_.paragraph_spacing))],
+                                      auto_scan_labels[settings_.auto_scan_books ? 1 : 0]};
         rounded(232, 78, 400, 358, mix(surface, border, 0.42f), 12);
         rounded(233, 79, 398, 356, surface, 11);
         const int last = std::min(reader::ui::settings_count, setting_first_ + reader::ui::settings_visible);
@@ -1512,6 +1566,7 @@ namespace novelreader
                                                         : i == 11  ? Icon::AlignJustify
                                                         : i == 12  ? Icon::Indent
                                                         : i == 13  ? Icon::AlignJustify
+                                                        : i == 14  ? Icon::Refresh
                                                                    : Icon::Settings;
                 icon(row_icon, 256, box.y + 35, tint, 0.72f);
             }
@@ -1541,10 +1596,11 @@ namespace novelreader
                                                 : i == 10  ? settings_.blue_light_warmth
                                                 : i == 11  ? settings_.text_align
                                                 : i == 12  ? settings_.paragraph_indent
-                                                           : settings_.paragraph_spacing;
+                                                : i == 13  ? settings_.paragraph_spacing
+                                                           : (settings_.auto_scan_books ? 1 : 0);
                 const int max_value = i == 0 ? typeface_count() - 1 : i == 3 ? reader::page_theme_count - 1
                                                                   : i == 10  ? reader::blue_light_warmth_max
-                                                                  : i == 11  ? 1
+                                                                  : (i == 11 || i == 14) ? 1
                                                                              : 2;
                 const auto chevron = [&](int cx, int direction, unsigned color)
                 {
@@ -1600,5 +1656,253 @@ namespace novelreader
         }
         vita2d_disable_clipping();
         text(232, 456, palette().text, 0.78f, help[setting_row_], 400);
+    }
+
+    void App::clear_ignored(const std::string &identity)
+    {
+        const auto it = std::find(ignored_books_.begin(), ignored_books_.end(), identity);
+        if (it != ignored_books_.end())
+        {
+            ignored_books_.erase(it);
+            reader::save_ignored_books(ignored_path, ignored_books_);
+        }
+    }
+
+    void App::scan_books_folder(bool notify_user)
+    {
+        if (!library_writable_)
+        {
+            if (notify_user)
+                message_ = "Library index is unreadable. Restore library.txt first.";
+            return;
+        }
+        const auto discovered = scan_books_directory(books_directory, library_books_, ignored_books_);
+        if (discovered.empty())
+        {
+            if (notify_user)
+                notify("No new books found in ux0:data/NovelReader/books/.");
+            return;
+        }
+        auto updated = library_books_;
+        for (const auto &id : discovered)
+            updated.push_back(id);
+        if (!reader::save_library(library_path, updated))
+        {
+            if (notify_user)
+                message_ = "Could not save library. Check free storage.";
+            return;
+        }
+        library_books_ = std::move(updated);
+        collection_dirty_ = true;
+        if (notify_user && !importing_)
+        {
+            scan();
+            notify("Added " + std::to_string(discovered.size()) +
+                   (discovered.size() == 1 ? " new book from books/." : " new books from books/."));
+        }
+    }
+
+    std::string App::recursive_import_target() const
+    {
+        if (!importing_ || !relink_filename_.empty())
+            return {};
+        if (!order_.empty() && selected_ < order_.size())
+        {
+            const auto &item = entries_[order_[selected_]];
+            if (item.directory && !reader::is_storage_root_path(item.path) && reader::allowed_storage_root(item.path))
+                return item.path;
+        }
+        if (!current_folder_.empty() && !reader::is_storage_root_path(current_folder_) &&
+            reader::allowed_storage_root(current_folder_))
+            return current_folder_;
+        return {};
+    }
+
+    void App::begin_recursive_import()
+    {
+        if (browser_loading_ || browser_import_busy_)
+            return;
+        if (!library_writable_)
+        {
+            browser_error_ = "Library index is unreadable. Restore it before importing.";
+            return;
+        }
+        const auto target = recursive_import_target();
+        if (target.empty())
+        {
+            browser_error_ = "Open or highlight a subfolder before importing recursively.";
+            return;
+        }
+        browser_error_.clear();
+        browser_import_busy_ = true;
+        const std::string online_exclude = books_directory + "/Online";
+        browser_.import_recursive(target, library_books_, load_library_item, online_exclude);
+    }
+
+    void App::start_wifi_upload()
+    {
+        if (!library_writable_)
+        {
+            message_ = "Library index is unreadable. Restore library.txt before uploading.";
+            return;
+        }
+        if (importing_)
+        {
+            browser_.cancel();
+            browser_loading_ = false;
+            importing_ = false;
+            relink_filename_.clear();
+            scan();
+        }
+        std::string ip, error;
+        if (!online_.ensure_network(ip, error))
+        {
+            message_ = error.empty() ? "Connect Wi-Fi in Vita Settings, then retry." : error;
+            return;
+        }
+        wifi_uploads_.clear();
+        if (!wifi_server_.start(books_directory, ip, shelves_.shelves))
+        {
+            wifi_status_ = wifi_server_.poll();
+            message_ = wifi_status_.error.empty() ? "Could not start Wi-Fi uploader." : wifi_status_.error;
+            return;
+        }
+        wifi_status_ = wifi_server_.poll();
+        release_image();
+        screen_ = Screen::WifiUpload;
+        sidebar_focus_ = false;
+        message_.clear();
+        ++folder_revision_;
+        redraw_ = true;
+    }
+
+    void App::stop_wifi_upload(bool return_to_library)
+    {
+        const bool had_uploads = !wifi_uploads_.empty();
+        wifi_server_.stop();
+        wifi_status_ = {};
+        if (return_to_library)
+        {
+            screen_ = Screen::Library;
+            nav_active_ = nav_selected_ = 1;
+            sidebar_focus_ = false;
+            if (had_uploads || collection_dirty_)
+                scan();
+            else
+                ensure_library_order(selected_filename());
+            update_cover();
+            if (had_uploads)
+                notify("Added " + std::to_string(wifi_uploads_.size()) +
+                       (wifi_uploads_.size() == 1 ? " uploaded book to Library." : " uploaded books to Library."));
+            ++folder_revision_;
+            redraw_ = true;
+        }
+    }
+
+    void App::tick_wifi_upload()
+    {
+        if (screen_ != Screen::WifiUpload && !wifi_server_.running())
+            return;
+        auto status = wifi_server_.poll();
+        if (status.running != wifi_status_.running ||
+            status.uploading != wifi_status_.uploading ||
+            status.active_file != wifi_status_.active_file ||
+            status.active_received != wifi_status_.active_received ||
+            status.error != wifi_status_.error ||
+            !status.newly_uploaded.empty())
+            redraw_ = true;
+
+        bool library_changed = false;
+        bool shelves_changed = false;
+        for (auto &book : status.newly_uploaded)
+        {
+            const auto id = reader::library_identity(book.path, books_directory);
+            clear_ignored(id);
+            if (std::find(library_books_.begin(), library_books_.end(), id) == library_books_.end() &&
+                library_books_.size() < 20000)
+            {
+                library_books_.push_back(id);
+                library_changed = true;
+            }
+            if (!book.shelf.empty() && !reader::book_in_shelf(shelves_, id, book.shelf))
+            {
+                if (reader::toggle_book_shelf(shelves_, id, book.shelf))
+                    shelves_changed = true;
+            }
+            wifi_uploads_.push_back(std::move(book));
+        }
+        status.newly_uploaded.clear();
+        if (library_changed)
+        {
+            reader::save_library(library_path, library_books_);
+            collection_dirty_ = true;
+        }
+        if (shelves_changed)
+        {
+            reader::save_shelves(shelves_path, shelves_);
+            library_order_dirty_ = true;
+        }
+        wifi_status_ = std::move(status);
+    }
+
+    void App::draw_wifi_upload() const
+    {
+        using namespace reader::visual;
+        heading("Wi-Fi Book Uploader", "Open this address in a browser on the same Wi-Fi network.");
+
+        // URL Banner Card
+        panel(24, 148, 912, 118);
+        icon(Icon::Upload, 64, 207, palette().accent, 1.4f);
+        if (wifi_status_.running && !wifi_status_.url.empty())
+        {
+            text(104, 198, palette().accent, 1.25f, wifi_status_.url, 800, reader::FontRole::Heading);
+            text(104, 236, palette().muted, 0.80f,
+                 "Drag and drop .epub or .txt books in your browser. Vita stays awake while open.", 800);
+        }
+        else
+        {
+            text(104, 198, palette().text, 1.05f, "Server inactive", 800, reader::FontRole::Heading);
+            text(104, 236, palette().muted, 0.80f,
+                 wifi_status_.error.empty() ? "Press Circle to return to Library." : wifi_status_.error, 800);
+        }
+
+        // Transfer Status / Received List
+        panel(24, 282, 912, 184);
+        if (wifi_status_.uploading && !wifi_status_.active_file.empty())
+        {
+            text(44, 316, palette().text, 0.88f, "Receiving: " + wifi_status_.active_file, 872, reader::FontRole::Heading);
+            const float frac = wifi_status_.active_total > 0
+                                   ? std::min(1.0f, static_cast<float>(wifi_status_.active_received) / static_cast<float>(wifi_status_.active_total))
+                                   : 0.0f;
+            progress(44, 334, 872, frac, 8);
+            text(44, 368, palette().muted, 0.76f,
+                 std::to_string(wifi_status_.active_received / 1024) + " KB received", 872);
+        }
+        else
+        {
+            const std::string header = wifi_uploads_.empty()
+                                           ? "Waiting for uploads..."
+                                           : std::to_string(wifi_uploads_.size()) +
+                                                 (wifi_uploads_.size() == 1 ? " book received (added to Library)"
+                                                                            : " books received (added to Library)");
+            text(44, 316, palette().text, 0.88f, header, 872, reader::FontRole::Heading);
+            if (wifi_uploads_.empty())
+            {
+                text(44, 354, palette().muted, 0.78f,
+                     "Uploaded books are saved to ux0:data/NovelReader/books/ and added automatically.", 872);
+            }
+            else
+            {
+                const std::size_t show = std::min<std::size_t>(4, wifi_uploads_.size());
+                for (std::size_t i = 0; i < show; ++i)
+                {
+                    const auto &u = wifi_uploads_[wifi_uploads_.size() - 1 - i];
+                    std::string line = "• " + u.filename;
+                    if (!u.shelf.empty())
+                        line += "  [" + u.shelf + "]";
+                    text(44, 352 + static_cast<int>(i) * 26, palette().muted, 0.76f, line, 872);
+                }
+            }
+        }
     }
 } // namespace novelreader

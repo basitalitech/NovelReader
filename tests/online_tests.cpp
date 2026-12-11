@@ -152,6 +152,90 @@ namespace
         release = true;
         result = finish(cancel);
         check(!result.error.empty() && result.result.text.empty(), "Canceled update check reported success");
+
+        // v0.9.4: GitHub release .vpk asset parsing, host allowlist, and Action::DownloadUpdate
+        const std::string asset_url = "https://github.com/basitalitech/NovelReader/releases/download/v9.0.0/NovelReader.vpk";
+        const std::string release_with_asset =
+            "{\"tag_name\":\"v9.0.0\",\"draft\":false,\"prerelease\":false,\"assets\":["
+            "{\"name\":\"notes.txt\",\"browser_download_url\":\"https://github.com/basitalitech/NovelReader/releases/download/v9.0.0/notes.txt\",\"size\":100},"
+            "{\"name\":\"NovelReader.vpk\",\"browser_download_url\":\"" + asset_url + "\",\"size\":12345}]}";
+        const auto parsed = release_info(assets, release_with_asset, "0.9.4", canceled);
+        check(parsed.update_available && parsed.asset_name == "NovelReader.vpk" &&
+                  parsed.asset_url == asset_url && parsed.asset_size == 12345,
+              "Release VPK asset was not extracted");
+        check(allowed_release_asset_url(asset_url, false), "Valid GitHub release asset URL rejected");
+        check(!allowed_release_asset_url("https://github.com/other/repo/releases/download/v1/a.vpk", false),
+              "Other GitHub repo accepted as release source");
+        check(allowed_release_asset_url("https://objects.githubusercontent.com/github-production-release-asset/123", true),
+              "GitHub CDN redirect host rejected");
+        check(!allowed_release_asset_url("https://evil.test/NovelReader.vpk", true),
+              "Untrusted redirect host accepted");
+
+        // Build a minimal valid stored ZIP archive containing eboot.bin and sce_sys/param.sfo
+        auto make_zip = [](const std::vector<std::pair<std::string, std::string>> &files) -> std::string
+        {
+            std::string out, central;
+            auto put16 = [](std::string &s, std::uint16_t v)
+            { s.push_back(static_cast<char>(v & 0xff)); s.push_back(static_cast<char>((v >> 8) & 0xff)); };
+            auto put32 = [](std::string &s, std::uint32_t v)
+            { for (int i = 0; i < 4; ++i) s.push_back(static_cast<char>((v >> (i * 8)) & 0xff)); };
+            for (const auto &f : files)
+            {
+                const std::uint32_t offset = static_cast<std::uint32_t>(out.size());
+                out.append("PK\x03\x04", 4);
+                put16(out, 20); put16(out, 0); put16(out, 0); put16(out, 0); put16(out, 0);
+                put32(out, 0);
+                put32(out, static_cast<std::uint32_t>(f.second.size()));
+                put32(out, static_cast<std::uint32_t>(f.second.size()));
+                put16(out, static_cast<std::uint16_t>(f.first.size()));
+                put16(out, 0);
+                out.append(f.first);
+                out.append(f.second);
+
+                central.append("PK\x01\x02", 4);
+                put16(central, 20); put16(central, 20); put16(central, 0); put16(central, 0); put16(central, 0); put16(central, 0);
+                put32(central, 0);
+                put32(central, static_cast<std::uint32_t>(f.second.size()));
+                put32(central, static_cast<std::uint32_t>(f.second.size()));
+                put16(central, static_cast<std::uint16_t>(f.first.size()));
+                put16(central, 0); put16(central, 0); put16(central, 0); put16(central, 0);
+                put32(central, 0);
+                put32(central, offset);
+                central.append(f.first);
+            }
+            const std::uint32_t cd_offset = static_cast<std::uint32_t>(out.size());
+            out.append(central);
+            out.append("PK\x05\x06", 4);
+            put16(out, 0); put16(out, 0);
+            put16(out, static_cast<std::uint16_t>(files.size()));
+            put16(out, static_cast<std::uint16_t>(files.size()));
+            put32(out, static_cast<std::uint32_t>(central.size()));
+            put32(out, cd_offset);
+            put16(out, 0);
+            return out;
+        };
+        const std::string valid_vpk = make_zip({{"eboot.bin", "ELF"}, {"sce_sys/param.sfo", "SFO"}});
+        const std::string vpk_dest = dir + "/updates/NovelReader-v9.0.0.vpk";
+        Service dl_ok(assets, dir, [&](const std::string &u)
+                      { check(u == asset_url, "Unexpected VPK URL"); return valid_vpk; });
+        Request dl_req;
+        dl_req.action = Action::DownloadUpdate;
+        dl_req.url = asset_url;
+        dl_req.target_path = vpk_dest;
+        dl_req.expected_size = valid_vpk.size();
+        check(dl_ok.start(dl_req), "DownloadUpdate worker did not start");
+        auto dl_res = finish(dl_ok);
+        check(dl_res.error.empty() && dl_res.manifest == vpk_dest && access(vpk_dest.c_str(), F_OK) == 0,
+              "Valid VPK download did not succeed");
+
+        Service dl_bad(assets, dir, [&](const std::string &) { return std::string("<html>not a vpk</html>"); });
+        dl_req.target_path = dir + "/updates/bad.vpk";
+        dl_req.expected_size = 0;
+        check(dl_bad.start(dl_req), "Bad VPK worker did not start");
+        dl_res = finish(dl_bad);
+        check(!dl_res.error.empty() && access(dl_req.target_path.c_str(), F_OK) != 0 &&
+                  access((dl_req.target_path + ".tmp").c_str(), F_OK) != 0,
+              "Corrupt VPK was not rejected or left temporary file");
     }
     void persistence()
     {

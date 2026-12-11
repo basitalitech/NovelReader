@@ -81,6 +81,8 @@ namespace novelreader
             }
             if (retry_available_)
                 add(4000, feedback_action(true), {"Retry", 0, Command::Retry});
+            else if (update_download_ready_)
+                add(4000, feedback_action(true), {"Download VPK", 0, Command::DownloadUpdate});
             add(4001, feedback_action(false), {"Dismiss"}, WidgetKind::Dismiss);
             return result;
         }
@@ -112,7 +114,7 @@ namespace novelreader
                 box.height = bottom - box.y;
                 add(1000 + i, box, {"Open", 0, Command::Details}, WidgetKind::Item, i);
             }
-            if (order_.empty() && (!library_query_.empty() || filter_ != reader::LibraryFilter::All))
+            if (order_.empty() && (!library_query_.empty() || filter_ != reader::LibraryFilter::All || !active_shelf_.empty()))
                 add(204, {400, 328, 336, 56}, {library_search_active_ ? "Clear search" : "Show all books", 0, Command::ClearSearch});
         }
         else if (screen_ == Screen::Book)
@@ -314,6 +316,7 @@ namespace novelreader
             }
             if (feedback_active())
             {
+                update_download_ready_ = false;
                 message_.clear();
                 feedback_page_ = 0;
                 return true;
@@ -492,7 +495,7 @@ namespace novelreader
         focus_memory_.erase(100);
         add_book_menu_ = true;
         menu_title_ = "Add a new book";
-        menu_ = {{"Import books", 0, Command::Import}, {"Online novels", 0, Command::Online}};
+        menu_ = {{"Import books", 0, Command::Import}, {"Online novels", 0, Command::Online}, {"Wi-Fi upload", 0, Command::WifiUpload}};
         menu_selected_ = 0;
         ++folder_revision_;
     }
@@ -501,13 +504,74 @@ namespace novelreader
         add_book_menu_ = false;
         focus_memory_.erase(100);
         menu_title_ = "Sort and filter books";
-        menu_ = {{"Sort: Title", 0, Command::SortTitle}, {"Sort: Recently read", 0, Command::SortRecent}, {"Sort: Reading progress", 0, Command::SortProgress}, {"Filter: All books", 0, Command::FilterAll}, {"Filter: Reading", 0, Command::FilterReading}, {"Filter: Finished", 0, Command::FilterFinished}};
+        const std::string shelf_label = active_shelf_.empty() ? "Shelves: All" : ("Shelf: " + active_shelf_);
+        menu_ = {{"Sort: Title", 0, Command::SortTitle},
+                 {"Sort: Recently read", 0, Command::SortRecent},
+                 {"Sort: Reading progress", 0, Command::SortProgress},
+                 {"Filter: All books", 0, Command::FilterAll},
+                 {"Filter: Reading", 0, Command::FilterReading},
+                 {"Filter: Finished", 0, Command::FilterFinished},
+                 {shelf_label, 0, Command::ShelvesMenu}};
         menu_selected_ = static_cast<std::size_t>(sort_);
+        ++folder_revision_;
+    }
+    void App::show_shelves_menu()
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        menu_title_ = "Shelves / Tags";
+        menu_.clear();
+        menu_.push_back({"All shelves", 0, Command::SelectShelf, true, 0});
+        for (std::size_t i = 0; i < shelves_.shelves.size(); ++i)
+        {
+            std::size_t count = 0;
+            for (const auto &entry : entries_)
+                if (!entry.directory && !entry.guide && reader::book_in_shelf(shelves_, entry.filename, shelves_.shelves[i]))
+                    ++count;
+            menu_.push_back({shelves_.shelves[i] + " (" + std::to_string(count) + ")", 0, Command::SelectShelf, true, i + 1});
+        }
+        menu_.push_back({"+ New shelf...", 0, Command::NewShelf, shelves_.shelves.size() < reader::max_shelves, 0});
+        if (!shelves_.shelves.empty())
+            menu_.push_back({"Manage shelves...", 0, Command::ManageShelves});
+        menu_selected_ = 0;
+        if (!active_shelf_.empty())
+            for (std::size_t i = 0; i < shelves_.shelves.size(); ++i)
+                if (shelves_.shelves[i] == active_shelf_)
+                    menu_selected_ = i + 1;
+        ++folder_revision_;
+    }
+    void App::show_manage_shelves()
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        menu_title_ = "Manage shelves";
+        menu_.clear();
+        for (std::size_t i = 0; i < shelves_.shelves.size(); ++i)
+        {
+            menu_.push_back({"Rename: " + shelves_.shelves[i], 0, Command::RenameShelf, true, i});
+            menu_.push_back({"Delete: " + shelves_.shelves[i], 0, Command::DeleteShelf, true, i});
+        }
+        if (menu_.empty())
+            menu_.push_back({"No shelves yet", 0, Command::Dismiss, false});
+        menu_selected_ = 0;
+        ++folder_revision_;
+    }
+    void App::show_book_shelves(const std::string &book_id)
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        shelf_book_target_ = book_id;
+        menu_title_ = "Book shelves";
+        menu_.clear();
+        for (std::size_t i = 0; i < shelves_.shelves.size(); ++i)
+            menu_.push_back({shelves_.shelves[i], 0, Command::ToggleBookShelf, true, i});
+        menu_.push_back({"+ New shelf...", 0, Command::NewShelf, shelves_.shelves.size() < reader::max_shelves, 1});
+        menu_selected_ = 0;
         ++folder_revision_;
     }
     void App::show_more()
     {
-        if (screen_ == Screen::Home || screen_ == Screen::About)
+        if (screen_ == Screen::Home || screen_ == Screen::About || screen_ == Screen::WifiUpload)
             return;
         if (quick_hud_open_)
             close_quick_hud(true);
@@ -516,16 +580,24 @@ namespace novelreader
         menu_title_ = screen_ == Screen::Reader ? "Reading controls" : "Options";
         if (screen_ == Screen::Library && importing_)
         {
-            menu_ = {{"Back", SCE_CTRL_CIRCLE}, {"Import selected", SCE_CTRL_SQUARE, Command::Button, !import_marks_.empty()}, {"Refresh folder", SCE_CTRL_TRIANGLE}};
+            menu_ = {{"Back", SCE_CTRL_CIRCLE},
+                     {"Import selected", SCE_CTRL_SQUARE, Command::Button, !import_marks_.empty()},
+                     {"Import folder (recursive)", 0, Command::ImportRecursive, !recursive_import_target().empty()},
+                     {"Refresh folder", SCE_CTRL_TRIANGLE}};
             if (!relink_filename_.empty())
+            {
+                menu_.erase(menu_.begin() + 2);
                 menu_.erase(menu_.begin() + 1);
+            }
         }
         else if (screen_ == Screen::Library)
         {
             menu_ = {{"Book details", 0, Command::Details, !order_.empty()},
                      {"Search Library", 0, Command::Search},
                      {"Sort and Filter", 0, Command::Sort},
+                     {"Shelves / Tags", 0, Command::ShelvesMenu},
                      {"Add a new book", 0, Command::AddBook},
+                     {"Scan books folder", 0, Command::ScanBooksFolder},
                      {"Save and exit app", 0, Command::Exit}};
         }
         else if (screen_ == Screen::Reader)
@@ -543,7 +615,10 @@ namespace novelreader
                      {"Download all", 0, Command::DownloadAll},
                      {"Refresh chapters", SCE_CTRL_TRIANGLE}};
             if (in_library())
+            {
+                menu_.push_back({"Shelves / Tags", 0, Command::BookShelves});
                 menu_.push_back({"Remove from library", 0, Command::RemoveBook});
+            }
         }
         else if (screen_ == Screen::OnlineChapters)
         {
@@ -561,7 +636,8 @@ namespace novelreader
         }
         else if (screen_ == Screen::Book)
         {
-            menu_ = {{"Remove from library", 0, Command::RemoveBook, !order_.empty() && !entries_[order_[selected_]].guide},
+            menu_ = {{"Shelves / Tags", 0, Command::BookShelves, !order_.empty() && !entries_[order_[selected_]].guide},
+                     {"Remove from library", 0, Command::RemoveBook, !order_.empty() && !entries_[order_[selected_]].guide},
                      {"Back to library", SCE_CTRL_CIRCLE}};
         }
         else if (screen_ == Screen::Settings)
@@ -633,6 +709,8 @@ namespace novelreader
         };
         if (screen_ == Screen::About)
             return {{"Select", SCE_CTRL_CROSS}};
+        if (screen_ == Screen::WifiUpload)
+            return {{"Stop & Back", SCE_CTRL_CIRCLE}};
         if (screen_ == Screen::Reader && quick_hud_open_)
         {
             std::vector<Action> actions = {{"Select", SCE_CTRL_CROSS}, {"Close", SCE_CTRL_CIRCLE}};
@@ -683,7 +761,7 @@ namespace novelreader
                         selectable = control.kind == WidgetKind::Action && control.target.enabled;
             const Action select{"Select", SCE_CTRL_CROSS, Command::Button, selectable};
             if (screen_ == Screen::Book)
-                return {select, {"Back", SCE_CTRL_CIRCLE}, options};
+                return {select, {"Back", SCE_CTRL_CIRCLE}, {"Shelves", SCE_CTRL_SQUARE, Command::BookShelves, !order_.empty() && !entries_[order_[selected_]].guide}, options};
             return {select, {"Back", SCE_CTRL_CIRCLE}, {"Add to Library", SCE_CTRL_SQUARE, Command::Button, !in_library()}, options};
         }
         if (screen_ == Screen::Home)
@@ -812,7 +890,12 @@ namespace novelreader
             const bool selected = i == static_cast<int>(menu_selected_);
             if (selected)
                 reader::visual::button(row.x, row.y, row.width, row.height, ButtonState::Focused);
-            const bool active = menu_option_active(action.command);
+            bool active = menu_option_active(action.command);
+            if (action.command == Command::SelectShelf)
+                active = action.index == 0 ? active_shelf_.empty()
+                                           : (action.index - 1 < shelves_.shelves.size() && shelves_.shelves[action.index - 1] == active_shelf_);
+            else if (action.command == Command::ToggleBookShelf && action.index < shelves_.shelves.size())
+                active = reader::book_in_shelf(shelves_, shelf_book_target_, shelves_.shelves[action.index]);
             const auto tint = action.enabled ? reader::visual::text : muted;
             if (active)
                 icon(Icon::Check, row.x + 16, row.y + 17, accent, 0.55f);
@@ -824,7 +907,7 @@ namespace novelreader
     }
     bool App::menu_opens_submenu(Command command)
     {
-        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu;
+        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf;
     }
     bool App::menu_option_active(Command command) const
     {
@@ -847,7 +930,7 @@ namespace novelreader
     std::size_t App::feedback_pages() const
     {
         const auto count = (feedback_rows().size() + 5) / 6;
-        return retry_available_ ? 1 : count;
+        return (retry_available_ || update_download_ready_) ? 1 : count;
     }
     reader::ui::Rect App::feedback_page_action(int index) const
     {
@@ -859,7 +942,7 @@ namespace novelreader
         const auto box = feedback_box();
         if (!online_busy_ && feedback_pages() > 1)
             return feedback_page_action(retry ? 0 : 2);
-        if (retry_available_ && !online_busy_)
+        if ((retry_available_ || update_download_ready_) && !online_busy_)
             return {box.x + 16 + (retry ? 0 : 248), box.y + box.height - 72, 232, 56};
         return {box.x + 16, box.y + box.height - 72, box.width - 32, 56};
     }
@@ -895,6 +978,8 @@ namespace novelreader
         }
         if (retry_available_ && !online_busy_)
             button(feedback_action(true), {"Retry", 0, Command::Retry});
+        else if (update_download_ready_ && !online_busy_)
+            button(feedback_action(true), {"Download VPK", 0, Command::DownloadUpdate});
         if (feedback_active())
             button(feedback_action(false), {"Dismiss"});
         if (online_busy_)

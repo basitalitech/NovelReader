@@ -317,8 +317,21 @@ int main()
             reloaded = reader::load_settings(settings_path);
             check(reloaded.reading_font == reader::reading_font_custom && reloaded.text_align == 1 &&
                       reloaded.paragraph_indent == 2 && reloaded.paragraph_spacing == 0 &&
-                      reloaded.custom_font == "Bookerly Serif",
+                      reloaded.custom_font == "Bookerly Serif" &&
+                      reloaded.auto_scan_books && reloaded.library_shelf.empty(),
                   "v0.9.2 typography settings did not round-trip");
+
+            // v0.9.4 settings round-trip for auto_scan_books and library_shelf, plus legacy v0.9.3 default.
+            write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\"\n");
+            reloaded = reader::load_settings(settings_path);
+            check(reloaded.auto_scan_books && reloaded.library_shelf.empty(),
+                  "Legacy v0.9.3 settings did not default auto_scan_books=true and empty shelf");
+            settings.auto_scan_books = false;
+            settings.library_shelf = "Sci-Fi";
+            check(reader::save_settings(settings_path, settings), "Could not save v0.9.4 settings");
+            reloaded = reader::load_settings(settings_path);
+            check(!reloaded.auto_scan_books && reloaded.library_shelf == "Sci-Fi",
+                  "v0.9.4 auto_scan_books / library_shelf settings did not round-trip");
 
             // TXT auto-chapter detection: English, CJK, Korean, front matter, TOC filtering, prose guard.
             {

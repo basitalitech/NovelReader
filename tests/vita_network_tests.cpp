@@ -57,6 +57,9 @@ namespace
                 check(service.connection_state() == 0, "Disconnected status was lost");
                 state = SCE_NETCTL_STATE_CONNECTED;
                 check(service.connection_state() == SCE_NETCTL_STATE_CONNECTED, "Connection change was not reflected");
+                std::string ip, ip_err;
+                check(service.ensure_network(ip, ip_err) && ip == "192.168.1.42",
+                      "ensure_network did not retrieve Vita IP address");
                 query_error = -1;
                 check(service.connection_state() == -1, "Status query failure was presented as connected");
             }
@@ -109,6 +112,13 @@ extern "C" int sceNetCtlInetGetState(int *output)
         return -1;
     }
     *output = state;
+    return query_error;
+}
+extern "C" int sceNetCtlInetGetInfo(int code, SceNetCtlInfo *info)
+{
+    if (!module_ready || !net_ready || !control_ready || code != SCE_NETCTL_INFO_GET_IP_ADDRESS || !info)
+        return -1;
+    std::snprintf(info->ip_address, sizeof(info->ip_address), "192.168.1.42");
     return query_error;
 }
 int main()

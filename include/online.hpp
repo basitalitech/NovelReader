@@ -10,6 +10,7 @@ namespace reader
     {
 
         constexpr std::size_t max_response_bytes = 4 * 1024 * 1024;
+        constexpr std::size_t max_vpk_bytes = 64 * 1024 * 1024;
         struct Source
         {
             std::string id, name, home;
@@ -24,10 +25,16 @@ namespace reader
             std::string title, author, description, next, text;
             std::vector<Entry> items;
             std::string cover = {};
+            bool update_available = false;
+            std::string asset_name = {};
+            std::string asset_url = {};
+            std::uint64_t asset_size = 0;
         };
         const std::vector<Source> &sources();
         bool allowed_url(const std::string &source, const std::string &url);
         bool allowed_cover_url(const std::string &url);
+        bool allowed_release_asset_url(const std::string &url, bool is_redirect = false);
+        bool verify_vpk_archive(const std::string &path, std::string &error);
         std::string stable_id(const std::string &value);
         std::string read_file(const std::string &path, std::size_t limit);
         bool atomic_write(const std::string &path, const std::string &bytes);
@@ -68,7 +75,8 @@ namespace reader
             Download,
             Remove,
             ClearCache,
-            CheckUpdates
+            CheckUpdates,
+            DownloadUpdate
         };
         struct Request
         {
@@ -78,6 +86,8 @@ namespace reader
             std::size_t chapter = 0;
             bool all = false;
             std::size_t count = 0; // For a chapter range starting at chapter.
+            std::string target_path = {};
+            std::uint64_t expected_size = 0;
         };
         struct Update
         {
@@ -99,6 +109,8 @@ namespace reader
             // -1 until networking is initialized (or when status is unavailable).
             // Safe for the frontend to poll before the first online request.
             int connection_state() const;
+            // Ensures Vita SceNet/SceNetCtl (or host loopback) is initialized and Wi-Fi is connected.
+            bool ensure_network(std::string &ip_address, std::string &error);
 
         private:
             struct Impl;

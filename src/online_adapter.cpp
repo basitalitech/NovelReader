@@ -194,9 +194,54 @@ namespace reader
                 return parts;
             };
             const auto latest = version(result.title), installed = version(current);
-            result.text = latest > installed ? "Update available: " + result.title + ". Installed: v" + current +
-                                                   ". Download NovelReader.vpk from github.com/basitalitech/NovelReader/releases and install with VitaShell."
-                                             : "You are up to date. Installed: v" + current + ". Latest published release: " + result.title + ".";
+            result.update_available = latest > installed;
+            if (result.update_available)
+            {
+                lua_getfield(L, -1, "assets");
+                if (lua_istable(L, -1))
+                {
+                    const auto count = std::min<std::size_t>(lua_rawlen(L, -1), 64);
+                    for (std::size_t i = 1; i <= count; ++i)
+                    {
+                        lua_rawgeti(L, -1, i);
+                        if (lua_istable(L, -1))
+                        {
+                            const std::string name = field(L, "name", 128);
+                            const std::string dl_url = field(L, "browser_download_url", 2048);
+                            lua_getfield(L, -1, "size");
+                            const double raw_size = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0.0;
+                            lua_pop(L, 1);
+                            const std::uint64_t size = raw_size > 0 && raw_size <= static_cast<double>(max_vpk_bytes)
+                                                           ? static_cast<std::uint64_t>(raw_size)
+                                                           : 0;
+                            const bool is_vpk = name.size() > 4 &&
+                                                (name.compare(name.size() - 4, 4, ".vpk") == 0 ||
+                                                 name.compare(name.size() - 4, 4, ".VPK") == 0);
+                            if (is_vpk && allowed_release_asset_url(dl_url, false))
+                            {
+                                const bool exact = name == "NovelReader.vpk";
+                                if (result.asset_url.empty() || exact)
+                                {
+                                    result.asset_name = name;
+                                    result.asset_url = dl_url;
+                                    result.asset_size = size;
+                                }
+                                if (exact)
+                                {
+                                    lua_pop(L, 1);
+                                    break;
+                                }
+                            }
+                        }
+                        lua_pop(L, 1);
+                    }
+                }
+                lua_pop(L, 1);
+            }
+            result.text = result.update_available
+                              ? "Update available: " + result.title + ". Installed: v" + current +
+                                    ". Download NovelReader.vpk from github.com/basitalitech/NovelReader/releases and install with VitaShell."
+                              : "You are up to date. Installed: v" + current + ". Latest published release: " + result.title + ".";
             return result;
         }
         Result run_adapter(const std::string &assets, const std::string &source, const std::string &operation, const std::string &url, const std::string &query, const Fetch &fetcher, const std::atomic<bool> &cancel)

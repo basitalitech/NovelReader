@@ -275,6 +275,55 @@ namespace novelreader
                 }
                 else if (ime_purpose_ == KeyboardPurpose::BookSearch)
                     begin_book_search(query);
+                else if (ime_purpose_ == KeyboardPurpose::NewShelf)
+                {
+                    const auto clean = reader::normalize_shelf_name(query);
+                    if (!reader::valid_shelf_name(clean))
+                        message_ = "Enter a valid shelf name (1-32 characters).";
+                    else if (!reader::add_shelf(shelves_, clean))
+                        message_ = "Shelf already exists or limit (32) reached.";
+                    else
+                    {
+                        if (new_shelf_for_book_ && !shelf_book_target_.empty())
+                            reader::toggle_book_shelf(shelves_, shelf_book_target_, clean);
+                        if (reader::save_shelves(shelves_path, shelves_))
+                        {
+                            library_order_dirty_ = true;
+                            notify(new_shelf_for_book_ ? ("Created and added to " + clean + ".") : ("Shelf '" + clean + "' created."));
+                        }
+                        else
+                        {
+                            reader::delete_shelf(shelves_, clean);
+                            message_ = "Could not save shelves. Check storage.";
+                        }
+                    }
+                    new_shelf_for_book_ = false;
+                }
+                else if (ime_purpose_ == KeyboardPurpose::RenameShelf)
+                {
+                    const std::string old_name = renaming_shelf_;
+                    renaming_shelf_.clear();
+                    const auto clean = reader::normalize_shelf_name(query);
+                    if (!reader::valid_shelf_name(clean))
+                        message_ = "Enter a valid shelf name (1-32 characters).";
+                    else if (!reader::rename_shelf(shelves_, old_name, clean))
+                        message_ = "Could not rename shelf (name already in use).";
+                    else if (reader::save_shelves(shelves_path, shelves_))
+                    {
+                        if (active_shelf_ == old_name)
+                        {
+                            active_shelf_ = clean;
+                            save_library_preferences();
+                        }
+                        library_order_dirty_ = true;
+                        notify("Shelf renamed to " + clean + ".");
+                    }
+                    else
+                    {
+                        reader::rename_shelf(shelves_, clean, old_name);
+                        message_ = "Could not save shelves. Check storage.";
+                    }
+                }
                 else
                     browse_online("", query);
             }
@@ -298,7 +347,50 @@ namespace novelreader
         if (update.request.action == reader::online::Action::CheckUpdates)
         {
             retry_available_ = false;
-            message_ = update.error.empty() ? update.result.text : update.error;
+            update_download_ready_ = false;
+            if (!update.error.empty())
+            {
+                message_ = update.error;
+                return;
+            }
+            if (update.result.update_available && !update.result.asset_url.empty())
+            {
+                update_download_ready_ = true;
+                pending_update_tag_ = update.result.title;
+                pending_update_url_ = update.result.asset_url;
+                pending_update_size_ = update.result.asset_size;
+                pending_update_path_ = updates_directory + "/NovelReader-" + update.result.title + ".vpk";
+                std::string size_str;
+                if (pending_update_size_ > 0)
+                {
+                    char buf[32]{};
+                    std::snprintf(buf, sizeof(buf), " (%.1f MB)", static_cast<double>(pending_update_size_) / (1024.0 * 1024.0));
+                    size_str = buf;
+                }
+                message_ = "Update available: " + pending_update_tag_ + size_str +
+                           ".\nInstalled: v" + std::string(reader::online::app_version) +
+                           ".\nDownload VPK to ux0:data/NovelReader/updates/?";
+            }
+            else
+            {
+                message_ = update.result.text;
+            }
+            return;
+        }
+        if (update.request.action == reader::online::Action::DownloadUpdate)
+        {
+            update_download_ready_ = false;
+            retry_available_ = !update.error.empty();
+            if (!update.error.empty())
+            {
+                message_ = update.error;
+            }
+            else
+            {
+                const auto slash = update.manifest.find_last_of('/');
+                const std::string vpk_name = slash == std::string::npos ? update.manifest : update.manifest.substr(slash + 1);
+                message_ = "Downloaded " + vpk_name + " to ux0:data/NovelReader/updates/.\nOpen VitaShell and select the VPK to install the update.";
+            }
             return;
         }
         if (update.request.action == reader::online::Action::Remove)

@@ -68,7 +68,7 @@ namespace reader
         {
             return {232 + index % grid_columns * 180, grid_top + index / grid_columns * grid_pitch - scroll, 164, grid_height};
         }
-        constexpr int settings_count = 14;
+        constexpr int settings_count = 15;
         constexpr int settings_visible = 6;
         constexpr int settings_pitch = 59;
         inline Rect settings_row(int index, int first = 0) { return {236, 82 + (index - first) * settings_pitch, 384, settings_pitch - 2}; }

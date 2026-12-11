@@ -5,6 +5,7 @@
 #include "vita_fonts.hpp"
 #include "controls.hpp"
 #include "online.hpp"
+#include "wifi_server.hpp"
 #include "ui.hpp"
 #include "vita_ui.hpp"
 #include "vita_hints.hpp"
@@ -64,6 +65,9 @@ namespace novelreader
     extern const std::string settings_path;
     extern const std::string library_path;
     extern const std::string stats_path;
+    extern const std::string shelves_path;
+    extern const std::string ignored_path;
+    extern const std::string updates_directory;
 
     struct Palette
     {
@@ -93,7 +97,8 @@ namespace novelreader
         Novel,
         OnlineChapters,
         Bookmarks,
-        About
+        About,
+        WifiUpload
     };
     enum class Command
     {
@@ -169,14 +174,29 @@ namespace novelreader
         NextMatch,
         QuickHud,
         ResumeBook,
-        ResumeBookmark
+        ResumeBookmark,
+        WifiUpload,
+        ImportRecursive,
+        ScanBooksFolder,
+        ShelvesMenu,
+        SelectShelf,
+        NewShelf,
+        ManageShelves,
+        RenameShelf,
+        DeleteShelf,
+        ConfirmDeleteShelf,
+        BookShelves,
+        ToggleBookShelf,
+        DownloadUpdate
     };
     enum class KeyboardPurpose
     {
         OnlineSearch,
         LibrarySearch,
         BookSearch,
-        ChapterJump
+        ChapterJump,
+        NewShelf,
+        RenameShelf
     };
     struct Action
     {
@@ -370,9 +390,20 @@ namespace novelreader
         void back_menu();
         void show_add_book();
         void show_sort();
+        void show_shelves_menu();
+        void show_manage_shelves();
+        void show_book_shelves(const std::string &book_id);
         void show_speech();
         void tick_speech();
         void show_more();
+        void start_wifi_upload();
+        void stop_wifi_upload(bool return_to_library = true);
+        void tick_wifi_upload();
+        void draw_wifi_upload() const;
+        void scan_books_folder(bool notify_user = true);
+        void begin_recursive_import();
+        std::string recursive_import_target() const;
+        void clear_ignored(const std::string &identity);
         bool perform(const Action &action);
         void toggle_immersive();
 
@@ -591,6 +622,7 @@ namespace novelreader
         reader::LibrarySort ordered_sort_ = reader::LibrarySort::Title;
         reader::LibraryFilter ordered_filter_ = reader::LibraryFilter::All;
         std::string ordered_query_;
+        std::string ordered_shelf_;
         int nav_selected_ = 0, nav_active_ = 0, about_selected_ = 0;
         bool sidebar_focus_ = true, pending_bookmark_ = false;
         reader::BookmarkPosition pending_bookmark_position_;
@@ -643,6 +675,16 @@ namespace novelreader
         std::size_t speech_offset_ = 0;
         std::uint64_t speech_deadline_ = 0;
         reader::online::Service online_{"app0:", books_directory + "/Online"};
+        reader::wifi::Server wifi_server_;
+        reader::wifi::Status wifi_status_;
+        std::vector<reader::wifi::UploadedBook> wifi_uploads_;
+        bool update_download_ready_ = false;
+        std::string pending_update_tag_, pending_update_url_, pending_update_path_;
+        std::uint64_t pending_update_size_ = 0;
+        reader::ShelfStore shelves_;
+        std::string active_shelf_, renaming_shelf_, pending_delete_shelf_, shelf_book_target_;
+        bool new_shelf_for_book_ = false;
+        std::vector<std::string> ignored_books_;
         reader::online::Result online_catalog_;
         reader::online::Novel online_novel_;
         std::string online_source_, online_manifest_, online_browse_url_, online_query_;

@@ -29,8 +29,9 @@ controls in the reader. Home and About have no Options menu.
 | --- | --- |
 | Home | Cross resumes the recent available book, or opens Library if none exists |
 | Library | Left/Right moves through books across row boundaries. Up/Down moves one row. Cross opens a cover or Add Book. Square searches titles, Triangle sorts or filters, and Circle clears an active search before returning Home |
-| Import browser | Cross opens a folder or toggles a book; Square imports the selection; Triangle refreshes; Circle goes to parent, storage list, then Library |
-| Local book details | Cross opens the selected action. Locate file appears when an imported TXT or EPUB is missing. Circle returns to Library |
+| Import browser | Cross opens a folder or toggles a book; Square imports the selection; Start → Import folder (recursive) imports a subfolder tree; Triangle refreshes; Circle goes to parent, storage list (`ux0:`, `uma0:`, `imc0:`, `grw0:`), then Library |
+| Wi-Fi upload | Displays the local `http://<vita-ip>:8080` upload address and live transfer progress; Circle stops the server and returns to Library |
+| Local book details | Cross opens the selected action. Square manages Shelves / Tags. Locate file appears when an imported TXT or EPUB is missing. Circle returns to Library |
 | Bookmarks | Cross opens the saved passage; Start → Remove asks for confirmation; Circle returns to the caller |
 | Reader | Left/Right turns pages; Up/Down steps by line; Cross opens Chapters; Square toggles a bookmark at the current position; Triangle opens the Quick-HUD; Select jumps to the newest bookmark; Start opens Reading controls; Circle saves and returns to Library or online chapters |
 | Reader Quick-HUD | Up/Down selects Scrubber, Night dimmer, Blue-light filter, or Quick actions (TTS, Reading bar, Settings); Left/Right scrubs pages or adjusts sliders; L/R jumps chapters (or 10% in TXT); Cross confirms or activates; Select undoes a scrub jump; Circle or Triangle closes |

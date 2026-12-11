@@ -168,6 +168,8 @@ namespace reader
         int paragraph_indent = 0;  // 0 = Off, 1 = Small, 2 = Medium.
         int paragraph_spacing = 1; // 0 = Tight, 1 = Normal, 2 = Relaxed.
         std::string custom_font = {};
+        bool auto_scan_books = true;
+        std::string library_shelf = {};
     };
 
     struct BookmarkPosition
@@ -221,12 +223,36 @@ namespace reader
         bool directory = false;
         bool missing = false;
     };
+    constexpr std::size_t max_shelves = 32;
+    constexpr std::size_t max_shelf_name_bytes = 32;
+    struct ShelfStore
+    {
+        std::vector<std::string> shelves;
+        std::map<std::string, std::vector<std::string>> assignments;
+    };
+    bool allowed_storage_root(const std::string &path);
+    bool is_storage_root_path(const std::string &path);
     bool valid_library_component(const std::string &name);
     bool load_library(const std::string &path, std::vector<std::string> &books);
     bool save_library(const std::string &path, const std::vector<std::string> &books);
+    bool load_ignored_books(const std::string &path, std::vector<std::string> &books);
+    bool save_ignored_books(const std::string &path, const std::vector<std::string> &books);
+    std::string normalize_shelf_name(const std::string &name);
+    bool valid_shelf_name(const std::string &name);
+    bool load_shelves(const std::string &path, ShelfStore &store);
+    bool save_shelves(const std::string &path, const ShelfStore &store);
+    bool add_shelf(ShelfStore &store, const std::string &name);
+    bool rename_shelf(ShelfStore &store, const std::string &old_name, const std::string &new_name);
+    bool delete_shelf(ShelfStore &store, const std::string &name);
+    bool toggle_book_shelf(ShelfStore &store, const std::string &book_id, const std::string &shelf);
+    bool book_in_shelf(const ShelfStore &store, const std::string &book_id, const std::string &shelf);
+    std::vector<std::string> book_shelves(const ShelfStore &store, const std::string &book_id);
+    void remove_book_shelves(ShelfStore &store, const std::string &book_id);
+    void rename_book_shelves(ShelfStore &store, const std::string &old_id, const std::string &new_id);
     std::string child_library_folder(const std::string &folder, const std::string &name);
     std::string parent_library_folder(const std::string &folder);
-    std::vector<std::size_t> library_order(const std::vector<LibraryItem> &items, LibrarySort sort, LibraryFilter filter);
+    std::vector<std::size_t> library_order(const std::vector<LibraryItem> &items, LibrarySort sort, LibraryFilter filter,
+                                           const ShelfStore *shelves = nullptr, const std::string &active_shelf = {});
     bool reading_started(const Progress &progress);
     int reading_percent(std::size_t chapter, std::size_t chapters, std::size_t offset,
                         std::size_t text_size, bool final_page);

@@ -42,7 +42,9 @@ namespace reader
             Sun,
             Warmth,
             AlignJustify,
-            Indent
+            Indent,
+            Tag,
+            Upload
         };
         unsigned mix(unsigned a, unsigned b, float amount);
         void gradient(int x, int y, int width, int height, unsigned top, unsigned bottom);

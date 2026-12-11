@@ -6,11 +6,18 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.3**.
+**0.9.4**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.4
+
+- **Multi-partition storage, recursive import & `books/` auto-scan**: Browse `ux0:`, `uma0:`, `imc0:`, and `grw0:` in **Import books**, recursively import entire book folders from **Options → Import folder (recursive)**, and automatically discover books copied into `ux0:data/NovelReader/books/` at startup (configurable via **Settings → Auto-scan books** or on demand via **Library → Options → Scan books folder**; removed local books are remembered in `ignored.txt` so they don't reappear).
+- **Custom shelves / tags**: Create, rename, and delete up to 32 custom shelves (`ux0:data/NovelReader/shelves.txt`), assign books to multiple shelves directly from Book Details (`Square` / **Shelves**), and filter your Library by shelf alongside reading status, sorting, and search.
+- **Local Wi-Fi book uploader**: Open **Library → Add Book → Wi-Fi upload** to launch a built-in LAN HTTP server (`http://<vita-ip>:8080`) with a drag-and-drop web interface for sending `.epub` and `.txt` books (with optional shelf assignment) straight from any browser into your Library while keeping the Vita awake.
+- **In-app VPK download from GitHub Releases**: **About → Check for Updates** now offers a one-click **Download VPK** button when a newer stable release is published, streaming the verified `NovelReader-<tag>.vpk` to `ux0:data/NovelReader/updates/` ready to install in VitaShell.
 
 ## What's new in 0.9.3
 
@@ -83,7 +90,7 @@ See [library, downloads, and backups](docs/library-and-online.md#saved-data-and-
 3. Open folders and select books with **Cross** or a tap. Press **Square** to add the selection.
 4. Open a library cover, then activate **Start Reading** or **Continue Reading**.
 
-Import saves references to files; it does not copy or move the originals. The browser currently exposes **`ux0:` only** and does not scan directories recursively.
+Import saves references to files; it does not copy or move the originals. The browser exposes mounted user storage (`ux0:`, `uma0:`, `imc0:`, `grw0:`) and supports recursive folder import via **Options → Import folder (recursive)**. Books placed in `ux0:data/NovelReader/books/` are also auto-discovered on launch (configurable in **Settings → Auto-scan books**), or you can send books directly from a browser via **Library → Add Book → Wi-Fi upload**.
 
 Drag vertically to scroll the library. **Left/Right** moves between books across row boundaries, and **Up/Down** moves between rows. Use **Square** for title search and **Triangle** to sort by title, recency, or progress and filter by reading status.
 Home's Continue card resumes the most recently read available book, or opens Library when there is no reading history.

@@ -14,13 +14,76 @@
 
 namespace novelreader
 {
+    // Synchronously scans `books_dir` recursively (excluding `Online/` and hidden entries)
+    // and returns newly discovered local book identities not present in `known_books` or `ignored_books`.
+    inline std::vector<std::string> scan_books_directory(const std::string &books_dir,
+                                                         const std::vector<std::string> &known_books,
+                                                         const std::vector<std::string> &ignored_books)
+    {
+        std::vector<std::string> discovered;
+        if (books_dir.empty() || known_books.size() >= 20000)
+            return discovered;
+        std::unordered_set<std::string> skip(known_books.begin(), known_books.end());
+        skip.insert(ignored_books.begin(), ignored_books.end());
+        const std::string online_dir = books_dir + "/Online";
+        std::vector<std::pair<std::string, int>> stack;
+        stack.push_back({books_dir, 0});
+        std::size_t visited_dirs = 0;
+        constexpr int max_depth = 16;
+        constexpr std::size_t max_dirs = 2000;
+        while (!stack.empty() && visited_dirs < max_dirs && known_books.size() + discovered.size() < 20000)
+        {
+            auto current = std::move(stack.back());
+            stack.pop_back();
+            if (current.first == online_dir)
+                continue;
+            const auto handle = sceIoDopen(current.first.c_str());
+            if (handle < 0)
+                continue;
+            ++visited_dirs;
+            struct Close
+            {
+                int handle;
+                ~Close() { sceIoDclose(handle); }
+            } close{handle};
+            for (;;)
+            {
+                SceIoDirent entry{};
+                if (sceIoDread(handle, &entry) <= 0)
+                    break;
+                const std::string name(entry.d_name);
+                if (!reader::valid_library_component(name))
+                    continue;
+                const std::string child = current.first + (current.first.back() == '/' ? "" : "/") + name;
+                if (SCE_S_ISDIR(entry.d_stat.st_mode))
+                {
+                    if (child != online_dir && current.second < max_depth)
+                        stack.push_back({child, current.second + 1});
+                }
+                else if (SCE_S_ISREG(entry.d_stat.st_mode) &&
+                         (reader::is_text_book(name) || reader::is_epub_book(name)))
+                {
+                    const auto id = reader::library_identity(child, books_dir);
+                    if (!id.empty() && !skip.count(id))
+                    {
+                        skip.insert(id);
+                        discovered.push_back(id);
+                        if (known_books.size() + discovered.size() >= 20000)
+                            break;
+                    }
+                }
+            }
+        }
+        return discovered;
+    }
+
     class FileBrowser
     {
     public:
         struct Result
         {
-            bool importing = false, saved = false, refresh = false;
-            std::string path, restore, error;
+            bool importing = false, recursive = false, saved = false, refresh = false;
+            std::string path, restore, exclude_subfolder, error;
             std::vector<reader::LibraryItem> items;
             std::vector<std::string> books;
             std::vector<std::size_t> order;
@@ -76,8 +139,31 @@ namespace novelreader
             pending_.items = std::move(items);
             pending_.books = std::move(books);
             pending_.metadata = std::move(metadata);
+            scanning = false;
             completed = 0;
             total = pending_.items.size();
+            pending_generation_ = generation_;
+            has_pending_ = true;
+            result_.reset();
+            wake_.notify_one();
+        }
+        void import_recursive(const std::string &folder,
+                              std::vector<std::string> books,
+                              std::function<void(reader::LibraryItem &)> metadata,
+                              const std::string &exclude_subfolder = {})
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++generation_;
+            pending_ = {};
+            pending_.importing = true;
+            pending_.recursive = true;
+            pending_.path = folder;
+            pending_.exclude_subfolder = exclude_subfolder;
+            pending_.books = std::move(books);
+            pending_.metadata = std::move(metadata);
+            scanning = true;
+            completed = 0;
+            total = 0;
             pending_generation_ = generation_;
             has_pending_ = true;
             result_.reset();
@@ -88,6 +174,7 @@ namespace novelreader
             std::lock_guard<std::mutex> lock(mutex_);
             return std::move(result_);
         }
+        std::atomic<bool> scanning{false};
         std::atomic<std::size_t> completed{0}, total{0};
 
     private:
@@ -99,8 +186,8 @@ namespace novelreader
         {
             if (job.path.empty())
             {
-                // Only user storage (ux0:/) is navigable.
-                for (const char *mount : {"ux0:"})
+                // Expose mounted Vita user storage partitions only.
+                for (const char *mount : {"ux0:", "uma0:", "imc0:", "grw0:"})
                 {
                     if (canceled(generation))
                         return;
@@ -119,7 +206,7 @@ namespace novelreader
                     job.error = "No accessible storage. Connect storage and refresh.";
                 return;
             }
-            if (job.path.compare(0, 5, "ux0:/") != 0)
+            if (!reader::allowed_storage_root(job.path))
             {
                 job.error =
                     "Cannot open this folder. Go Back or check storage and refresh.";
@@ -247,6 +334,65 @@ namespace novelreader
                 job.error =
                     "Could not save library. Check free storage; sources are unchanged.";
         }
+        void collect_recursive(Result &job, unsigned generation)
+        {
+            if (!reader::allowed_storage_root(job.path))
+            {
+                job.error = "Cannot scan this folder.";
+                scanning = false;
+                return;
+            }
+            std::vector<std::pair<std::string, int>> stack;
+            stack.push_back({job.path, 0});
+            std::size_t visited_dirs = 0;
+            constexpr int max_depth = 16;
+            constexpr std::size_t max_dirs = 2000;
+            while (!stack.empty() && !canceled(generation) && visited_dirs < max_dirs && job.items.size() < 20000)
+            {
+                auto current = std::move(stack.back());
+                stack.pop_back();
+                if (!job.exclude_subfolder.empty() && current.first == job.exclude_subfolder)
+                    continue;
+                const auto handle = sceIoDopen(current.first.c_str());
+                if (handle < 0)
+                    continue;
+                ++visited_dirs;
+                struct Close
+                {
+                    int handle;
+                    ~Close() { sceIoDclose(handle); }
+                } close{handle};
+                while (!canceled(generation))
+                {
+                    SceIoDirent entry{};
+                    if (sceIoDread(handle, &entry) <= 0)
+                        break;
+                    const std::string name(entry.d_name);
+                    if (!reader::valid_library_component(name))
+                        continue;
+                    const std::string child = current.first + (current.first.back() == '/' ? "" : "/") + name;
+                    if (!reader::valid_device_path(child))
+                        continue;
+                    if (SCE_S_ISDIR(entry.d_stat.st_mode))
+                    {
+                        if ((job.exclude_subfolder.empty() || child != job.exclude_subfolder) && current.second < max_depth)
+                            stack.push_back({child, current.second + 1});
+                    }
+                    else if (SCE_S_ISREG(entry.d_stat.st_mode) && reader::is_supported_book(name))
+                    {
+                        reader::LibraryItem item;
+                        item.path = child;
+                        item.filename = reader::library_identity(child, directory_);
+                        item.title = name;
+                        job.items.push_back(std::move(item));
+                        if (job.items.size() >= 20000)
+                            break;
+                    }
+                }
+            }
+            total = job.items.size();
+            scanning = false;
+        }
         void run()
         {
             for (;;)
@@ -266,7 +412,12 @@ namespace novelreader
                 try
                 {
                     if (job.importing)
-                        importing(job, generation);
+                    {
+                        if (job.recursive)
+                            collect_recursive(job, generation);
+                        if (!canceled(generation) && job.error.empty())
+                            importing(job, generation);
+                    }
                     else
                     {
                         listing(job, generation);

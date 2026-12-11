@@ -36,6 +36,7 @@ int main()
     sceIoMkdir(progress_directory.c_str(), 0777);
     sceIoMkdir(thumbnails_directory.c_str(), 0777);
     sceIoMkdir((root + "/fonts").c_str(), 0777);
+    sceIoMkdir(updates_directory.c_str(), 0777);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     const bool touch_enabled = sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START) >= 0;
     SceTouchPanelInfo panel{};
