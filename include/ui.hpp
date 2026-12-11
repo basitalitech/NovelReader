@@ -25,15 +25,15 @@ namespace reader
             int x, y, width, height;
             bool contains(int px, int py) const { return px >= x && px < x + width && py >= y && py < y + height; }
         };
-        constexpr int sidebar_width = 208;
+        constexpr int sidebar_width = 196;
         constexpr int sidebar_count = 5;
-        inline Rect home_continue() { return {232, 100, 464, 192}; }
-        inline Rect home_stats_card() { return {712, 100, 224, 192}; }
+        inline Rect home_continue() { return {220, 86, 472, 198}; }
+        inline Rect home_stats_card() { return {708, 86, 228, 198}; }
         constexpr int home_shelf_max = 3;
-        inline Rect home_shelf_item(int index) { return {232 + index * 158, 326, 148, 152}; }
-        inline Rect home_bookmark_card() { return {712, 326, 224, 152}; }
+        inline Rect home_shelf_item(int index) { return {220 + index * 160, 322, 152, 156}; }
+        inline Rect home_bookmark_card() { return {708, 322, 228, 156}; }
         constexpr int grid_columns = 4, grid_page_size = 4, contents_page_size = 5;
-        inline Rect sidebar_item(int index) { return {12, 76 + index * 64, 184, 56}; }
+        inline Rect sidebar_item(int index) { return {12, 74 + index * 58, 172, 50}; }
         inline Rect library_action(int index)
         {
             return index == 0 ? Rect{784, 42, 152, 44} : Rect{0, 0, 0, 0};
@@ -63,19 +63,19 @@ namespace reader
             Rect row(int index) const { return {box.x + 10, box.y + 36 + (index - first) * pitch, box.width - 20, pitch - 2}; }
             Rect back() const { return {box.x + 8, box.y + 2, 32, 32}; }
         };
-        constexpr int grid_top = 100, grid_bottom = 480, grid_height = 300, grid_cover_height = 208, grid_pitch = 316;
+        constexpr int grid_top = 104, grid_bottom = 482, grid_height = 300, grid_cover_height = 208, grid_pitch = 316;
         inline Rect grid_book(int index, int scroll = 0)
         {
-            return {232 + index % grid_columns * 180, grid_top + index / grid_columns * grid_pitch - scroll, 164, grid_height};
+            return {220 + index % grid_columns * 183, grid_top + index / grid_columns * grid_pitch - scroll, 167, grid_height};
         }
         struct LibraryLayout
         {
             bool list = false;
             int columns = grid_columns;
-            int item_width = 164;
+            int item_width = 167;
             int item_height = grid_height;
             int cover_height = grid_cover_height;
-            int step_x = 180;
+            int step_x = 183;
             int pitch_y = grid_pitch;
             bool show_titles = true;
             int title_pixels = 22;
@@ -86,7 +86,7 @@ namespace reader
 
             Rect item_rect(int index, int scroll = 0) const
             {
-                return {232 + (index % columns) * step_x,
+                return {220 + (index % columns) * step_x,
                         grid_top + (index / columns) * pitch_y - scroll,
                         item_width, item_height};
             }
@@ -121,10 +121,10 @@ namespace reader
             {
                 layout.list = true;
                 layout.columns = 1;
-                layout.item_width = 704;
+                layout.item_width = 716;
                 layout.item_height = 84;
                 layout.cover_height = 70;
-                layout.step_x = 704;
+                layout.step_x = 716;
                 layout.pitch_y = 96;
                 layout.show_titles = true;
                 return layout;
@@ -133,8 +133,8 @@ namespace reader
             if (grid_size == LibraryGridSize::Large)
             {
                 layout.columns = 3;
-                layout.item_width = 224;
-                layout.step_x = 240;
+                layout.item_width = 228;
+                layout.step_x = 244;
                 if (show_titles)
                 {
                     layout.cover_height = 264;
@@ -156,8 +156,8 @@ namespace reader
             else if (grid_size == LibraryGridSize::Compact)
             {
                 layout.columns = 5;
-                layout.item_width = 132;
-                layout.step_x = 143;
+                layout.item_width = 136;
+                layout.step_x = 145;
                 if (show_titles)
                 {
                     layout.cover_height = 176;
@@ -179,8 +179,8 @@ namespace reader
             else
             {
                 layout.columns = 4;
-                layout.item_width = 164;
-                layout.step_x = 180;
+                layout.item_width = 167;
+                layout.step_x = 183;
                 if (show_titles)
                 {
                     layout.cover_height = grid_cover_height;
@@ -244,7 +244,7 @@ namespace reader
         constexpr int settings_count = 19; // 0..17 legacy + 18 App theme
         constexpr int settings_visible = 5;
         constexpr int settings_pitch = 62;
-        inline Rect settings_tab_rect(int tab) { return {232 + tab * 102, 66, 94, 32}; }
+        inline Rect settings_tab_rect(int tab) { return {224 + tab * 100, 65, 96, 30}; }
         inline std::vector<int> settings_tab_items(SettingsTab tab)
         {
             switch (tab)
@@ -279,21 +279,21 @@ namespace reader
                     return static_cast<int>(i);
             return 0;
         }
-        inline Rect settings_row(int slot, int first = 0) { return {236, 112 + (slot - first) * settings_pitch, 384, settings_pitch - 4}; }
-        inline Rect settings_slider(int slot, int first = 0) { return {250, settings_row(slot, first).y + 30, 264, 26}; }
-        inline Rect settings_toggle(int slot, int first = 0) { return {564, settings_row(slot, first).y + 17, 44, 24}; }
-        inline Rect settings_preview_box() { return {648, 106, 288, 324}; }
+        inline Rect settings_row(int slot, int first = 0) { return {224, 112 + (slot - first) * settings_pitch, 400, settings_pitch - 4}; }
+        inline Rect settings_slider(int slot, int first = 0) { return {238, settings_row(slot, first).y + 30, 276, 26}; }
+        inline Rect settings_toggle(int slot, int first = 0) { return {568, settings_row(slot, first).y + 17, 44, 24}; }
+        inline Rect settings_preview_box() { return {644, 106, 292, 324}; }
         inline Rect toast_rect(int text_width)
         {
             const int w = std::max(220, std::min(640, text_width + 64));
             return {480 - w / 2, 444, w, 38};
         }
-        inline Rect bookmark_row(int index) { return {232, 100 + index * 104, 704, 96}; }
+        inline Rect bookmark_row(int index) { return {220, 100 + index * 104, 716, 94}; }
         inline Rect about_action(int index)
         {
-            return index == 0 ? Rect{256, 388, 260, 50}
-                 : index == 1 ? Rect{532, 388, 176, 50}
-                              : Rect{724, 388, 176, 50};
+            return index == 0 ? Rect{254, 386, 256, 48}
+                 : index == 1 ? Rect{526, 386, 180, 48}
+                              : Rect{722, 386, 180, 48};
         }
         inline Rect contents_row(int index) { return {288, 136 + index * 64, 648, 56}; }
         inline Rect details_cover() { return {24, 72, 240, 380}; }

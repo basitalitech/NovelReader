@@ -152,12 +152,14 @@ namespace reader
     };
     enum class UiTheme
     {
-        MidnightViolet = 0, // Elevated signature moonlit violet (default)
-        TrueOled = 1,       // Pure #000000 OLED black with crisp borders
-        SlateIndigo = 2,    // Cool midnight slate-navy with sky-indigo accent
-        WarmSepia = 3       // Cozy dark espresso-umber with warm amber accent
+        MidnightViolet = 0, // Signature flat dark violet (default)
+        TrueOled = 1,       // Pure #000000 OLED black with crisp hairlines
+        SlateIndigo = 2,    // Cool midnight slate-navy with sky-blue accent
+        WarmSepia = 3,      // Cozy dark espresso-umber with warm amber accent
+        Graphite = 4,       // Classic neutral dark grey with cool silver-blue accent
+        ForestSage = 5      // Calm deep pine-charcoal with soft sage-mint accent
     };
-    constexpr int ui_theme_count = 4;
+    constexpr int ui_theme_count = 6;
     constexpr int page_theme_count = 5;
     constexpr int night_dimmer_max = 5;      // 0 = Off, 1..5 = 15%..75% darkness.
     constexpr int blue_light_warmth_max = 3; // 0 = Off, 1 = Warm, 2 = Amber, 3 = Deep.

@@ -672,7 +672,7 @@ struct FrontendTest
             // Hit targets exclude gutters, clipped cards, and tap drift crossing an
             // element boundary. Footer hit targets follow the visible hint text.
             const auto selected = app.selected_;
-            tap(410, 220);
+            tap(395, 220);
             tap(740, 520); // Cover gutter / between footer hints.
             check(app.screen_ == Screen::Library && app.menu_.empty() && app.selected_ == selected, "Empty space activated a control");
             footer(SCE_CTRL_SQUARE);
@@ -1190,13 +1190,15 @@ struct FrontendTest
             app.input(SCE_CTRL_CIRCLE);
             footer(SCE_CTRL_CIRCLE);
             check(app.screen_ == Screen::Library, "Touch Reader Back failed");
-            tap(60, 360);
+            const auto about_nav = reader::ui::sidebar_item(4);
+            tap(about_nav.x + about_nav.width / 2, about_nav.y + about_nav.height / 2);
             check(app.screen_ == Screen::About, "Touch-only About entry failed");
             const auto credits = reader::ui::about_action(1);
             tap(credits.x + credits.width / 2, credits.y + credits.height / 2);
             check(app.feedback_active(), "Touch-only credits failed");
             footer(SCE_CTRL_CIRCLE);
-            tap(60, 104);
+            const auto home_nav = reader::ui::sidebar_item(0);
+            tap(home_nav.x + home_nav.width / 2, home_nav.y + home_nav.height / 2);
             check(app.screen_ == Screen::Home, "Touch-only Home return failed");
             app.navigate(1);
             app.input(SCE_CTRL_SELECT);

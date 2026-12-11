@@ -640,8 +640,8 @@ namespace novelreader
         }
         if (!size)
         {
-            reader::visual::card(160, 206, 640, 140, reader::visual::CardStyle::Recessed, false, 12);
-            text(200, 282, palette().muted, 0.94f, "No results. Try Search or another source.", 560);
+            reader::visual::card(160, 206, 640, 140, reader::visual::CardStyle::Recessed, false, 8);
+            text(200, 282, reader::visual::active_theme().muted, 0.94f, "No results. Try Search or another source.", 560);
         }
         draw_pager(online_selected_, size);
     }

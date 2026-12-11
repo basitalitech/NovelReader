@@ -37,39 +37,39 @@ int main()
                 check(captured[row * 6 + col].color == expected, "Gradient scanline colors changed");
             check(captured[row * 6].y == 44 + row && captured[row * 6 + 5].y == 45 + row, "Gradient scanline geometry changed");
         }
-        unsigned normal_top = 0, pressed_top = 0;
-        for (const auto state : {ButtonState::Normal, ButtonState::Focused, ButtonState::Pressed, ButtonState::Disabled})
-        {
-            draws = 0;
-            button(100, 100, 180, 56, state);
-            check(draws == 1, "A button must submit one batched draw");
-            check(captured.size() % 3 == 0 && captured.size() <= 768, "Invalid triangle count");
-            for (const auto &v : captured)
+        unsigned normal_face = 0, pressed_face = 0;
+        for (const auto style : {ButtonStyle::Secondary, ButtonStyle::Primary})
+            for (const auto state : {ButtonState::Normal, ButtonState::Focused, ButtonState::Pressed, ButtonState::Disabled})
             {
-                check(std::isfinite(v.x) && std::isfinite(v.y), "Invalid geometry");
-                check(v.x >= 97 && v.x <= 283 && v.y >= 97 && v.y <= 162, "Effects exceed button bounds");
-                // Rounded silhouettes must never fill the square top-left corner.
-                check(!(v.x < 101 && v.y < 101), "Square corner artifact");
+                draws = 0;
+                button(100, 100, 180, 56, state, style);
+                check(draws == 1, "A button must submit one batched draw");
+                check(captured.size() % 3 == 0 && captured.size() <= 768, "Invalid triangle count");
+                for (const auto &v : captured)
+                {
+                    check(std::isfinite(v.x) && std::isfinite(v.y), "Invalid geometry");
+                    check(v.x >= 99 && v.x <= 281 && v.y >= 99 && v.y <= 157, "Flat pill button exceeds bounds");
+                    // Pill silhouettes must never fill the square top-left corner.
+                    check(!(v.x < 106 && v.y < 106), "Square corner artifact on pill button");
+                }
+                const std::size_t face = captured.size() - 102;
+                const auto top = captured[face].color, bottom = captured[face + 101].color;
+                check(top == bottom, "Flat 2.0 button face must be uniform color");
+                if (style == ButtonStyle::Secondary && state == ButtonState::Normal)
+                    normal_face = brightness(top);
+                if (style == ButtonStyle::Secondary && state == ButtonState::Pressed)
+                    pressed_face = brightness(top);
+                if (state == ButtonState::Disabled)
+                    check((top >> 24) < 255, "Disabled face must be translucent");
             }
-            // The face is the last layer for pressed/disabled, penultimate for lit states.
-            const std::size_t face = captured.size() - (state == ButtonState::Normal || state == ButtonState::Focused ? 204 : 102);
-            const auto top = captured[face].color, bottom = captured[face + 101].color;
-            check(brightness(top) > brightness(bottom), "Face gradient must darken downward");
-            if (state == ButtonState::Normal)
-                normal_top = brightness(top);
-            if (state == ButtonState::Pressed)
-                pressed_top = brightness(top);
-            if (state == ButtonState::Disabled)
-                check((top >> 24) < 255, "Disabled face must be translucent");
-        }
-        check(pressed_top < normal_top, "Pressed face must darken");
+        check(pressed_face < normal_face, "Pressed face must darken");
         const reader::ui::Popup popup_layout(11);
         draws = 0;
         popup(popup_layout.box);
         check(draws == 1 && captured.size() == 306, "Popup surface must use one bounded geometry submission");
         for (const auto &v : captured)
-            check(std::isfinite(v.x) && std::isfinite(v.y) && v.x >= popup_layout.box.x && v.x <= 939 &&
-                      v.y >= 44 && v.y <= 488,
+            check(std::isfinite(v.x) && std::isfinite(v.y) && v.x >= popup_layout.box.x && v.x <= 936 &&
+                      v.y >= 44 && v.y <= 489,
                   "Popup or shadow escapes display margins");
         for (const int size : {4, 8, 16, 56})
         {
@@ -129,9 +129,9 @@ int main()
         check(draws == 0, "Text-only hints must not draw an icon");
         draws = 0;
         hint_bar();
-        check(draws == 1, "Bar gradient must use one geometry submission");
+        check(draws == 1, "Flat hint bar must use one geometry submission");
         check((captured.front().color >> 24) < 255, "Bar should retain slight translucency");
-        check(brightness(captured.front().color) > brightness(captured.back().color), "Bar must darken downward");
+        check(captured.front().color == captured.back().color, "Flat 2.0 hint bar must be uniform color");
         for (const auto &v : captured)
             check(v.y >= 496 && v.y <= 544 && v.x >= 0 && v.x <= 960, "Bar must span only the bottom 48 pixels");
         // Exercise procedural hardware/status icons across states without crashing or NaN coordinates.
@@ -142,8 +142,37 @@ int main()
         }
         wifi_icon(770, 22, true);
         wifi_icon(770, 22, false);
-        for (const auto kind : {Icon::Battery, Icon::Wifi, Icon::Gamepad, Icon::Touch})
+        for (const auto kind : {Icon::Battery, Icon::Wifi, Icon::WifiOff, Icon::Plus, Icon::Bolt, Icon::Gamepad, Icon::Touch})
             icon(kind, 256, 200, text, 0.72f);
+
+        // Verify crisp PNG icon atlas loading, cell UV bounds, and 1-draw-call dispatch for all 39 icons.
+        check(!icons_loaded(), "Icon atlas should start unloaded");
+        test_stub_png_load() = true;
+        test_stub_png_width() = 384;
+        test_stub_png_height() = 240;
+        check(init_icons("app0:/ui/icons.png") && icons_loaded(), "init_icons did not load valid 384x240 atlas");
+        test_icon_draws().clear();
+        for (int k = 0; k <= static_cast<int>(Icon::Bolt); ++k)
+        {
+            icon(static_cast<Icon>(k), 120, 80, active_theme().accent, 0.8f);
+        }
+        check(test_icon_draws().size() == 39, "All 39 icons must each emit one atlas quad");
+        for (const auto &d : test_icon_draws())
+        {
+            check(d.w == 48.f && d.h == 48.f, "Atlas icon cell must be 48x48");
+            check(d.u >= 0.f && d.u + d.w <= 384.f && d.v >= 0.f && d.v + d.h <= 240.f, "Atlas icon UV out of bounds");
+            check(d.color == active_theme().accent, "Atlas icon tint mismatch");
+        }
+        test_icon_draws().clear();
+        wifi_icon(770, 22, true, text);
+        wifi_icon(770, 22, false, text);
+        battery_icon(800, 22, 80, true, text);
+        check(test_icon_draws().size() == 3, "Atlas wifi_icon (on/off) and charging battery bolt must use atlas quads");
+        shutdown_icons();
+        check(!icons_loaded(), "shutdown_icons did not clear atlas");
+        test_stub_png_load() = false;
+        test_stub_png_width() = 100;
+        test_stub_png_height() = 160;
 
         // v0.9.3: Spinner primitive across full phase range & Home dashboard geometry/helpers.
         for (float phase : {0.0f, 0.25f, 0.5f, 0.75f, 1.3f})
@@ -154,7 +183,7 @@ int main()
         const auto qmark = reader::ui::home_bookmark_card();
         const auto inside_content = [](const reader::ui::Rect &r)
         {
-            return r.x >= 232 && r.y >= 48 && r.x + r.width <= 936 && r.y + r.height < hint_bar_top;
+            return r.x >= 220 && r.y >= 48 && r.x + r.width <= 936 && r.y + r.height < hint_bar_top;
         };
         const auto overlaps = [](const reader::ui::Rect &a, const reader::ui::Rect &b)
         {
@@ -171,13 +200,15 @@ int main()
                 check(!overlaps(shelf, reader::ui::home_shelf_item(i - 1)), "Adjacent Home shelf cards overlap");
         }
 
-        // v0.9.6: App UI Themes, batched card/pill/toggle/swatch/focus_ring/toast/ribbon/cover primitives & Settings geometry.
+        // Flat 2.0: 6 App UI Themes (including Graphite & Forest Sage), flat uniform surfaces & primitives.
+        check(reader::ui_theme_count == 6, "Expected 6 App UI themes");
         for (int ti = 0; ti < reader::ui_theme_count; ++ti)
         {
             const auto theme_id = static_cast<reader::UiTheme>(ti);
             set_active_theme(theme_id);
             check(current_theme_id() == theme_id, "set_active_theme did not update current_theme_id");
             const auto &tc = active_theme();
+            check(tc.bg_top == tc.bg_bottom, "Flat 2.0 theme canvas must be uniform");
             check(brightness(tc.text) > brightness(tc.surface), "Theme text must have higher brightness than surface");
             if (theme_id == reader::UiTheme::TrueOled)
                 check(tc.bg_top == color(0, 0, 0) && tc.bg_bottom == color(0, 0, 0), "TrueOled theme must use pure black background");
@@ -187,11 +218,16 @@ int main()
         for (const auto style : {CardStyle::Standard, CardStyle::Elevated, CardStyle::Glass, CardStyle::Recessed, CardStyle::Accent})
         {
             draws = 0;
-            card(100, 100, 200, 120, style, style == CardStyle::Accent, 10);
+            card(100, 100, 200, 120, style, style == CardStyle::Accent, 8);
             check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Card must submit one valid batched draw");
+            const std::size_t face = captured.size() - 102;
+            check(captured[face].color == captured[face + 101].color, "Flat 2.0 card face must be uniform color");
             for (const auto &v : captured)
                 check(std::isfinite(v.x) && std::isfinite(v.y), "Card vertex is non-finite");
         }
+        draws = 0;
+        cover_frame(24, 72, 160, 210, 6, true);
+        check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Cover frame must submit one batched draw");
         draws = 0;
         pill(100, 100, 88, 24, active_theme().accent_soft, active_theme().accent, true);
         check(draws == 1 && !captured.empty() && captured.size() % 3 == 0, "Pill must submit one batched draw");

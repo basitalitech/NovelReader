@@ -16,9 +16,8 @@ can hide its bars for immersive reading. A right-aligned status strip displays
 the Vita's local clock (12h/24h), battery percentage and charging state (hidden
 when unavailable, such as on PSTV), and Wi-Fi state once online networking is
 active.
-The interface supports four selectable App UI Themes (**Midnight Violet**,
-**True OLED Black**, **Slate Indigo**, and **Warm Sepia Dark**) with unified
-elevated/glass cards, smooth focus halos, floating bottom-center toasts, and
+The interface uses a **Modern Flat 2.0** design language with six selectable App UI Themes (**Midnight Violet**,
+**True OLED Black**, **Slate Indigo**, **Warm Sepia Dark**, **Graphite**, and **Forest Sage**), tonal flat cards with 1px hairlines, pill-shaped buttons, crisp solid focus rings, floating bottom-center toasts, and
 filled Vita controller hints.
 
 D-pad/stick focus stays within screen content or the active modal. L/R and touch
@@ -26,7 +25,7 @@ select sidebar destinations. Footer hints provide physical shortcuts and touch
 targets without joining D-pad focus. Disabled controls are skipped. Popups isolate
 input and restore the underlying screen when dismissed.
 
-Startup displays packaged artwork, the logo, and a progress bar with task labels.
+Startup displays a flat themed splash with the logo, version pill, and a progress bar with task labels.
 It loads collection metadata and prepares the sidebar screens before showing Home.
 Preloading uses saved cover thumbnails. Missing thumbnails and further bookmark
 excerpts continue loading when their screens become visible.
@@ -35,15 +34,15 @@ excerpts continue loading when their screens become visible.
 
 | Screen | Current behavior |
 | --- | --- |
-| Home | Moonlit background with an atmospheric scrim and four unified frosted-glass cards: Continue Reading hero card, 2×2 Reading Stats card, Recently Read shelf (up to 3 additional books), and Quick Bookmark resume card |
-| Library | Filter/shelf/sort pill chips, procedural literary covers for coverless books, customizable cover grid (3, 4, or 5 columns with optional cover-only mode) or detailed List view; Add Book opens Import books/Online novels/Wi-Fi upload; Search, Filter/View, and Options shortcuts are in the footer |
-| Book details | Cover, title/author, recessed description panel, elevated metadata sidebar (progress, last-read time, chapters, format/offline count, shelf pills), and reading/chapters actions |
-| Online details | Shared details layout, scrollable description, offline count, library membership pill, and reading/chapter/download/refresh actions |
-| Chapters | Cover with progress bar, five elevated rows with active accent bar and status pills (`Reading`, `Done`, offline/lock icons), numeric Jump, and an EPUB Sections view for nested table-of-contents entries |
+| Home | Pure flat editorial dashboard with four crisp cards: Continue Reading hero card, 2×2 Reading Stats card, Recently Read shelf (up to 3 additional books), and Quick Bookmark resume card |
+| Library | Filter/shelf/sort pill chips, flat minimal editorial covers for coverless books, frameless customizable cover grid (3, 4, or 5 columns with optional cover-only mode) or detailed List view; pill Add Book button opens Import books/Online novels/Wi-Fi upload; Search, Filter/View, and Options shortcuts are in the footer |
+| Book details | Frameless cover, title, inline format pill & author, recessed description panel, flat metadata sidebar (progress, last-read time, chapters, format/offline count, shelf pills), and pill reading/chapters actions |
+| Online details | Shared details layout, scrollable description, offline count, library membership pill, and pill reading/chapter/download/refresh actions |
+| Chapters | Frameless cover with progress bar, five flat rows with active accent bar and status pills (`Reading`, `Done`, offline/lock icons), numeric Jump, and an EPUB Sections view for nested table-of-contents entries |
 | Illustrations and viewer | Four-entry illustration lists; separate fit/zoom/pan viewer, plus inspection of images directly from Reader |
-| Bookmarks | Three elevated passage rows per page with miniature cover thumbnails, accent quote stripes, chapter pills, and Open / confirmed Remove actions |
-| Settings | Nineteen preferences organized into four clean, icon-free tabs (**Reading**, **Display**, **Library**, **System** — switch with `Triangle`/`Square` or touch) that auto-apply immediately, with toggles, theme color swatches, and contextual right-pane live previews (Typography, mini Library layout, Vita hardware), plus Back and Reset |
-| About | Open centered logo, version pill, author credit, and a single row of Check for Updates, Credits, and pageable License actions |
+| Bookmarks | Three flat passage rows per page with frameless miniature cover thumbnails, accent quote stripes, chapter pills, and Open / confirmed Remove actions |
+| Settings | Nineteen preferences organized into a flat segmented 4-tab bar (**Reading**, **Display**, **Library**, **System** — switch with `Triangle`/`Square` or touch) that auto-apply immediately, with flat toggles, 6 UI theme swatches, flat sliders, and contextual right-pane live previews (Typography, mini Library layout, Vita hardware), plus Back and Reset |
+| About | Open centered logo, version pill, author credit, and a single row of pill Check for Updates, Credits, and pageable License actions |
 
 Missing covers use a title-card fallback. Missing fonts fall back to the Vita
 system font and produce a startup notice. The packaged
@@ -53,7 +52,7 @@ system font and produce a startup notice. The packaged
 
 | Preference | Choices |
 | --- | --- |
-| App theme | Midnight Violet, True OLED Black, Slate Indigo, Warm Sepia Dark (live chrome preview) |
+| App theme | Midnight Violet, True OLED Black, Slate Indigo, Warm Sepia Dark, Graphite, Forest Sage (live chrome preview) |
 | Typeface | Literata, Atkinson Hyperlegible Next, Vita system font, or custom `.ttf`/`.otf` families in `ux0:data/NovelReader/fonts/` |
 | Font size | 22, 24, 26, 28, and 30 px |
 | Line spacing | Three levels |

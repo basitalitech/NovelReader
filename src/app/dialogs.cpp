@@ -117,7 +117,7 @@ namespace novelreader
                     add(1000 + i, box, {"Open", 0, Command::Details}, WidgetKind::Item, i);
             }
             if (order_.empty() && (!library_query_.empty() || filter_ != reader::LibraryFilter::All || !active_shelf_.empty()))
-                add(204, {400, 328, 336, 56}, {library_search_active_ ? "Clear search" : "Show all books", 0, Command::ClearSearch});
+                add(204, {410, 328, 336, 48}, {library_search_active_ ? "Clear search" : "Show all books", 0, Command::ClearSearch});
         }
         else if (screen_ == Screen::Book)
         {
@@ -523,7 +523,11 @@ namespace novelreader
                     focus_w_ = tw;
                     focus_h_ = th;
                 }
-                const float ring_radius = (screen_ == Screen::Library && !importing_ && control.target.id == 200) ? 22.f : 10.f;
+                const bool is_pill_button = (control.kind == WidgetKind::Action || control.kind == WidgetKind::Dismiss) &&
+                                            (feedback_active() || online_busy_ ||
+                                             screen_ == Screen::Book || screen_ == Screen::Novel || screen_ == Screen::About ||
+                                             (screen_ == Screen::Library && !importing_ && (control.target.id == 200 || control.target.id == 204)));
+                const float ring_radius = is_pill_button ? focus_h_ * 0.5f : 8.f;
                 reader::visual::focus_ring(focus_x_, focus_y_, focus_w_, focus_h_, ring_radius, 1.f);
             }
     }
@@ -942,12 +946,13 @@ namespace novelreader
     void App::draw_footer_action(const reader::ui::Rect &box, const Action &action) const
     {
         using namespace reader::visual;
+        const auto &t = active_theme();
         const auto key = controller_key(action.button);
         const auto bounds = footer_hint_rect(box, action);
         const int edge = box.x + box.width - 16;
         const bool pressed = action.enabled && action.label == pressed_action_ && sceKernelGetProcessTimeWide() < pressed_until_;
-        const auto tint = !action.enabled ? mix(surface, muted, 0.55f) : pressed ? accent
-                                                                                 : reader::visual::text;
+        const auto tint = !action.enabled ? mix(t.surface, t.muted, 0.55f) : pressed ? t.accent
+                                                                                     : reader::visual::text;
         controller_hint(fonts_, key, action.label, bounds.x, hint_bar_center, edge - bounds.x, tint);
     }
     void App::draw_menu() const
@@ -963,18 +968,21 @@ namespace novelreader
         if (submenu)
         {
             const auto back = layout.back();
-            icon(Icon::ChevronLeft, back.x + 16, back.y + 16, t.accent, 0.9f);
+            icon(Icon::ChevronLeft, back.x + 16, back.y + 16, t.accent, 1.0f);
         }
         const int title_left = submenu ? 40 : 14;
-        text(box.x + title_left, box.y + 25, t.text, 0.82f, menu_title_, box.width - title_left - 14, reader::FontRole::Heading);
-        vita2d_draw_rectangle(box.x + 12, box.y + 33, box.width - 24, 1, mix(t.surface, t.border, 0.55f));
+        text(box.x + title_left, box.y + 25, t.text, 0.88f, menu_title_, box.width - title_left - 14, reader::FontRole::Heading);
+        divider(box.x + 12, box.y + 33, box.width - 24, false, t.border);
         for (int i = layout.first; i < layout.first + layout.visible && i < static_cast<int>(menu_.size()); ++i)
         {
             const auto row = layout.row(i);
             const auto &action = menu_[i];
             const bool selected = i == static_cast<int>(menu_selected_);
             if (selected)
-                card(row.x, row.y, row.width, row.height, CardStyle::Accent, true, 8);
+            {
+                rounded(row.x, row.y, row.width, row.height, t.accent_soft, 6);
+                rounded(row.x + 2, row.y + 6, 3, row.height - 12, t.accent, 1);
+            }
             bool active = menu_option_active(action.command);
             if (action.command == Command::SelectShelf)
                 active = action.index == 0 ? active_shelf_.empty()
@@ -983,11 +991,11 @@ namespace novelreader
                 active = reader::book_in_shelf(shelves_, shelf_book_target_, shelves_.shelves[action.index]);
             const auto tint = action.enabled ? t.text : t.muted;
             if (active)
-                icon(Icon::Check, row.x + 16, row.y + 17, t.accent, 0.60f);
+                icon(Icon::Check, row.x + 17, row.y + 17, t.accent, 0.88f);
             const bool child = menu_opens_submenu(action.command);
             if (child)
-                icon(Icon::Chevron, row.x + row.width - 16, row.y + 17, action.enabled ? t.accent : t.muted, 0.8f);
-            text(row.x + 32, row.y + 23, tint, 0.78f, action.label, row.width - (child ? 64 : 42),
+                icon(Icon::Chevron, row.x + row.width - 16, row.y + 17, action.enabled ? t.accent : t.muted, 0.92f);
+            text(row.x + 34, row.y + 24, tint, 0.84f, action.label, row.width - (child ? 66 : 44),
                  selected ? reader::FontRole::Heading : reader::FontRole::Interface);
         }
     }
@@ -1051,15 +1059,15 @@ namespace novelreader
             float opacity = 1.0f;
             if (notice_until_ > now && (notice_until_ - now) < 300000)
                 opacity = static_cast<float>(notice_until_ - now) / 300000.f;
-            const std::string clipped = fit(message_, 0.76f, 576, reader::FontRole::Interface);
-            const int tw = fonts_.width(reader::FontRole::Interface, 20, clipped);
+            const std::string clipped = fit(message_, 0.80f, 576, reader::FontRole::Interface);
+            const int tw = fonts_.width(reader::FontRole::Interface, 21, clipped);
             const auto tbox = reader::ui::toast_rect(tw);
             toast_box(tbox.x, tbox.y, tbox.width, tbox.height, opacity);
             const unsigned text_alpha = static_cast<unsigned>(255 * std::max(0.f, std::min(1.f, opacity)));
             const unsigned tint = (t.text & 0x00ffffffu) | (text_alpha << 24);
             const unsigned icon_tint = (t.accent & 0x00ffffffu) | (text_alpha << 24);
-            icon(Icon::Info, tbox.x + 28, tbox.y + tbox.height / 2, icon_tint, 0.66f);
-            fonts_.draw(reader::FontRole::Interface, 20, tbox.x + 44, tbox.y + 26, tint, clipped);
+            icon(Icon::Info, tbox.x + 29, tbox.y + tbox.height / 2, icon_tint, 0.90f);
+            fonts_.draw(reader::FontRole::Interface, 21, tbox.x + 46, tbox.y + 26, tint, clipped);
             return;
         }
         const auto rows = feedback_rows();
@@ -1083,9 +1091,9 @@ namespace novelreader
             button(feedback_page_action(1), {"Next", 0, Command::FeedbackNext, feedback_page_ + 1 < feedback_pages()});
         }
         if (retry_available_ && !online_busy_)
-            button(feedback_action(true), {"Retry", 0, Command::Retry});
+            button(feedback_action(true), {"Retry", 0, Command::Retry}, false, true);
         else if (update_download_ready_ && !online_busy_)
-            button(feedback_action(true), {"Download VPK", 0, Command::DownloadUpdate});
+            button(feedback_action(true), {"Download VPK", 0, Command::DownloadUpdate}, false, true);
         if (feedback_active())
             button(feedback_action(false), {"Dismiss"});
         if (online_busy_)

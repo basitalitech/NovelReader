@@ -457,11 +457,11 @@ namespace novelreader
         std::vector<reader::Line> description_lines() const;
         reader::ui::Rect details_description(const std::string &title, bool online) const;
         std::size_t description_visible() const { return std::max(1, (details_description(online_novel_.title, true).height - 20) / 26); }
-        void panel(int x, int y, int width, int height, bool selected = false, bool enabled = true, bool pressed = false) const;
+        void panel(int x, int y, int width, int height, bool selected = false, bool enabled = true, bool pressed = false, bool primary = false) const;
         int button_hint_width(unsigned button) const;
         void draw_logo(int x, int y, int size, unsigned tint) const;
         void button_hint(int x, int y, const Action &action) const;
-        void button(const reader::ui::Rect &box, const Action &action, bool focused = false) const;
+        void button(const reader::ui::Rect &box, const Action &action, bool focused = false, bool primary = false) const;
         void draw_pager(std::size_t selected, std::size_t count) const;
         void list_row(int y, const std::string &title, const std::string &subtitle, bool selected, bool reading = false) const;
         void draw_online() const;
@@ -636,7 +636,6 @@ namespace novelreader
         reader::VitaFonts fonts_;
         mutable std::map<std::tuple<int, unsigned, reader::FontRole, std::string>, std::string> fit_cache_;
         mutable std::map<std::tuple<int, unsigned, reader::FontRole, bool, std::string>, std::vector<reader::Line>> wrap_cache_;
-        std::unique_ptr<vita2d_texture, TextureDeleter> backdrop_;
         std::unique_ptr<vita2d_texture, TextureDeleter> logo_;
         std::vector<CoverTexture> covers_;
         reader::LibraryItem online_detail_item_;

@@ -74,14 +74,22 @@ namespace reader
             Upload,
             List,
             Palette,
-            Folder
+            Folder,
+            Plus,
+            WifiOff,
+            Bolt
         };
+        bool init_icons(const char *atlas_path);
+        void shutdown_icons();
+        bool icons_loaded();
         unsigned mix(unsigned a, unsigned b, float amount);
         void gradient(int x, int y, int width, int height, unsigned top, unsigned bottom);
         void rounded(int x, int y, int width, int height, unsigned fill, int radius = 9);
         void panel(int x, int y, int width, int height, bool selected = false);
         void card(int x, int y, int width, int height, CardStyle style = CardStyle::Standard,
-                  bool selected = false, int radius = 10);
+                  bool selected = false, int radius = 8);
+        void cover_frame(int x, int y, int width, int height, int radius = 6, bool selected = false);
+        void divider(int x, int y, int length, bool vertical = false, unsigned tint = 0);
         void pill(int x, int y, int width, int height, unsigned fill, unsigned border_color = 0,
                   bool active = false);
         void toggle_switch(int x, int y, bool on, bool focused = false);
@@ -96,6 +104,11 @@ namespace reader
             Focused,
             Pressed,
             Disabled
+        };
+        enum class ButtonStyle
+        {
+            Secondary,
+            Primary
         };
         enum class ControllerButton
         {
@@ -114,7 +127,8 @@ namespace reader
         void controller_icon(ControllerButton button, int x, int center_y, unsigned tint = text);
         void controller_icon_scaled(ControllerButton button, int x, int center_y, float scale, unsigned tint = text);
         void hint_bar();
-        void button(int x, int y, int width, int height, ButtonState state = ButtonState::Normal);
+        void button(int x, int y, int width, int height, ButtonState state = ButtonState::Normal,
+                    ButtonStyle style = ButtonStyle::Secondary);
         void button_focus(int x, int y, int width, int height);
         void popup(const ui::Rect &box);
         void reading_card(int x, int y, int width, int height);

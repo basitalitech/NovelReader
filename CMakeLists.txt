@@ -186,6 +186,7 @@ else()
         FILE third_party/mbedtls3/LICENSE licenses/mbedtls-LICENSE.txt
         FILE assets/welcome.txt welcome.txt
         FILE sce_sys/logo.png ui/logo.png
+        FILE assets/ui/icons.png ui/icons.png
         FILE sce_sys/icon0.png sce_sys/icon0.png
         FILE sce_sys/pic0.png sce_sys/pic0.png
         FILE sce_sys/livearea/contents/bg0.png sce_sys/livearea/contents/bg0.png

@@ -264,8 +264,8 @@ int main()
                 check(layout.columns == c.expected_cols, "LibraryLayout column count mismatch");
                 const auto first_cell = layout.item_rect(0, 0);
                 const auto last_in_row = layout.item_rect(layout.columns - 1, 0);
-                check(first_cell.x == 232 && last_in_row.x + last_in_row.width == 936,
-                      "LibraryLayout row does not align cleanly across 232..936");
+                check(first_cell.x == 220 && last_in_row.x + last_in_row.width == 936,
+                      "LibraryLayout row does not align cleanly across 220..936");
                 for (int col = 0; col + 1 < layout.columns; ++col)
                 {
                     const auto a = layout.item_rect(col, 0), b = layout.item_rect(col + 1, 0);

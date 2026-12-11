@@ -12,44 +12,94 @@ namespace reader
         namespace
         {
             const ThemeColors k_themes[ui_theme_count] = {
-                // 0: MidnightViolet (elevated signature moonlit violet)
-                {color(18, 16, 27), color(30, 25, 45), color(20, 17, 30),
-                 color(36, 31, 49), color(25, 22, 35),
-                 color(31, 27, 45), color(43, 37, 63),
-                 color(74, 61, 99), color(120, 98, 160),
-                 color(184, 131, 244), color(86, 58, 126),
-                 color(246, 243, 250), color(182, 173, 200),
-                 color(10, 8, 16), color(64, 70, 96),
-                 color(130, 222, 154), color(238, 122, 108)},
-                // 1: TrueOled (pure pixel-off black for PCH-1000 OLED)
-                {color(0, 0, 0), color(0, 0, 0), color(6, 6, 9),
-                 color(14, 14, 18), color(6, 6, 9),
-                 color(14, 14, 19), color(25, 25, 34),
-                 color(50, 50, 66), color(94, 86, 128),
-                 color(178, 132, 250), color(68, 48, 106),
-                 color(244, 244, 248), color(158, 158, 176),
+                // 0: MidnightViolet (flat dark violet — signature default)
+                {color(18, 16, 26), color(18, 16, 26), color(23, 20, 34),
+                 color(23, 20, 34), color(23, 20, 34),
+                 color(29, 26, 43), color(39, 35, 58),
+                 color(53, 46, 77), color(85, 73, 122),
+                 color(184, 131, 244), color(56, 39, 86),
+                 color(246, 243, 250), color(172, 164, 192),
+                 color(8, 6, 14), color(64, 70, 96),
+                 color(126, 222, 154), color(240, 122, 108)},
+                // 1: TrueOled (pure pixel-off #000000 black for PCH-1000 OLED)
+                {color(0, 0, 0), color(0, 0, 0), color(8, 8, 12),
+                 color(8, 8, 12), color(8, 8, 12),
+                 color(16, 16, 22), color(26, 26, 36),
+                 color(42, 42, 58), color(77, 72, 107),
+                 color(180, 132, 250), color(45, 32, 71),
+                 color(246, 246, 250), color(156, 156, 174),
                  color(0, 0, 0), color(46, 48, 64),
-                 color(126, 224, 150), color(240, 118, 104)},
-                // 2: SlateIndigo (cool midnight navy-slate with sky-indigo accent)
-                {color(14, 20, 31), color(22, 31, 48), color(15, 22, 34),
-                 color(26, 37, 56), color(18, 26, 40),
-                 color(24, 34, 52), color(35, 49, 73),
-                 color(56, 76, 108), color(92, 124, 174),
-                 color(110, 178, 252), color(46, 86, 138),
-                 color(240, 245, 252), color(160, 178, 204),
+                 color(126, 224, 150), color(242, 118, 104)},
+                // 2: SlateIndigo (cool midnight navy-slate with sky-blue accent)
+                {color(14, 20, 31), color(14, 20, 31), color(18, 26, 40),
+                 color(18, 26, 40), color(18, 26, 40),
+                 color(24, 34, 52), color(33, 48, 72),
+                 color(47, 66, 96), color(78, 110, 158),
+                 color(110, 178, 252), color(30, 58, 95),
+                 color(240, 245, 252), color(158, 176, 202),
                  color(7, 11, 18), color(48, 66, 94),
                  color(122, 220, 164), color(242, 134, 110)},
                 // 3: WarmSepia (cozy espresso-umber dark with warm amber-gold accent)
-                {color(26, 21, 17), color(39, 31, 24), color(28, 22, 18),
-                 color(46, 37, 29), color(33, 26, 20),
-                 color(42, 34, 27), color(57, 46, 36),
-                 color(90, 73, 58), color(138, 111, 86),
-                 color(234, 172, 98), color(118, 82, 44),
-                 color(246, 238, 226), color(188, 170, 150),
-                 color(14, 10, 8), color(76, 62, 50),
-                 color(148, 214, 138), color(238, 126, 96)}};
+                {color(24, 19, 15), color(24, 19, 15), color(31, 24, 19),
+                 color(31, 24, 19), color(31, 24, 19),
+                 color(39, 31, 25), color(52, 42, 33),
+                 color(75, 60, 48), color(120, 95, 75),
+                 color(234, 172, 98), color(78, 55, 30),
+                 color(246, 238, 226), color(186, 168, 148),
+                 color(12, 9, 7), color(76, 62, 50),
+                 color(148, 214, 138), color(238, 126, 96)},
+                // 4: Graphite (classic neutral dark grey with cool silver-blue accent)
+                {color(22, 22, 24), color(22, 22, 24), color(28, 28, 31),
+                 color(28, 28, 31), color(28, 28, 31),
+                 color(35, 35, 39), color(47, 47, 53),
+                 color(64, 64, 72), color(104, 104, 116),
+                 color(166, 196, 238), color(50, 58, 70),
+                 color(244, 244, 246), color(164, 164, 174),
+                 color(10, 10, 12), color(60, 60, 68),
+                 color(132, 218, 158), color(240, 126, 112)},
+                // 5: ForestSage (calm deep pine-charcoal with soft sage-mint accent)
+                {color(16, 25, 22), color(16, 25, 22), color(20, 32, 28),
+                 color(20, 32, 28), color(20, 32, 28),
+                 color(26, 40, 35), color(36, 54, 48),
+                 color(52, 77, 68), color(82, 122, 108),
+                 color(124, 212, 164), color(32, 68, 52),
+                 color(240, 247, 243), color(158, 182, 170),
+                 color(8, 13, 11), color(44, 66, 58),
+                 color(136, 226, 166), color(242, 134, 112)}};
             UiTheme g_active_theme = UiTheme::MidnightViolet;
+            vita2d_texture *g_icon_atlas = nullptr;
+            constexpr int k_icon_cols = 8;
+            constexpr int k_icon_rows = 5;
+            constexpr int k_icon_cell = 48;
+            constexpr int k_icon_count = 39;
         }
+        bool init_icons(const char *atlas_path)
+        {
+            shutdown_icons();
+            if (!atlas_path || !*atlas_path)
+                return false;
+            vita2d_texture *tex = vita2d_load_PNG_file(atlas_path);
+            if (!tex)
+                return false;
+            if (vita2d_texture_get_width(tex) < k_icon_cols * k_icon_cell ||
+                vita2d_texture_get_height(tex) < k_icon_rows * k_icon_cell)
+            {
+                vita2d_free_texture(tex);
+                return false;
+            }
+            vita2d_texture_set_filters(tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            g_icon_atlas = tex;
+            return true;
+        }
+        void shutdown_icons()
+        {
+            if (g_icon_atlas)
+            {
+                vita2d_free_texture(g_icon_atlas);
+                g_icon_atlas = nullptr;
+            }
+        }
+        bool icons_loaded() { return g_icon_atlas != nullptr; }
         const ThemeColors &theme_colors(UiTheme theme)
         {
             const int idx = std::max(0, std::min(ui_theme_count - 1, static_cast<int>(theme)));
@@ -182,59 +232,58 @@ namespace reader
             const auto &t = active_theme();
             const float r = static_cast<float>(std::min(radius, std::min(width, height) / 2));
             ButtonMesh mesh;
-            if (style == CardStyle::Elevated || style == CardStyle::Standard || style == CardStyle::Accent)
-            {
-                const unsigned sh_top = style == CardStyle::Elevated ? 24u : 12u;
-                const unsigned sh_bot = style == CardStyle::Elevated ? 84u : 46u;
-                mesh.shape(x - 1, y + 2, width + 2, height + 2, r + 1.f, alpha(t.shadow, sh_top), alpha(t.shadow, sh_bot));
-            }
-            if (selected)
-                mesh.shape(x - 2, y - 2, width + 4, height + 4, r + 2.f, alpha(t.accent, 64), alpha(t.accent, 22));
-            unsigned rim_top = selected ? t.accent : t.border_bright;
-            unsigned rim_bot = selected ? mix(t.accent, t.border, 0.4f) : t.border;
-            unsigned face_top = t.surface_raised;
-            unsigned face_bot = t.surface;
+            unsigned rim = selected ? t.accent : t.border;
+            unsigned face = t.surface;
             if (style == CardStyle::Standard)
             {
-                rim_top = alpha(selected ? t.accent : mix(t.border, t.border_bright, 0.35f), selected ? 235 : 175);
-                rim_bot = alpha(selected ? t.accent : t.border, selected ? 180 : 120);
-                face_top = selected ? mix(t.surface_raised, t.accent_soft, 0.55f) : mix(t.surface, t.surface_raised, 0.45f);
-                face_bot = selected ? mix(t.surface, t.accent_soft, 0.35f) : mix(t.surface, t.bg_top, 0.22f);
+                rim = selected ? t.accent : t.border;
+                face = selected ? t.surface_raised : t.surface;
             }
             else if (style == CardStyle::Elevated)
             {
-                rim_top = alpha(selected ? t.accent : t.border_bright, 210);
-                rim_bot = alpha(t.border, 130);
-                face_top = mix(t.surface_raised, t.accent, selected ? 0.22f : 0.06f);
-                face_bot = t.surface;
+                rim = selected ? t.accent : t.border_bright;
+                face = selected ? mix(t.surface_raised, t.accent_soft, 0.35f) : t.surface_raised;
             }
             else if (style == CardStyle::Glass)
             {
-                rim_top = alpha(selected ? t.accent : t.border_bright, selected ? 210 : 108);
-                rim_bot = alpha(t.border, 64);
-                face_top = alpha(mix(t.surface_raised, t.bg_top, 0.25f), 204);
-                face_bot = alpha(mix(t.bg_top, t.surface, 0.35f), 224);
+                rim = selected ? t.accent : t.border;
+                face = alpha(t.surface, 232);
             }
             else if (style == CardStyle::Recessed)
             {
-                rim_top = alpha(t.border, 110);
-                rim_bot = alpha(t.border, 70);
-                face_top = mix(t.bg_top, t.surface, 0.42f);
-                face_bot = mix(t.bg_top, t.surface, 0.65f);
+                rim = alpha(t.border, 170);
+                face = mix(t.bg_top, t.surface, 0.45f);
             }
             else if (style == CardStyle::Accent)
             {
-                rim_top = alpha(t.accent, 235);
-                rim_bot = alpha(mix(t.accent, t.border, 0.35f), 165);
-                face_top = mix(t.accent_soft, t.accent, selected ? 0.40f : 0.26f);
-                face_bot = mix(t.surface, t.accent_soft, 0.68f);
+                rim = t.accent;
+                face = selected ? mix(t.accent_soft, t.accent, 0.28f) : t.accent_soft;
             }
-            mesh.shape(x, y, width, height, r, rim_top, rim_bot);
-            mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f), face_top, face_bot);
-            if (style != CardStyle::Recessed && height >= 20)
-                mesh.shape(x + 2, y + 2, width - 4, std::min(10, height / 4), std::max(0.f, r - 2.f),
-                           alpha(t.text, style == CardStyle::Glass ? 18 : 14), alpha(t.text, 0));
+            mesh.shape(x, y, width, height, r, rim, rim);
+            mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f), face, face);
             mesh.draw();
+        }
+        void cover_frame(int x, int y, int width, int height, int radius, bool selected)
+        {
+            if (width < 4 || height < 4)
+                return;
+            const auto &t = active_theme();
+            const float r = static_cast<float>(std::min(radius, std::min(width, height) / 2));
+            ButtonMesh mesh;
+            const unsigned rim = selected ? t.accent : t.border;
+            mesh.shape(x, y, width, height, r, rim, rim);
+            mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f), t.surface, t.surface);
+            mesh.draw();
+        }
+        void divider(int x, int y, int length, bool vertical, unsigned tint)
+        {
+            if (length <= 0)
+                return;
+            const unsigned col = tint ? tint : active_theme().border;
+            if (vertical)
+                vita2d_draw_rectangle(x, y, 1, length, col);
+            else
+                vita2d_draw_rectangle(x, y, length, 1, col);
         }
         void pill(int x, int y, int width, int height, unsigned fill, unsigned border_color, bool active)
         {
@@ -242,15 +291,15 @@ namespace reader
                 return;
             const float r = height * 0.5f;
             ButtonMesh mesh;
+            const unsigned face = active ? mix(fill, active_theme().accent, 0.12f) : fill;
             if (border_color)
             {
                 mesh.shape(x, y, width, height, r, border_color, border_color);
-                mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f),
-                           active ? mix(fill, active_theme().text, 0.08f) : fill, fill);
+                mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f), face, face);
             }
             else
             {
-                mesh.shape(x, y, width, height, r, fill, fill);
+                mesh.shape(x, y, width, height, r, face, face);
             }
             mesh.draw();
         }
@@ -260,15 +309,13 @@ namespace reader
             const int w = 44, h = 24;
             ButtonMesh mesh;
             const unsigned rim = on ? t.accent : (focused ? t.border_bright : t.border);
-            const unsigned track_top = on ? mix(t.accent_soft, t.accent, 0.55f) : mix(t.bg_top, t.surface, 0.65f);
-            const unsigned track_bot = on ? mix(t.accent_soft, t.accent, 0.35f) : mix(t.bg_top, t.surface, 0.45f);
+            const unsigned track = on ? t.accent : mix(t.bg_top, t.surface, 0.55f);
             mesh.shape(x, y, w, h, h * 0.5f, rim, rim);
-            mesh.shape(x + 1, y + 1, w - 2, h - 2, (h - 2) * 0.5f, track_top, track_bot);
+            mesh.shape(x + 1, y + 1, w - 2, h - 2, (h - 2) * 0.5f, track, track);
             const float kx = on ? static_cast<float>(x + w - 12) : static_cast<float>(x + 12);
             const float ky = static_cast<float>(y + h / 2);
-            mesh.shape(kx - 9.f, ky - 8.f, 18.f, 18.f, 9.f, alpha(t.shadow, 55), alpha(t.shadow, 110));
-            const unsigned knob = on ? color(255, 255, 255) : mix(t.muted, t.text, 0.35f);
-            mesh.shape(kx - 8.5f, ky - 8.5f, 17.f, 17.f, 8.5f, knob, mix(knob, t.surface, 0.12f));
+            const unsigned knob = on ? color(255, 255, 255) : mix(t.muted, t.text, 0.40f);
+            mesh.shape(kx - 8.f, ky - 8.f, 16.f, 16.f, 8.f, knob, knob);
             mesh.draw();
         }
         void color_swatch(int cx, int cy, int radius, unsigned fill, unsigned rim, bool selected)
@@ -323,9 +370,9 @@ namespace reader
                 }
             };
             const float s = std::max(0.f, std::min(1.f, alpha_scale));
-            // Outer soft glow + crisp inner rim.
-            emit_band(r + 2.f, r + 4.5f, alpha(t.accent, static_cast<unsigned>(84 * s)), alpha(t.accent, 0));
-            emit_band(r, r + 2.2f, alpha(t.accent, static_cast<unsigned>(242 * s)), alpha(t.accent, static_cast<unsigned>(185 * s)));
+            // Crisp Flat 2.0 solid accent ring — unmistakable on OLED and LCD without soft haze.
+            const unsigned ring_col = alpha(t.accent, static_cast<unsigned>(255 * s));
+            emit_band(r, r + 2.4f, ring_col, ring_col);
             mesh.draw();
         }
         void toast_box(int x, int y, int width, int height, float opacity)
@@ -336,45 +383,41 @@ namespace reader
             const float op = std::max(0.f, std::min(1.f, opacity));
             const float r = height * 0.5f;
             ButtonMesh mesh;
-            mesh.shape(x - 2, y + 3, width + 4, height + 3, r + 2.f,
-                       alpha(t.shadow, static_cast<unsigned>(50 * op)), alpha(t.shadow, static_cast<unsigned>(135 * op)));
+            // Subtle floating offset shadow reserved for overlays.
+            mesh.shape(x, y + 4, width, height, r,
+                       alpha(t.shadow, static_cast<unsigned>(115 * op)), alpha(t.shadow, static_cast<unsigned>(115 * op)));
             mesh.shape(x, y, width, height, r,
-                       alpha(t.border_bright, static_cast<unsigned>(200 * op)), alpha(t.border, static_cast<unsigned>(160 * op)));
+                       alpha(t.border_bright, static_cast<unsigned>(235 * op)), alpha(t.border_bright, static_cast<unsigned>(235 * op)));
             mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f),
-                       alpha(t.surface_raised, static_cast<unsigned>(242 * op)), alpha(t.surface, static_cast<unsigned>(248 * op)));
-            mesh.shape(x + 10, y + 8, 4, height - 16, 2.f,
-                       alpha(t.accent, static_cast<unsigned>(255 * op)), alpha(t.accent, static_cast<unsigned>(220 * op)));
+                       alpha(t.surface_raised, static_cast<unsigned>(250 * op)), alpha(t.surface_raised, static_cast<unsigned>(250 * op)));
+            mesh.shape(x + 12, y + 9, 4, height - 18, 2.f,
+                       alpha(t.accent, static_cast<unsigned>(255 * op)), alpha(t.accent, static_cast<unsigned>(255 * op)));
             mesh.draw();
         }
         void bookmark_ribbon(int x, int y, int width, int height, unsigned top_color, unsigned bottom_color)
         {
             if (width < 6 || height < 10)
                 return;
+            (void)bottom_color;
             const int notch = std::min(width / 2, height / 3);
             const int body_h = height - notch;
             const float fx = static_cast<float>(x), fy = static_cast<float>(y);
             const float fw = static_cast<float>(width), fb = static_cast<float>(body_h), fh = static_cast<float>(height);
             const float mx = fx + fw * 0.5f;
-            const unsigned mid_col = mix(top_color, bottom_color, 0.78f);
             ButtonMesh mesh;
-            // Subtle shadow + notched ribbon body in a single draw call.
-            const auto push = [&](float ax, float ay, unsigned ca, float bx, float by, unsigned cb, float cx, float cy, unsigned cc)
+            const auto push = [&](float ax, float ay, float bx, float by, float cx, float cy)
             {
                 if (mesh.count + 3 > mesh.vertices.size())
                     return;
-                mesh.vertices[mesh.count++] = {ax, ay, 0.5f, ca};
-                mesh.vertices[mesh.count++] = {bx, by, 0.5f, cb};
-                mesh.vertices[mesh.count++] = {cx, cy, 0.5f, cc};
+                mesh.vertices[mesh.count++] = {ax, ay, 0.5f, top_color};
+                mesh.vertices[mesh.count++] = {bx, by, 0.5f, top_color};
+                mesh.vertices[mesh.count++] = {cx, cy, 0.5f, top_color};
             };
-            const unsigned sh = alpha(active_theme().shadow, 96);
-            push(fx + 2, fy + 2, sh, fx + fw + 2, fy + 2, sh, fx + 2, fy + fh + 2, sh);
-            push(fx + fw + 2, fy + 2, sh, fx + fw + 2, fy + fh + 2, sh, mx + 2, fy + fb + 2, sh);
-            // Main body rectangle
-            push(fx, fy, top_color, fx + fw, fy, top_color, fx, fy + fb, mid_col);
-            push(fx + fw, fy, top_color, fx + fw, fy + fb, mid_col, fx, fy + fb, mid_col);
-            // Left and right swallowtail wings
-            push(fx, fy + fb, mid_col, mx, fy + fb, mid_col, fx, fy + fh, bottom_color);
-            push(mx, fy + fb, mid_col, fx + fw, fy + fb, mid_col, fx + fw, fy + fh, bottom_color);
+            // Crisp flat swallowtail ribbon in a single draw call.
+            push(fx, fy, fx + fw, fy, fx, fy + fb);
+            push(fx + fw, fy, fx + fw, fy + fb, fx, fy + fb);
+            push(fx, fy + fb, mx, fy + fb, fx, fy + fh);
+            push(mx, fy + fb, fx + fw, fy + fb, fx + fw, fy + fh);
             mesh.draw();
         }
         void procedural_cover_bg(int x, int y, int width, int height, std::uint32_t seed)
@@ -383,77 +426,74 @@ namespace reader
                 return;
             struct CoverTone
             {
-                unsigned top, bottom, accent;
+                unsigned base, spine, accent;
             };
+            // Flat minimal editorial book-jacket palettes.
             static const CoverTone k_tones[8] = {
-                {color(48, 36, 76), color(26, 20, 44), color(184, 134, 246)},  // Royal plum
-                {color(24, 58, 72), color(14, 34, 46), color(114, 204, 224)},  // Deep teal
-                {color(78, 30, 44), color(44, 16, 26), color(236, 138, 156)},  // Literary burgundy
-                {color(28, 58, 46), color(16, 36, 28), color(136, 212, 168)},  // Forest sage
-                {color(32, 44, 78), color(18, 25, 48), color(128, 174, 248)},  // Midnight indigo
-                {color(82, 46, 28), color(46, 26, 16), color(236, 176, 114)},  // Burnt sienna
-                {color(46, 52, 66), color(26, 30, 40), color(174, 190, 216)},  // Slate charcoal
-                {color(70, 56, 32), color(40, 32, 18), color(226, 198, 128)}}; // Antique bronze
+                {color(46, 36, 72), color(31, 24, 50), color(188, 142, 246)},  // Matte plum
+                {color(24, 54, 66), color(16, 38, 48), color(118, 206, 224)},  // Slate teal
+                {color(72, 30, 42), color(50, 20, 29), color(236, 144, 160)},  // Oxblood rose
+                {color(28, 54, 44), color(18, 38, 30), color(136, 212, 168)},  // Forest sage
+                {color(30, 42, 72), color(20, 29, 52), color(130, 178, 248)},  // Editorial indigo
+                {color(76, 44, 28), color(54, 30, 18), color(236, 176, 114)},  // Terracotta
+                {color(44, 48, 58), color(30, 33, 40), color(178, 192, 214)},  // Graphite slate
+                {color(66, 54, 32), color(46, 37, 21), color(226, 198, 128)}}; // Ochre bronze
             const auto &tone = k_tones[seed % 8u];
             ButtonMesh mesh;
-            mesh.shape(x, y, width, height, 6.f, tone.top, tone.bottom);
-            // Left spine shadow & subtle crease highlight
-            const int spine_w = std::max(4, std::min(12, width / 12));
-            mesh.shape(x, y, spine_w, height, 4.f, alpha(color(0, 0, 0), 74), alpha(color(0, 0, 0), 96));
-            mesh.shape(x + spine_w, y + 2, 1, height - 4, 0.f, alpha(color(255, 255, 255), 34), alpha(color(255, 255, 255), 14));
-            // Decorative accent bands near top and bottom
-            if (height >= 90)
+            mesh.shape(x, y, width, height, 5.f, tone.base, tone.base);
+            // Crisp flat left color-block spine strip (no shadow/gloss).
+            const int spine_w = std::max(5, std::min(10, width / 14));
+            mesh.shape(x, y, spine_w, height, 3.f, tone.spine, tone.spine);
+            // Minimal geometric editorial accent rules.
+            if (height >= 80)
             {
-                const int pad = spine_w + 8;
+                const int pad = spine_w + 10;
                 const int bw = std::max(8, width - pad - 10);
-                mesh.shape(x + pad, y + 14, bw, 2, 1.f, alpha(tone.accent, 140), alpha(tone.accent, 140));
-                mesh.shape(x + pad, y + height - 22, bw, 1, 0.f, alpha(tone.accent, 90), alpha(tone.accent, 90));
+                mesh.shape(x + pad, y + 14, bw, 3, 1.f, tone.accent, tone.accent);
+                mesh.shape(x + pad, y + height - 24, bw, 1, 0.f, alpha(tone.accent, 130), alpha(tone.accent, 130));
             }
             mesh.draw();
         }
-        void button(int x, int y, int width, int height, ButtonState state)
+        void button(int x, int y, int width, int height, ButtonState state, ButtonStyle style)
         {
             if (width < 4 || height < 4)
                 return;
             const auto &t = active_theme();
             const bool focused = state == ButtonState::Focused, pressed = state == ButtonState::Pressed;
             const bool disabled = state == ButtonState::Disabled;
+            const bool primary = style == ButtonStyle::Primary;
+            const float r = height * 0.5f;
             ButtonMesh mesh;
-            if (!disabled)
+            const unsigned opacity = disabled ? 140u : 255u;
+            unsigned rim = primary ? t.accent : t.border_bright;
+            unsigned face = primary ? t.accent_soft : t.surface_raised;
+            if (disabled)
             {
-                // Layered translucent silhouettes form a small, rounded shadow.
-                mesh.shape(x - 2, y + (pressed ? 0 : 2), width + 4, height + 3, 11, alpha(t.shadow, 0), alpha(t.shadow, 48));
-                mesh.shape(x - 1, y + (pressed ? 1 : 3), width + 2, height, 10, alpha(t.shadow, 22), alpha(t.shadow, 78));
+                rim = alpha(t.border, 110);
+                face = alpha(t.surface, opacity);
             }
-            if (focused)
-                mesh.shape(x - 3, y - 3, width + 6, height + 6, 12, alpha(t.accent, 44), alpha(t.accent, 14));
-            const auto base = mix(t.surface, t.accent, disabled ? 0.08f : pressed ? 0.16f
-                                                                        : focused ? 0.36f
-                                                                                  : 0.20f);
-            const auto rim = focused ? t.accent : mix(t.border, t.accent, 0.32f);
-            mesh.shape(x, y, width, height, 9, alpha(rim, disabled ? 80 : pressed ? 130
-                                                                                  : 215),
-                       alpha(rim, disabled ? 48 : 115));
-            const unsigned opacity = disabled ? 145 : 255;
-            // The lighter top is the soft reflection; the face stays in the same palette.
-            mesh.shape(x + 1, y + 1, width - 2, height - 2, 8,
-                       alpha(mix(base, t.accent, pressed ? 0.02f : disabled ? 0.05f
-                                                                            : 0.16f),
-                             opacity),
-                       alpha(mix(base, t.bg_top, pressed ? 0.32f : 0.20f), opacity));
-            // A fine upper bevel fades out into the face, following the same rounded edge.
-            if (!disabled && !pressed)
-                mesh.shape(x + 2, y + 2, width - 4, std::min(14, height - 4), 7, alpha(t.accent, focused ? 38 : 24), alpha(t.accent, 0));
+            else if (pressed)
+            {
+                rim = t.accent;
+                face = primary ? mix(t.accent_soft, t.bg_top, 0.35f) : mix(t.surface, t.bg_top, 0.35f);
+            }
+            else if (focused)
+            {
+                rim = t.accent;
+                face = primary ? mix(t.accent_soft, t.accent, 0.32f) : mix(t.surface_raised, t.accent_soft, 0.55f);
+            }
+            mesh.shape(x, y, width, height, r, rim, rim);
+            mesh.shape(x + 1, y + 1, width - 2, height - 2, std::max(0.f, r - 1.f), face, face);
             mesh.draw();
         }
         void popup(const ui::Rect &box)
         {
             const auto &t = active_theme();
             ButtonMesh mesh;
-            mesh.shape(box.x + 3, box.y + 4, box.width, box.height, 10, alpha(t.shadow, 110), alpha(t.shadow, 175));
-            mesh.shape(box.x, box.y, box.width, box.height, 9, t.border_bright, mix(t.border, t.accent, 0.18f));
-            mesh.shape(box.x + 1, box.y + 1, box.width - 2, box.height - 2, 8,
-                       mix(t.surface_raised, t.accent, 0.08f), mix(t.surface, t.bg_top, 0.3f));
+            // Clean Flat 2.0 elevation shadow reserved for floating sheets.
+            mesh.shape(box.x, box.y + 5, box.width, box.height, 10.f, alpha(t.shadow, 135), alpha(t.shadow, 135));
+            mesh.shape(box.x, box.y, box.width, box.height, 10.f, t.border_bright, t.border_bright);
+            mesh.shape(box.x + 1, box.y + 1, box.width - 2, box.height - 2, 9.f, t.surface_raised, t.surface_raised);
             mesh.draw();
         }
         void reading_card(int x, int y, int width, int height)
@@ -504,15 +544,15 @@ namespace reader
         void hint_bar()
         {
             const auto &t = active_theme();
-            const unsigned top = alpha(t.chrome_top, 238), bottom = alpha(t.chrome_bottom, 250);
+            const unsigned fill = alpha(t.chrome_bottom, 248);
             const vita2d_color_vertex vertices[] = {
-                {0, 496, 0.5f, top}, {960, 496, 0.5f, top}, {0, 544, 0.5f, bottom}, {960, 496, 0.5f, top}, {960, 544, 0.5f, bottom}, {0, 544, 0.5f, bottom}};
+                {0, 496, 0.5f, fill}, {960, 496, 0.5f, fill}, {0, 544, 0.5f, fill}, {960, 496, 0.5f, fill}, {960, 544, 0.5f, fill}, {0, 544, 0.5f, fill}};
             auto *data = static_cast<vita2d_color_vertex *>(vita2d_pool_memalign(sizeof(vertices), 8));
             if (!data)
                 return;
             std::memcpy(data, vertices, sizeof(vertices));
             vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLES, data, 6);
-            vita2d_draw_rectangle(0, hint_bar_top, 960, 1, alpha(t.border_bright, 128));
+            vita2d_draw_rectangle(0, hint_bar_top, 960, 1, t.border);
         }
         void controller_icon_scaled(ControllerButton key, int x, int center_y, float scale, unsigned tint)
         {
@@ -609,19 +649,33 @@ namespace reader
         void progress(int x, int y, int width, float fraction, int height)
         {
             const auto &t = active_theme();
-            rounded(x, y, width, height, mix(t.surface, t.border, 0.52f), height / 2);
+            rounded(x, y, width, height, mix(t.bg_top, t.border, 0.65f), height / 2);
             const int filled = static_cast<int>(width * std::max(0.f, std::min(1.f, fraction)));
             if (filled > 0)
-            {
                 rounded(x, y, std::max(height, filled), height, t.accent, height / 2);
-                if (filled > height)
-                    vita2d_draw_line(x + height / 2, y + 1, x + filled - height / 2, y + 1, mix(t.accent, t.text, 0.35f));
-            }
         }
         void icon(Icon kind, int x, int y, unsigned tint, float scale)
         {
-            // A consistent two-pixel optical stroke keeps small icons legible on the
-            // Vita's 960 x 544 display without relying on font glyphs.
+            if (scale <= 0.05f)
+                return;
+            if (g_icon_atlas)
+            {
+                const int idx = static_cast<int>(kind);
+                if (idx >= 0 && idx < k_icon_count)
+                {
+                    const float u = static_cast<float>((idx % k_icon_cols) * k_icon_cell);
+                    const float v = static_cast<float>((idx / k_icon_cols) * k_icon_cell);
+                    const float draw_size = 24.f * scale;
+                    const float draw_scale = draw_size / static_cast<float>(k_icon_cell);
+                    const float dx = std::floor(static_cast<float>(x) - draw_size * 0.5f + 0.5f);
+                    const float dy = std::floor(static_cast<float>(y) - draw_size * 0.5f + 0.5f);
+                    vita2d_draw_texture_tint_part_scale(g_icon_atlas, dx, dy, u, v,
+                                                        static_cast<float>(k_icon_cell), static_cast<float>(k_icon_cell),
+                                                        draw_scale, draw_scale, tint);
+                    return;
+                }
+            }
+            // Lightweight fallback when the icon atlas is unavailable (e.g., host unit tests).
             const auto line = [&](float a, float b, float c, float d)
             {
                 const float x1 = x + a * scale, y1 = y + b * scale, x2 = x + c * scale, y2 = y + d * scale;
@@ -975,6 +1029,21 @@ namespace reader
                 line(-10, 10, 10, 10);
                 line(10, 10, 10, 6);
             }
+            else if (kind == Icon::Plus)
+            {
+                line(-7, 0, 7, 0);
+                line(0, -7, 0, 7);
+            }
+            else if (kind == Icon::WifiOff)
+            {
+                line(-9, -9, 9, 9);
+            }
+            else if (kind == Icon::Bolt)
+            {
+                line(2, -9, -4, 1);
+                line(-4, 1, 3, 1);
+                line(3, 1, -2, 9);
+            }
             else
             {
                 line(-8, -12, 4, -12);
@@ -989,32 +1058,34 @@ namespace reader
         void battery_icon(int x, int center_y, int percent, bool charging, unsigned tint)
         {
             const int clamped = std::max(0, std::min(100, percent));
-            const int top = center_y - 6;
-            const int width = 22, height = 12;
-            // Battery outline (22 x 12) + right terminal nub (2 x 6).
-            vita2d_draw_rectangle(x, top, width, 1, tint);
-            vita2d_draw_rectangle(x, top + height - 1, width, 1, tint);
-            vita2d_draw_rectangle(x, top, 1, height, tint);
-            vita2d_draw_rectangle(x + width - 1, top, 1, height, tint);
-            vita2d_draw_rectangle(x + width, center_y - 3, 2, 6, tint);
+            const float fx = static_cast<float>(x);
+            const float top = static_cast<float>(center_y - 6);
+            const float width = 22.f, height = 12.f;
             const auto &t = active_theme();
             const unsigned fill_color = charging ? t.success : clamped <= 15 ? t.warning
                                                                              : tint;
-            const int inner_width = width - 4;
-            const int fill_width = clamped > 0 ? std::max(1, inner_width * clamped / 100) : 0;
-            if (fill_width > 0)
-                vita2d_draw_rectangle(x + 2, top + 2, fill_width, height - 4, fill_color);
+            ButtonMesh mesh;
+            // Crisp Flat 2.0 rounded battery shell + right terminal nub in one draw call.
+            mesh.shape(fx, top, width, height, 3.f, tint, tint);
+            mesh.shape(fx + 1.5f, top + 1.5f, width - 3.f, height - 3.f, 1.8f, t.bg_top, t.bg_top);
+            mesh.shape(fx + width + 0.5f, static_cast<float>(center_y - 3), 2.f, 6.f, 1.f, tint, tint);
+            const float inner_width = width - 5.f;
+            const float fill_width = clamped > 0 ? std::max(1.5f, inner_width * clamped / 100.f) : 0.f;
+            if (fill_width > 0.f)
+                mesh.shape(fx + 2.5f, top + 2.5f, fill_width, height - 5.f, 1.f, fill_color, fill_color);
+            mesh.draw();
             if (charging)
-            {
-                const unsigned bolt = color(255, 245, 160);
-                vita2d_draw_line(x + 12, top - 1, x + 8, center_y, bolt);
-                vita2d_draw_line(x + 8, center_y, x + 13, center_y, bolt);
-                vita2d_draw_line(x + 13, center_y, x + 9, top + height + 1, bolt);
-            }
+                icon(Icon::Bolt, x + 11, center_y, color(255, 245, 160), 0.65f);
         }
         void wifi_icon(int x, int center_y, bool connected, unsigned tint)
         {
             const auto &t = active_theme();
+            if (g_icon_atlas)
+            {
+                const unsigned tone = connected ? tint : mix(tint, t.bg_top, 0.45f);
+                icon(connected ? Icon::Wifi : Icon::WifiOff, x + 9, center_y, tone, 0.92f);
+                return;
+            }
             const int cx = x + 9, cy = center_y + 5;
             const unsigned tone = connected ? tint : mix(tint, t.bg_top, 0.5f);
             for (const float radius : {11.0f, 7.0f, 3.5f})
