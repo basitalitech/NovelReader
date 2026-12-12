@@ -39,7 +39,7 @@ controls in the reader. Home and About have no Options menu.
 | Chapters | Up/Down selects across pages; Left/Right browses five entries; Cross opens; Square switches between Chapters and EPUB Sections when available; Triangle jumps by chapter number; Circle returns |
 | Illustrations | Up/Down selects; Left/Right browses four entries; Cross views; Circle returns to Chapters |
 | Image viewer | Cross zooms in; Square zooms out; Triangle fits; D-pad pans; L/R selects the previous/next illustration; Circle returns to the opening screen |
-| Settings | Up/Down selects a row; Left/Right adjusts; Cross applies; Circle cancels; Select resets the preview |
+| Settings | Up/Down selects a row; Left/Right adjusts (auto-applies immediately); Cross toggles On/Off switches; Triangle/Square switches category tabs (Reading, Display, Library, System); Circle returns (reflowing Reader if needed); Select resets defaults |
 | Online sources | Up/Down selects; Cross opens the catalog; Circle returns to Library |
 | Online catalog | Directions select/page; Cross opens details; Square searches; Triangle loads next page or reloads; Select returns to the initial catalog; Circle returns to Sources |
 | Online details | Cross activates the focused reading/chapter/download/refresh action; Up/Down scrolls a focused description; Square adds to Library; Select starts/resumes reading; Triangle refreshes chapters; Circle returns |
@@ -81,7 +81,7 @@ shoulders together have no shortcut.
 | Reader body | Hold and release to save a bookmark |
 | Reader illustration | Tap to inspect; drag/pinch to pan/zoom; tap to return |
 | Image viewer | Drag to pan; pinch to zoom; tap the image to toggle fit/2× |
-| Settings | Tap selectors/sliders or swipe horizontally on a row; tap footer Apply, Cancel, or Reset |
+| Settings | Tap category tabs (Reading, Display, Library, System), toggle switches, selectors/sliders, or swipe horizontally on a row (changes auto-apply); tap footer Back, Category, or Reset |
 
 Tap release must remain on the original target. Swiping does not activate the row
 under the finger. Physical button/stick input takes priority over touch.

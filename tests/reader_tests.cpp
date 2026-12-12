@@ -406,6 +406,54 @@ int main()
                           cjk_chapters[1].title.find("\xe7\xac\xac""1\xe7\xab\xa0") == 0 &&
                           cjk_chapters[2].title.find("\xe7\xac\xac""2\xe7\xab\xa0") == 0,
                       "CJK TXT auto-chapter detection did not skip TOC cluster or detect chapters");
+
+                // Simplified Chinese: fullwidth-space indentation, 节/话/两 numerals, fullwidth-space TOC guard.
+                const std::string zh_novel =
+                    "\xe3\x80\x80\xe3\x80\x80\xe7\xac\xac\xe4\xb8\x80\xe8\x8a\x82 \xe5\xbc\x80\xe7\xab\xaf\n"
+                    "\xe3\x80\x80\xe3\x80\x80\xe3\x80\x80\xe3\x80\x80\xe3\x80\x80\xe3\x80\x80\n"
+                    "\xe3\x80\x80\xe3\x80\x80\xe7\xac\xac\xe4\xb8\xa4\xe8\xaf\x9d \xe9\xa3\x8e\xe8\xb5\xb7\n\n"
+                    "\xe3\x80\x80\xe3\x80\x80\xe7\xac\xac\xe4\xb8\x80\xe8\x8a\x82 \xe5\xbc\x80\xe7\xab\xaf\n\n"
+                    "\xe3\x80\x80\xe3\x80\x80\xe5\xa4\x9c\xe8\x89\xb2\xe6\xb7\xb1\xe6\xb2\x89\xef\xbc\x8c\xe5\xb1\xb1\xe9\xa3\x8e\xe5\x90\xb9\xe8\xbf\x87\xe5\x8f\xa4\xe5\xaf\xba\xe7\x9a\x84\xe9\xa3\x9e\xe6\xaa\x90\xe3\x80\x82\n\n"
+                    "\xe3\x80\x80\xe3\x80\x80\xe7\xac\xac\xe4\xb8\xa4\xe8\xaf\x9d \xe9\xa3\x8e\xe8\xb5\xb7\n\n"
+                    "\xe3\x80\x80\xe3\x80\x80\xe5\xa4\xa9\xe8\xbe\xb9\xe6\xb3\x9b\xe8\xb5\xb7\xe9\xb1\xbc\xe8\x82\x9a\xe7\x99\xbd\xef\xbc\x8c\xe6\x96\xb0\xe7\x9a\x84\xe6\x97\x85\xe7\xa8\x8b\xe5\xb0\xb1\xe6\xad\xa4\xe5\xb1\x95\xe5\xbc\x80\xe3\x80\x82\n";
+                const auto zh_chapters = reader::detect_txt_chapters(zh_novel, "zh.txt");
+                check(zh_chapters.size() == 3 && zh_chapters[0].title == "Opening" &&
+                          zh_chapters[1].title == "\xe7\xac\xac\xe4\xb8\x80\xe8\x8a\x82 \xe5\xbc\x80\xe7\xab\xaf" &&
+                          zh_chapters[2].title == "\xe7\xac\xac\xe4\xb8\xa4\xe8\xaf\x9d \xe9\xa3\x8e\xe8\xb5\xb7" &&
+                          zh_chapters.front().begin == 0 && zh_chapters.back().end == zh_novel.size(),
+                      "Simplified Chinese fullwidth-indented headings or TOC whitespace guard failed");
+
+                // > max_chapters with front matter must never truncate trailing chapters/pages.
+                std::string huge_chapters_book = "\xe5\x89\x8d\xe8\xa8\x80\xef\xbc\x9a\xe8\xbf\x99\xe6\x98\xaf\xe4\xb8\x80\xe9\x83\xa8\xe8\xb6\x85\xe9\x95\xbf\xe7\xaf\x87\xe4\xb8\xad\xe6\x96\x87\xe5\xb0\x8f\xe8\xaf\xb4\xe3\x80\x82\n\n";
+                for (std::size_t i = 1; i <= reader::max_chapters + 25; ++i)
+                {
+                    huge_chapters_book += "\xe7\xac\xac" + std::to_string(i) + "\xe7\xab\xa0\n"
+                                          "\xe8\xbf\x99\xe6\x98\xaf\xe7\xac\xac" + std::to_string(i) + "\xe7\xab\xa0\xe7\x9a\x84\xe6\xad\xa3\xe6\x96\x87\xe5\x86\x85\xe5\xae\xb9\xe3\x80\x82\n\n";
+                }
+                const auto capped = reader::detect_txt_chapters(huge_chapters_book, "long_zh.txt");
+                check(capped.size() == reader::max_chapters && capped.front().begin == 0 &&
+                          capped.back().end == huge_chapters_book.size(),
+                      "TXT auto-chapters truncated pages beyond max_chapters");
+                for (std::size_t i = 1; i < capped.size(); ++i)
+                    check(capped[i].begin == capped[i - 1].end && capped[i].end > capped[i].begin,
+                          "TXT auto-chapters are not contiguous");
+
+                // Oversized Chinese TXT without chapter headings splits safely on UTF-8 boundaries so all pages lay out.
+                std::string unsplit_zh;
+                const std::string zh_para = "\xe9\x95\xbf\xe7\xaf\x87\xe6\xad\xa3\xe6\x96\x87\xe6\xb5\x8b\xe8\xaf\x95\xe5\x86\x85\xe5\xae\xb9\xef\xbc\x8c\xe7\xa1\xae\xe4\xbf\x9d\xe6\x89\x80\xe6\x9c\x89\xe9\xa1\xb5\xe9\x9d\xa2\xe9\x83\xbd\xe5\x8f\xaf\xe4\xbb\xa5\xe6\xad\xa3\xe5\xb8\xb8\xe9\x98\x85\xe8\xaf\xbb\xe3\x80\x82\n";
+                unsplit_zh.reserve(650 * 1024);
+                while (unsplit_zh.size() < 600 * 1024)
+                    unsplit_zh += zh_para;
+                const auto chunks = reader::detect_txt_chapters(unsplit_zh, "unsplit_zh.txt");
+                check(chunks.size() >= 2 && chunks.front().begin == 0 && chunks.back().end == unsplit_zh.size(),
+                      "Oversized Chinese TXT without headings was not split into readable chunks");
+                for (std::size_t i = 0; i < chunks.size(); ++i)
+                {
+                    if (i > 0)
+                        check(chunks[i].begin == chunks[i - 1].end, "Oversized TXT chunks are not contiguous");
+                    check(reader::valid_utf8(unsplit_zh.substr(chunks[i].begin, chunks[i].end - chunks[i].begin)),
+                          "Oversized TXT chunk split inside a UTF-8 codepoint");
+                }
             }
 
             // Reading time estimation: English, CJK, and formatting edge cases.
@@ -537,6 +585,33 @@ int main()
                 const auto qb = reader::ui::latest_bookmark(items);
                 check(qb.valid && qb.entry == 1 && qb.index == 0,
                       "latest_bookmark did not select most recently read bookmarked entry");
+            }
+            {
+                  // v0.9.6: UiTheme persistence & backward compatibility with v0.9.5 NRS4 files.
+                  {
+                        std::ofstream legacy_v095(settings_path);
+                        legacy_v095 << "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"\" 1 2 0\n";
+                  }
+                  const auto loaded_v095 = reader::load_settings(settings_path);
+                  check(loaded_v095.library_view == 1 && loaded_v095.library_grid_size == 2 && !loaded_v095.library_show_titles &&
+                            loaded_v095.ui_theme == static_cast<int>(reader::UiTheme::MidnightViolet),
+                        "Legacy v0.9.5 NRS4 should default ui_theme to MidnightViolet");
+
+                  for (int theme = 0; theme < reader::ui_theme_count; ++theme)
+                  {
+                        reader::Settings s;
+                        s.ui_theme = theme;
+                        check(reader::save_settings(settings_path, s), "Failed saving ui_theme setting");
+                        const auto reloaded = reader::load_settings(settings_path);
+                        check(reloaded.ui_theme == theme, "ui_theme did not round-trip");
+                  }
+                  {
+                        reader::Settings clamped;
+                        clamped.ui_theme = 99;
+                        check(reader::save_settings(settings_path, clamped), "Failed saving out-of-range ui_theme");
+                        const auto reloaded = reader::load_settings(settings_path);
+                        check(reloaded.ui_theme == reader::ui_theme_count - 1, "Out-of-range ui_theme did not clamp");
+                  }
             }
             std::cout << "Reader tests passed\n";
       }

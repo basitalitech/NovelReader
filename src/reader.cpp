@@ -693,7 +693,17 @@ namespace reader
                                                                 {
                                                                     result.library_grid_size = bounded(library_grid_size);
                                                                     if (input >> library_show_titles)
+                                                                    {
                                                                         result.library_show_titles = library_show_titles != 0;
+                                                                        int ui_theme = 0;
+                                                                        if (input >> ui_theme)
+                                                                        {
+                                                                            result.ui_theme = std::max(0, std::min(ui_theme_count - 1, ui_theme));
+                                                                            int status_pos = 0;
+                                                                            if (input >> status_pos)
+                                                                                result.status_bar_position = std::max(0, std::min(status_bar_position_count - 1, status_pos));
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -726,6 +736,8 @@ namespace reader
         result.paragraph_spacing = bounded(result.paragraph_spacing);
         result.library_view = std::max(0, std::min(1, result.library_view));
         result.library_grid_size = bounded(result.library_grid_size);
+        result.ui_theme = std::max(0, std::min(ui_theme_count - 1, result.ui_theme));
+        result.status_bar_position = std::max(0, std::min(status_bar_position_count - 1, result.status_bar_position));
         return result;
     }
 
@@ -756,7 +768,9 @@ namespace reader
                << std::quoted(safe_shelf) << ' '
                << std::max(0, std::min(1, settings.library_view)) << ' '
                << bounded(settings.library_grid_size) << ' '
-               << (settings.library_show_titles ? 1 : 0) << '\n';
+               << (settings.library_show_titles ? 1 : 0) << ' '
+               << std::max(0, std::min(ui_theme_count - 1, settings.ui_theme)) << ' '
+               << std::max(0, std::min(status_bar_position_count - 1, settings.status_bar_position)) << '\n';
         return detail::atomic_write(path, output.str());
     }
 
@@ -964,9 +978,13 @@ namespace reader
             const char c = s[pos];
             if (c == ':' || c == '-' || c == '.' || c == '|' || c == '/' || c == '(' || c == '[')
                 return true;
-            // UTF-8 en-dash (E2 80 93), em-dash (E2 80 94), fullwidth colon (EF BC 9A).
+            // UTF-8 en-dash (E2 80 93), em-dash (E2 80 94), fullwidth colon (EF BC 9A),
+            // ideographic comma (E3 80 81), fullwidth paren (EF BC 88), black lenticular bracket (E3 80 90),
+            // fullwidth hyphen-minus (EF BC 8D).
             if (s.compare(pos, 3, "\xe2\x80\x93") == 0 || s.compare(pos, 3, "\xe2\x80\x94") == 0 ||
-                s.compare(pos, 3, "\xef\xbc\x9a") == 0)
+                s.compare(pos, 3, "\xef\xbc\x9a") == 0 || s.compare(pos, 3, "\xe3\x80\x81") == 0 ||
+                s.compare(pos, 3, "\xef\xbc\x88") == 0 || s.compare(pos, 3, "\xe3\x80\x90") == 0 ||
+                s.compare(pos, 3, "\xef\xbc\x8d") == 0)
                 return true;
             return false;
         }
@@ -981,7 +999,8 @@ namespace reader
                 return false;
             if (trimmed.size() >= 3 &&
                 (trimmed.compare(trimmed.size() - 3, 3, "\xe3\x80\x82") == 0 || // 。
-                 trimmed.compare(trimmed.size() - 3, 3, "\xef\xbc\x8c") == 0))  // ，
+                 trimmed.compare(trimmed.size() - 3, 3, "\xef\xbc\x8c") == 0 || // ，
+                 trimmed.compare(trimmed.size() - 3, 3, "\xef\xbc\x9b") == 0))  // ；
                 return false;
 
             // 1. CJK headings: 第[digits/kanji numerals][unit]
@@ -997,6 +1016,7 @@ namespace reader
                                         cp == 0x4e94 || cp == 0x516d || cp == 0x4e03 || cp == 0x516b ||
                                         cp == 0x4e5d || cp == 0x5341 || cp == 0x767e || cp == 0x5343 ||
                                         cp == 0x4e07 || cp == 0x842c || cp == 0x3007 || cp == 0x96f6 ||
+                                        cp == 0x4e24 || cp == 0x5169 || cp == 0x5eff || cp == 0x5345 ||
                                         cp == ' ' || cp == 0x3000;
                     if (!is_num)
                         break;
@@ -1007,10 +1027,11 @@ namespace reader
                 if (num_chars > 0 && at < trimmed.size())
                 {
                     const unsigned unit = codepoint(trimmed, at);
-                    // 章 話 回 節 巻 卷 部 幕 編 篇 集
-                    if (unit == 0x7ae0 || unit == 0x8a71 || unit == 0x56de || unit == 0x7bc0 ||
-                        unit == 0x5dfb || unit == 0x5377 || unit == 0x90e8 || unit == 0x5e55 ||
-                        unit == 0x7de8 || unit == 0x7bc7 || unit == 0x96c6)
+                    // 章 話 话 回 節 节 巻 卷 部 幕 編 编 篇 集
+                    if (unit == 0x7ae0 || unit == 0x8a71 || unit == 0x8bdd || unit == 0x56de ||
+                        unit == 0x7bc0 || unit == 0x8282 || unit == 0x5dfb || unit == 0x5377 ||
+                        unit == 0x90e8 || unit == 0x5e55 || unit == 0x7de8 || unit == 0x7f16 ||
+                        unit == 0x7bc7 || unit == 0x96c6)
                         return true;
                 }
             }
@@ -1021,11 +1042,19 @@ namespace reader
                 "\xe3\x82\xa8\xe3\x83\x94\xe3\x83\xad\xe3\x83\xbc\xe3\x82\xb0", // エピローグ
                 "\xe5\xba\x8f\xe7\xab\xa0",                                     // 序章
                 "\xe7\xb5\x82\xe7\xab\xa0",                                     // 終章
+                "\xe7\xbb\x88\xe7\xab\xa0",                                     // 终章
                 "\xe5\xb9\x95\xe9\x96\x93",                                     // 幕間
                 "\xe7\x95\xaa\xe5\xa4\x96\xe7\xb7\xa8",                         // 番外編
+                "\xe7\x95\xaa\xe5\xa4\x96\xe7\xaf\x87",                         // 番外篇
                 "\xe5\xba\x8f\xe5\xb9\x95",                                     // 序幕
                 "\xe5\xb0\xbe\xe5\xa3\xb0",                                     // 尾声
+                "\xe5\xb0\xbe\xe8\x81\xb2",                                     // 尾聲
                 "\xe6\xa5\x94\xe5\xad\x90",                                     // 楔子
+                "\xe5\xbc\x95\xe5\xad\x90",                                     // 引子
+                "\xe5\xba\x8f\xe8\xa8\x80",                                     // 序言
+                "\xe5\x89\x8d\xe8\xa8\x80",                                     // 前言
+                "\xe5\x90\x8e\xe8\xae\xb0",                                     // 后记
+                "\xe5\xbe\x8c\xe8\xa8\x98",                                     // 後記
                 "\xe7\x95\xaa\xe5\xa4\x96",                                     // 番外
                 "\xed\x94\x84\xeb\xa1\xa4\xeb\xa1\x9c\xea\xb7\xb8",             // 프롤로그
                 "\xec\x97\x90\xed\x95\x84\xeb\xa1\x9c\xea\xb7\xb8"              // 에필로그
@@ -1150,18 +1179,127 @@ namespace reader
         std::size_t non_whitespace_bytes(const std::string &text, std::size_t begin, std::size_t end)
         {
             std::size_t count = 0;
-            for (std::size_t i = begin; i < end && count < 32; ++i)
+            for (std::size_t i = begin; i < end && count < 32;)
             {
                 const char c = text[i];
-                if (c != ' ' && c != '\n' && c != '\r' && c != '\t')
-                    ++count;
+                if (c == ' ' || c == '\n' || c == '\r' || c == '\t')
+                {
+                    ++i;
+                    continue;
+                }
+                if (i + 3 <= end && text.compare(i, 3, "\xe3\x80\x80") == 0)
+                {
+                    i += 3;
+                    continue;
+                }
+                ++count;
+                ++i;
             }
             return count;
+        }
+
+        // Keep each TXT chapter safely below wrap_text/layout_book's 100,000-line cap
+        // even for dense CJK books or files with many short lines.
+        constexpr std::size_t max_txt_chunk_bytes = 512 * 1024;
+        constexpr std::size_t max_txt_chunk_lines = 40000;
+
+        bool txt_span_oversized(const std::string &text, std::size_t begin, std::size_t end)
+        {
+            if (end <= begin)
+                return false;
+            if (end - begin > max_txt_chunk_bytes)
+                return true;
+            std::size_t lines = 0;
+            for (std::size_t i = begin; i < end; ++i)
+            {
+                if (text[i] == '\n' && ++lines > max_txt_chunk_lines)
+                    return true;
+            }
+            return false;
+        }
+
+        std::vector<std::pair<std::size_t, std::size_t>> split_txt_span(const std::string &text, std::size_t begin, std::size_t end)
+        {
+            std::vector<std::pair<std::size_t, std::size_t>> parts;
+            std::size_t pos = begin;
+            while (pos < end)
+            {
+                const std::size_t limit = std::min(end, pos + max_txt_chunk_bytes);
+                std::size_t lines = 0;
+                std::size_t last_nl = 0;
+                std::size_t last_para = 0;
+                std::size_t scan = pos;
+                bool exceeded = false;
+                while (scan < limit)
+                {
+                    if (text[scan] == '\n')
+                    {
+                        ++lines;
+                        const std::size_t after = scan + 1;
+                        last_nl = after;
+                        if (scan > pos && text[scan - 1] == '\n')
+                            last_para = after;
+                        if (lines >= max_txt_chunk_lines)
+                        {
+                            exceeded = true;
+                            break;
+                        }
+                    }
+                    ++scan;
+                }
+                if (!exceeded && limit == end)
+                {
+                    parts.push_back({pos, end});
+                    break;
+                }
+                const std::size_t half = pos + (limit - pos) / 2;
+                std::size_t split = 0;
+                if (last_para > half)
+                    split = last_para;
+                else if (last_nl > pos)
+                    split = last_nl;
+                else
+                {
+                    split = limit;
+                    while (split > pos && (static_cast<unsigned char>(text[split]) & 0xc0) == 0x80)
+                        --split;
+                    if (split <= pos)
+                        split = next_character(text, pos);
+                }
+                if (split > end)
+                    split = end;
+                parts.push_back({pos, split});
+                pos = split;
+            }
+            return parts;
+        }
+
+        void append_split_chapter(std::vector<Chapter> &out, const std::string &text, const std::string &path,
+                                  const std::string &base_title, std::size_t begin, std::size_t end,
+                                  bool heading_first_line, bool generic_parts = false)
+        {
+            if (end <= begin)
+                return;
+            if (!txt_span_oversized(text, begin, end))
+            {
+                out.push_back({base_title, path, begin, end, heading_first_line});
+                return;
+            }
+            const auto parts = split_txt_span(text, begin, end);
+            for (std::size_t p = 0; p < parts.size(); ++p)
+            {
+                const std::string title = generic_parts
+                                              ? "Part " + std::to_string(p + 1)
+                                              : (p == 0 ? base_title : base_title + " (Part " + std::to_string(p + 1) + ")");
+                out.push_back({title, path, parts[p].first, parts[p].second, p == 0 && heading_first_line});
+            }
         }
     } // namespace
 
     std::vector<Chapter> detect_txt_chapters(const std::string &text, const std::string &path)
     {
+        if (text.empty())
+            return {};
         struct Candidate
         {
             std::size_t line_start, line_end;
@@ -1173,24 +1311,32 @@ namespace reader
             const std::size_t nl = text.find('\n', pos);
             const std::size_t end = nl == std::string::npos ? text.size() : nl;
             std::size_t first = pos, last = end;
-            while (first < last && (text[first] == ' ' || text[first] == '\t'))
-                ++first;
-            while (last > first && (text[last - 1] == ' ' || text[last - 1] == '\t'))
-                --last;
+            while (first < last)
+            {
+                if (text[first] == ' ' || text[first] == '\t')
+                    ++first;
+                else if (first + 3 <= last && text.compare(first, 3, "\xe3\x80\x80") == 0)
+                    first += 3;
+                else
+                    break;
+            }
+            while (last > first)
+            {
+                if (text[last - 1] == ' ' || text[last - 1] == '\t')
+                    --last;
+                else if (last >= first + 3 && text.compare(last - 3, 3, "\xe3\x80\x80") == 0)
+                    last -= 3;
+                else
+                    break;
+            }
             if (last > first && last - first <= 120)
             {
                 std::string trimmed = text.substr(first, last - first);
                 if (is_txt_chapter_heading(trimmed))
-                {
                     raw.push_back({pos, nl == std::string::npos ? end : nl + 1, std::move(trimmed)});
-                    if (raw.size() >= max_chapters)
-                        break;
-                }
             }
             pos = nl == std::string::npos ? text.size() : nl + 1;
         }
-        if (raw.empty())
-            return {};
 
         // Filter out TOC-like clusters where consecutive headings have < 16 non-whitespace body bytes.
         std::vector<Candidate> valid;
@@ -1201,19 +1347,51 @@ namespace reader
             if (non_whitespace_bytes(text, raw[i].line_end, body_end) >= 16)
                 valid.push_back(raw[i]);
         }
-        if (valid.empty())
-            return {};
 
         std::vector<Chapter> chapters;
-        const bool has_front_matter = non_whitespace_bytes(text, 0, valid.front().line_start) >= 16;
-        if (has_front_matter)
-            chapters.push_back({"Opening", path, 0, valid.front().line_start, false});
-        for (std::size_t i = 0; i < valid.size() && chapters.size() < max_chapters; ++i)
+        if (!valid.empty())
         {
-            const std::size_t begin = (!has_front_matter && i == 0) ? 0 : valid[i].line_start;
-            const std::size_t end = i + 1 < valid.size() ? valid[i + 1].line_start : text.size();
-            chapters.push_back({valid[i].title, path, begin, end, begin == valid[i].line_start});
+            const bool has_front_matter = non_whitespace_bytes(text, 0, valid.front().line_start) >= 16;
+            if (has_front_matter)
+                append_split_chapter(chapters, text, path, "Opening", 0, valid.front().line_start, false);
+            for (std::size_t i = 0; i < valid.size(); ++i)
+            {
+                const std::size_t begin = (!has_front_matter && i == 0) ? 0 : valid[i].line_start;
+                const std::size_t end = i + 1 < valid.size() ? valid[i + 1].line_start : text.size();
+                append_split_chapter(chapters, text, path, valid[i].title, begin, end, begin == valid[i].line_start);
+            }
         }
+        else if (txt_span_oversized(text, 0, text.size()))
+        {
+            append_split_chapter(chapters, text, path, "", 0, text.size(), false, true);
+        }
+
+        // Cap at max_chapters while guaranteeing 100% coverage through text.size()
+        // and keeping the merged tail safely within chunk limits.
+        if (chapters.size() > max_chapters)
+        {
+            std::size_t cut = max_chapters - 1;
+            std::vector<std::pair<std::size_t, std::size_t>> tail_parts;
+            for (;;)
+            {
+                tail_parts = split_txt_span(text, chapters[cut].begin, text.size());
+                if (cut + tail_parts.size() <= max_chapters || cut == 0)
+                    break;
+                const std::size_t overflow = (cut + tail_parts.size()) - max_chapters;
+                cut = overflow < cut ? cut - overflow : 0;
+            }
+            const std::string base_title = chapters[cut].title;
+            const bool first_heading = chapters[cut].heading_first_line;
+            chapters.resize(cut);
+            for (std::size_t p = 0; p < tail_parts.size() && chapters.size() < max_chapters; ++p)
+            {
+                const bool last_slot = chapters.size() + 1 == max_chapters;
+                const std::size_t part_end = last_slot ? text.size() : tail_parts[p].second;
+                const std::string title = p == 0 ? base_title : base_title + " (Part " + std::to_string(p + 1) + ")";
+                chapters.push_back({title, path, tail_parts[p].first, part_end, p == 0 && first_heading});
+            }
+        }
+
         if (chapters.size() < 2)
             return {};
         return chapters;

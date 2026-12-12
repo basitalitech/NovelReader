@@ -118,12 +118,44 @@ template <class... T>
 void vita2d_start_drawing_advanced(T...) { test_offscreen_drawing() = true; }
 template <class... T>
 void vita2d_draw_texture_part(T...) { ++test_texture_parts(); }
-template <class... T>
-void vita2d_draw_texture_tint_part_scale(T...) { ++test_texture_parts(); }
-inline vita2d_texture *vita2d_load_PNG_file(const char *) { return nullptr; }
+inline bool &test_stub_png_load()
+{
+    static bool value = false;
+    return value;
+}
+inline int &test_stub_png_width()
+{
+    static int value = 100;
+    return value;
+}
+inline int &test_stub_png_height()
+{
+    static int value = 160;
+    return value;
+}
+struct TestIconDraw
+{
+    float x, y, u, v, w, h, sx, sy;
+    unsigned color;
+};
+inline std::vector<TestIconDraw> &test_icon_draws()
+{
+    static std::vector<TestIconDraw> value;
+    return value;
+}
+inline void vita2d_draw_texture_tint_part_scale(const vita2d_texture *, float x, float y, float tx, float ty, float tw, float th, float sx, float sy, unsigned color)
+{
+    ++test_texture_parts();
+    test_icon_draws().push_back({x, y, tx, ty, tw, th, sx, sy, color});
+}
+inline vita2d_texture *vita2d_load_PNG_file(const char *)
+{
+    static vita2d_texture stub_tex;
+    return test_stub_png_load() ? &stub_tex : nullptr;
+}
 inline void vita2d_free_texture(vita2d_texture *) {}
-inline int vita2d_texture_get_width(const vita2d_texture *) { return 100; }
-inline int vita2d_texture_get_height(const vita2d_texture *) { return 160; }
+inline int vita2d_texture_get_width(const vita2d_texture *) { return test_stub_png_width(); }
+inline int vita2d_texture_get_height(const vita2d_texture *) { return test_stub_png_height(); }
 template <class... T>
 void vita2d_set_clear_color(T...) {}
 template <class... T>

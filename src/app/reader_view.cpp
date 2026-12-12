@@ -1359,29 +1359,12 @@ namespace novelreader
             }
             save();
             const bool saved_ok = reader::save_settings(settings_path, settings_);
-            if (settings_return_ != Screen::Reader)
-            {
-                screen_ = Screen::Settings;
-                nav_active_ = nav_selected_ = 3;
-                sidebar_focus_ = false;
-                if (saved_ok)
-                    previous_settings_ = settings_;
-            }
-            else
-            {
-                screen_ = settings_return_;
-                nav_active_ = nav_selected_ = settings_nav_return_;
-                sidebar_focus_ = settings_sidebar_return_;
-            }
+            previous_settings_ = settings_;
+            screen_ = settings_return_;
+            nav_active_ = nav_selected_ = settings_nav_return_;
+            sidebar_focus_ = settings_sidebar_return_;
             if (!saved_ok)
-            {
                 message_ = "Could not save settings. Check storage.";
-            }
-            else if (message_.empty() || message_ == notice_)
-            {
-                retry_available_ = false;
-                message_ = "Settings applied.";
-            }
             return;
         }
         if (t.toggle_immersive)
@@ -1659,30 +1642,28 @@ namespace novelreader
         vita2d_disable_clipping();
         if (immersive_)
             return;
-        const int bar_y = 432;
+        const int bar_y = 434;
+        const unsigned border_col = (reader::visual::mix(palette().panel, palette().muted, 0.28f) & 0x00ffffffu) | 0xd8000000u;
+        const unsigned scrim = (palette().panel & 0x00ffffffu) | 0xd8000000u;
+        reader::visual::rounded(24, 424, 912, 62, border_col, 31);
+        reader::visual::rounded(25, 425, 910, 60, scrim, 30);
         if (visible_illustration() != reader::no_illustration)
-            text(48, 420, palette().muted, 0.6f, "Right stick up: inspect illustration", 864, reader::FontRole::Interface);
-        reader::visual::progress(40, bar_y, 880, std::max(0, percent) / 100.f, 3);
+            text(54, 418, palette().muted, 0.6f, "Right stick up: inspect illustration", 852, reader::FontRole::Interface);
+        reader::visual::progress(54, bar_y, 852, std::max(0, percent) / 100.f, 4);
         const auto speech_state = speech_.status().state;
         const std::string narration = speech_state == reader::speech::State::Speaking ? " · Speaking" : speech_state == reader::speech::State::Paused ? " · Paused"
                                                                                                                                                       : "";
-        text(40, 464, palette().text, 0.76f, "Chapter " + std::to_string(chapter_ + 1) + " / " + std::to_string(publication_.chapters.size()) + narration, 520, reader::FontRole::Interface);
+        text(54, 468, palette().text, 0.76f, "Chapter " + std::to_string(chapter_ + 1) + " / " + std::to_string(publication_.chapters.size()) + narration, 500, reader::FontRole::Interface);
         const auto page_num = current_page_index() + 1;
         const auto eta = reader::format_reading_time(current_reading_estimate(), true);
         const std::string right_status = (eta.empty() ? std::string() : eta + " · ") +
                                          std::to_string(page_num) + " / " + std::to_string(std::max<std::size_t>(1, pages_.size()));
         const auto width = fonts_.width(reader::FontRole::Interface, 20, right_status);
-        text(920 - width, 464, palette().text, 0.76f, right_status, 360, reader::FontRole::Interface);
+        text(906 - width, 468, palette().text, 0.76f, right_status, 340, reader::FontRole::Interface);
         if (progress_.has_bookmark)
         {
-            reader::visual::gradient(910, 72, 24, 28, rgb(190, 148, 232), rgb(130, 83, 180));
-            // Forked bookmark ribbon, drawn in horizontal spans.
-            for (int row = 0; row < 10; ++row)
-            {
-                const auto tint = rgb(130, 83, 180);
-                vita2d_draw_rectangle(910, 100 + row, 12 - row, 1, tint);
-                vita2d_draw_rectangle(922 + row, 100 + row, 12 - row, 1, tint);
-            }
+            const auto &at = reader::visual::active_theme();
+            reader::visual::bookmark_ribbon(910, 72, 24, 38, at.accent, at.accent);
         }
     }
     reader::FontStyle App::font_style_for(unsigned style)
@@ -1804,7 +1785,8 @@ namespace novelreader
     }
     void App::draw_chapters(bool online) const
     {
-        using reader::visual::Icon;
+        using namespace reader::visual;
+        const auto &t = active_theme();
         const bool sections = !online && contents_sections_;
         const auto count = online ? online_novel_.chapters.size() : page_count();
         const auto selected = online ? online_selected_ : contents_selected_, current = online ? online_saved_chapter_ : chapter_;
@@ -1829,19 +1811,23 @@ namespace novelreader
             fallback.title = publication_.title;
             draw_cover(fallback, cover.x, cover.y, cover.width, cover.height);
         }
-        text(288, 96, palette().text, 1.15f, sections ? "Sections" : "Chapters", 440, reader::FontRole::Heading);
-        text(288, 122, palette().muted, 0.8f, online ? online_novel_.title : publication_.title, 648);
+        if (saved.percent >= 0)
+            progress(cover.x, cover.y + cover.height + 10, cover.width, std::max(0, saved.percent) / 100.f, 5);
+        text(288, 96, t.text, 1.15f, sections ? "Sections" : "Chapters", 440, reader::FontRole::Heading);
+        text(288, 122, t.muted, 0.8f, online ? online_novel_.title : publication_.title, 648);
         const auto first = selected / reader::ui::contents_page_size * reader::ui::contents_page_size;
         for (auto i = first; i < count && i < first + reader::ui::contents_page_size; ++i)
         {
             const auto row = reader::ui::contents_row(static_cast<int>(i - first));
             const int center = row.y + row.height / 2;
-            panel(row.x, row.y, row.width, row.height, i == selected);
+            const bool is_sel = i == selected;
+            card(row.x, row.y, row.width, row.height, is_sel ? CardStyle::Elevated : CardStyle::Standard, is_sel, 8);
             if (sections)
             {
                 const auto &section = publication_.contents[i];
                 const int indent = 18 * std::min(5u, section.depth);
-                text(row.x + 24 + indent, center + 8, palette().text, 0.92f, section.title, row.width - 48 - indent);
+                text(row.x + 24 + indent, center + 8, t.text, 0.92f, section.title, row.width - 48 - indent,
+                     is_sel ? reader::FontRole::Heading : reader::FontRole::Interface);
                 continue;
             }
             const bool reading = started && i == current && saved.percent < 100;
@@ -1849,18 +1835,37 @@ namespace novelreader
             const bool downloaded = !network || (i < offline_chapters_.size() && offline_chapters_[i]);
             const bool locked = network && i < online_novel_.chapters.size() && online_novel_.chapters[i].locked;
             if (reading)
-                reader::visual::icon(Icon::Play, row.x + 22, center, palette().accent, 0.65f);
-            text(row.x + 44, center + 8, palette().text, 0.92f, online ? online_novel_.chapters[i].title : publication_.chapters[i].title, row.width - 116);
-            reader::visual::icon(downloaded ? Icon::Downloaded : locked ? Icon::Lock
-                                                                        : Icon::Download,
-                                 row.x + row.width - 52, center, downloaded ? palette().accent : palette().muted, 0.65f);
-            if (read)
-                reader::visual::icon(Icon::Check, row.x + row.width - 20, center, palette().accent, 0.7f);
+            {
+                rounded(row.x + 3, row.y + 10, 3, row.height - 20, t.accent, 1);
+                icon(Icon::Play, row.x + 24, center, t.accent, 0.88f);
+            }
+            text(row.x + 44, center + 8, read ? t.muted : t.text, 0.92f,
+                 online ? online_novel_.chapters[i].title : publication_.chapters[i].title, row.width - 148,
+                 reading || is_sel ? reader::FontRole::Heading : reader::FontRole::Interface);
+            if (reading)
+            {
+                const int rw = fonts_.width(reader::FontRole::Heading, 17, "Reading") + 24;
+                const int rx = row.x + row.width - 18 - rw;
+                pill(rx, center - 12, rw, 24, t.accent_soft, t.accent);
+                fonts_.draw(reader::FontRole::Heading, 17, rx + 12, center + 6, t.text, "Reading");
+            }
+            else if (read)
+            {
+                const int dw = fonts_.width(reader::FontRole::Heading, 17, "Done") + 24;
+                const int dx = row.x + row.width - 18 - dw;
+                pill(dx, center - 12, dw, 24, mix(t.surface, t.success, 0.22f), t.success);
+                fonts_.draw(reader::FontRole::Heading, 17, dx + 12, center + 6, t.success, "Done");
+            }
+            else
+            {
+                icon(downloaded ? Icon::Downloaded : locked ? Icon::Lock : Icon::Download,
+                     row.x + row.width - 30, center, downloaded ? t.accent : locked ? t.warning : t.muted, 0.92f);
+            }
         }
-        text(288, 481, palette().muted, 0.76f, std::to_string(count) + (sections ? " sections" : " chapters"), 400);
-        text(746, 481, palette().muted, 0.7f, "Page " + std::to_string(count ? selected / reader::ui::contents_page_size + 1 : 0) + " / " + std::to_string((count + reader::ui::contents_page_size - 1) / reader::ui::contents_page_size), 190);
+        text(288, 481, t.muted, 0.76f, std::to_string(count) + (sections ? " sections" : " chapters"), 400);
+        text(746, 481, t.muted, 0.7f, "Page " + std::to_string(count ? selected / reader::ui::contents_page_size + 1 : 0) + " / " + std::to_string((count + reader::ui::contents_page_size - 1) / reader::ui::contents_page_size), 190);
         if (!count)
-            text(310, 190, palette().muted, 0.92f, "No chapters available.", 600);
+            text(310, 190, t.muted, 0.92f, "No chapters available.", 600);
     }
     void App::draw_illustrations() const
     {
@@ -2233,6 +2238,9 @@ namespace novelreader
     {
         using namespace reader::visual;
         using reader::ui::QuickHud;
+        const auto &t = active_theme();
+        // Subtle dim scrim separates Quick-HUD cleanly from bright Paper/Sepia pages.
+        vita2d_draw_rectangle(0, 0, 960, hint_bar_top, 0x66000000u);
         const auto box = QuickHud::box();
         popup(box);
         const std::size_t page_idx = current_page_index();
@@ -2246,7 +2254,7 @@ namespace novelreader
                                              " · " + std::to_string(std::max(0, pct)) + "%"
                                        : "Page " + std::to_string(page_idx + 1) + " / " + std::to_string(total_pages) +
                                              " · " + std::to_string(std::max(0, pct)) + "%";
-        text(box.x + 20, box.y + 30, reader::visual::text, 0.84f, header, 520, reader::FontRole::Heading);
+        text(box.x + 20, box.y + 30, t.text, 0.88f, header, 520, reader::FontRole::Heading);
         const std::string eta_full = reader::format_reading_time(current_reading_estimate(), false);
         if (!eta_full.empty())
         {
@@ -2254,9 +2262,10 @@ namespace novelreader
                                               ? eta_full + " in ch"
                                               : eta_full;
             const int eta_w = fonts_.width(reader::FontRole::Interface, 19, eta_label);
-            fonts_.draw(reader::FontRole::Interface, 19, box.x + box.width - 20 - eta_w, box.y + 29, reader::visual::muted, eta_label);
+            pill(box.x + box.width - 28 - eta_w, box.y + 11, eta_w + 16, 25, t.surface, t.border);
+            fonts_.draw(reader::FontRole::Interface, 19, box.x + box.width - 20 - eta_w, box.y + 29, t.muted, eta_label);
         }
-        vita2d_draw_rectangle(box.x + 16, box.y + 42, box.width - 32, 1, mix(surface, border, 0.55f));
+        divider(box.x + 16, box.y + 42, box.width - 32, false, t.border);
 
         const char *dimmer_labels[] = {"Off", "15%", "30%", "45%", "60%", "75%"};
         const char *warmth_labels[] = {"Off", "Warm", "Amber", "Deep"};
@@ -2266,20 +2275,22 @@ namespace novelreader
             const auto row = QuickHud::row(0);
             const bool focused = quick_hud_row_ == 0;
             if (focused)
-                rounded(row.x, row.y, row.width, row.height, mix(surface, accent, 0.16f), 9);
-            const unsigned tint = focused ? reader::visual::text : reader::visual::muted;
-            text(row.x + 12, row.y + 26, tint, 0.78f, "Progress", 104);
+            {
+                rounded(row.x, row.y, row.width, row.height, t.accent_soft, 6);
+                rounded(row.x + 2, row.y + 7, 3, row.height - 14, t.accent, 1);
+            }
+            const unsigned tint = focused ? t.text : t.muted;
+            text(row.x + 14, row.y + 27, tint, 0.84f, "Progress", 104, focused ? reader::FontRole::Heading : reader::FontRole::Interface);
             const auto track = QuickHud::scrub_track();
             const float frac = total_pages > 1 ? static_cast<float>(page_idx) / static_cast<float>(total_pages - 1) : 1.0f;
             const int cy = track.y + track.height / 2;
             const int knob = track.x + static_cast<int>(std::lround(track.width * frac));
             progress(track.x, cy - 3, track.width, frac, 6);
-            vita2d_draw_fill_circle(knob, cy, 10, mix(accent, background, 0.3f));
-            vita2d_draw_fill_circle(knob, cy, 8, accent);
-            vita2d_draw_fill_circle(knob - 2, cy - 2, 2, mix(accent, reader::visual::text, 0.35f));
+            vita2d_draw_fill_circle(knob, cy, 9, t.bg_top);
+            vita2d_draw_fill_circle(knob, cy, 7, t.accent);
             const std::string page_readout = std::to_string(page_idx + 1) + "/" + std::to_string(total_pages);
-            const int pw = fonts_.width(reader::FontRole::Heading, 19, page_readout);
-            fonts_.draw(reader::FontRole::Heading, 19, row.x + row.width - 14 - pw, row.y + 27, reader::visual::text, page_readout);
+            const int pw = fonts_.width(reader::FontRole::Heading, 21, page_readout);
+            fonts_.draw(reader::FontRole::Heading, 21, row.x + row.width - 14 - pw, row.y + 28, t.text, page_readout);
         }
 
         // Row 1: Night Dimmer
@@ -2287,51 +2298,59 @@ namespace novelreader
             const auto row = QuickHud::row(1);
             const bool focused = quick_hud_row_ == 1;
             if (focused)
-                rounded(row.x, row.y, row.width, row.height, mix(surface, accent, 0.16f), 9);
-            const unsigned tint = focused ? reader::visual::text : reader::visual::muted;
-            icon(Icon::Sun, row.x + 22, row.y + 20, tint, 0.68f);
-            text(row.x + 42, row.y + 26, tint, 0.78f, "Night dimmer", 136);
+            {
+                rounded(row.x, row.y, row.width, row.height, t.accent_soft, 6);
+                rounded(row.x + 2, row.y + 7, 3, row.height - 14, t.accent, 1);
+            }
+            const unsigned tint = focused ? t.text : t.muted;
+            icon(Icon::Sun, row.x + 22, row.y + 20, tint, 0.92f);
+            text(row.x + 42, row.y + 27, tint, 0.84f, "Night dimmer", 158, focused ? reader::FontRole::Heading : reader::FontRole::Interface);
             const auto track = QuickHud::dimmer_track();
             const int step = std::max(0, std::min(reader::night_dimmer_max, settings_.night_dimmer));
             const float frac = static_cast<float>(step) / reader::night_dimmer_max;
             const int cy = track.y + track.height / 2;
             const int knob = track.x + static_cast<int>(std::lround(track.width * frac));
             progress(track.x, cy - 3, track.width, frac, 6);
-            vita2d_draw_fill_circle(knob, cy, 10, mix(accent, background, 0.3f));
-            vita2d_draw_fill_circle(knob, cy, 8, accent);
+            for (int s = 0; s <= reader::night_dimmer_max; ++s)
+                vita2d_draw_fill_circle(track.x + track.width * s / reader::night_dimmer_max, cy, 2.f,
+                                        s <= step ? t.text : t.border_bright);
+            vita2d_draw_fill_circle(knob, cy, 9, t.bg_top);
+            vita2d_draw_fill_circle(knob, cy, 7, t.accent);
             const std::string val = dimmer_labels[step];
-            const int vw = fonts_.width(reader::FontRole::Heading, 19, val);
-            fonts_.draw(reader::FontRole::Heading, 19, row.x + row.width - 14 - vw, row.y + 27, reader::visual::text, val);
+            const int vw = fonts_.width(reader::FontRole::Heading, 21, val);
+            fonts_.draw(reader::FontRole::Heading, 21, row.x + row.width - 14 - vw, row.y + 28, t.text, val);
         }
 
-        // Row 2: Blue-Light Filter
+        // Row 2: Blue-Light Filter (segmented 4-pill selector)
         {
             const auto row = QuickHud::row(2);
             const bool focused = quick_hud_row_ == 2;
             if (focused)
-                rounded(row.x, row.y, row.width, row.height, mix(surface, accent, 0.16f), 9);
-            const unsigned tint = focused ? reader::visual::text : reader::visual::muted;
-            icon(Icon::Warmth, row.x + 22, row.y + 20, tint, 0.68f);
-            text(row.x + 42, row.y + 26, tint, 0.78f, "Blue-light filter", 220);
+            {
+                rounded(row.x, row.y, row.width, row.height, t.accent_soft, 6);
+                rounded(row.x + 2, row.y + 7, 3, row.height - 14, t.accent, 1);
+            }
+            const unsigned tint = focused ? t.text : t.muted;
+            icon(Icon::Warmth, row.x + 22, row.y + 20, tint, 0.92f);
+            text(row.x + 42, row.y + 27, tint, 0.84f, "Blue-light filter", 220, focused ? reader::FontRole::Heading : reader::FontRole::Interface);
             const int step = std::max(0, std::min(reader::blue_light_warmth_max, settings_.blue_light_warmth));
             const auto sel = QuickHud::warmth_selector();
-            const auto chevron = [&](int cx, int direction, unsigned color)
+            const int seg_w = (sel.width - 12) / 4;
+            for (int k = 0; k < 4; ++k)
             {
-                const int cy = row.y + 20;
-                for (int stroke = 0; stroke < 2; ++stroke)
-                {
-                    vita2d_draw_line(cx - direction * 4, cy - 6 + stroke, cx + direction * 2, cy + stroke, color);
-                    vita2d_draw_line(cx + direction * 2, cy + stroke, cx - direction * 4, cy + 6 + stroke, color);
-                }
-            };
-            chevron(sel.x + 16, -1, step > 0 ? tint : mix(surface, border, 0.7f));
-            chevron(sel.x + sel.width - 16, 1, step < reader::blue_light_warmth_max ? tint : mix(surface, border, 0.7f));
-            const std::string val = warmth_labels[step];
-            const int vw = fonts_.width(reader::FontRole::Heading, 19, val);
-            fonts_.draw(reader::FontRole::Heading, 19, sel.x + (sel.width - vw) / 2, row.y + 27, reader::visual::text, val);
+                const int sx = sel.x + k * (seg_w + 4);
+                const bool active = k == step;
+                const unsigned fill = active ? (k == 0 ? t.accent_soft : mix(t.surface, color(234, 152, 64), 0.38f))
+                                             : t.surface;
+                const unsigned rim = active ? (k == 0 ? t.accent : color(242, 176, 94)) : t.border;
+                pill(sx, sel.y + 3, seg_w, 28, fill, rim, active);
+                const int lw = fonts_.width(active ? reader::FontRole::Heading : reader::FontRole::Interface, 18, warmth_labels[k]);
+                fonts_.draw(active ? reader::FontRole::Heading : reader::FontRole::Interface, 18,
+                            sx + (seg_w - lw) / 2, sel.y + 23, active ? t.text : t.muted, warmth_labels[k]);
+            }
         }
 
-        // Row 3: Quick Action Pills (TTS, Immersive, Settings)
+        // Row 3: Quick Action Pill Buttons (TTS, Immersive, Settings)
         {
             const auto speech_state = speech_.status().state;
             const std::string tts_label = speech_state == reader::speech::State::Speaking ? "Pause TTS"
@@ -2342,16 +2361,17 @@ namespace novelreader
             const Icon pill_icons[3] = {Icon::Play, Icon::Moon, Icon::Settings};
             for (int i = 0; i < QuickHud::action_count; ++i)
             {
-                const auto pill = QuickHud::action_pill(i);
+                const auto action_box = QuickHud::action_pill(i);
                 const bool focused = quick_hud_row_ == 3 && quick_hud_action_ == i;
-                reader::visual::button(pill.x, pill.y, pill.width, pill.height,
-                                       focused ? ButtonState::Focused : ButtonState::Normal);
-                const unsigned tint = focused ? reader::visual::text : reader::visual::muted;
-                const int lw = fonts_.width(reader::FontRole::Interface, 19, pill_labels[i]);
-                const int total = 24 + lw;
-                const int start_x = pill.x + (pill.width - total) / 2;
-                icon(pill_icons[i], start_x + 8, pill.y + pill.height / 2, focused ? accent : tint, 0.62f);
-                fonts_.draw(reader::FontRole::Interface, 19, start_x + 24, pill.y + 26, reader::visual::text, pill_labels[i]);
+                reader::visual::button(action_box.x, action_box.y, action_box.width, action_box.height,
+                                       focused ? ButtonState::Focused : ButtonState::Normal,
+                                       i == 0 ? ButtonStyle::Primary : ButtonStyle::Secondary);
+                const unsigned tint = focused ? t.text : t.muted;
+                const int lw = fonts_.width(reader::FontRole::Interface, 21, pill_labels[i]);
+                const int total = 28 + lw;
+                const int start_x = action_box.x + (action_box.width - total) / 2;
+                icon(pill_icons[i], start_x + 10, action_box.y + action_box.height / 2, focused ? t.accent : tint, 0.90f);
+                fonts_.draw(reader::FontRole::Interface, 21, start_x + 28, action_box.y + 27, t.text, pill_labels[i]);
             }
         }
     }
