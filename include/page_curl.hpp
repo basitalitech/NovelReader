@@ -23,6 +23,7 @@ namespace reader
         // Fixed storage, bounded clipping work, no heap allocation or publication I/O.
         // Positions and UVs mirror for a bottom-left turn; the corner stays at the bottom
         // while finger height controls how steeply the sheet lifts.
-        void build(Mesh &mesh, float progress, bool forward, float finger_height = 0.85f);
+        void build(Mesh &mesh, float progress, bool forward, float finger_height = 0.85f,
+                   float sheet_width = width, float sheet_height = height);
     }
 }

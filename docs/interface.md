@@ -40,8 +40,8 @@ excerpts continue loading when their screens become visible.
 | Online details | Shared details layout, scrollable description, offline count, library membership pill, and pill reading/chapter/download/refresh actions |
 | Chapters | Frameless cover with progress bar, five flat rows with active accent bar and status pills (`Reading`, `Done`, offline/lock icons), numeric Jump, and an EPUB Sections view for nested table-of-contents entries |
 | Illustrations and viewer | Four-entry illustration lists; separate fit/zoom/pan viewer, plus inspection of images directly from Reader |
-| Bookmarks | Three flat passage rows per page with frameless miniature cover thumbnails, accent quote stripes, chapter pills, and Open / confirmed Remove actions |
-| Settings | Nineteen preferences organized into a flat segmented 4-tab bar (**Reading**, **Display**, **Library**, **System** — switch with `Triangle`/`Square` or touch) that auto-apply immediately, with flat toggles, 6 UI theme swatches, flat sliders, and contextual right-pane live previews (Typography, mini Library layout, Vita hardware), plus Back and Reset |
+| Bookmarks | Segmented **Bookmarks** / **Highlights & Notes** hub showing three flat cards per page with miniature cover thumbnails, accent or highlight-color stripes, note previews, chapter pills, and jump-to-passage actions |
+| Settings | Twenty-four preferences organized into a flat segmented 4-tab bar (**Reading**, **Display**, **Library**, **System** — switch with `Triangle`/`Square` or touch) that auto-apply immediately, with flat toggles, 6 UI theme swatches, 4 highlight color swatches, flat sliders, and contextual right-pane live previews (Typography + layout mode, mini Library layout, Vita hardware), plus Back and Reset |
 | About | Open centered logo, version pill, author credit, and a single row of pill Check for Updates, Credits, and pageable License actions |
 
 Missing covers use a title-card fallback. Missing fonts fall back to the Vita
@@ -54,6 +54,10 @@ system font and produce a startup notice. The packaged
 | --- | --- |
 | App theme | Midnight Violet, True OLED Black, Slate Indigo, Warm Sepia Dark, Graphite, Forest Sage (live chrome preview) |
 | Typeface | Literata, Atkinson Hyperlegible Next, Vita system font, or custom `.ttf`/`.otf` families in `ux0:data/NovelReader/fonts/` |
+| Reading layout | Single page (Landscape), Two-column 3D book spread (with spine gutter and progress-weighted page stacks), Portrait 90° CCW (D-pad bottom), Portrait 90° CW (D-pad top) |
+| Auto-scroll speed | 1–10 (smooth 60 fps sub-pixel vertical scroll in Single/Portrait; timed auto-spread-turn in Two-Column Book) |
+| Auto-scroll next ch. | Off, On (advance automatically to next local/cached chapter at chapter end) |
+| Highlight color | Yellow, Green, Blue, Pink (4-color inline highlights with optional 256-char UTF-8 text notes stored in companion `.ann` files) |
 | Font size | 22, 24, 26, 28, and 30 px |
 | Line spacing | Three levels |
 | Page theme | Night, Paper, Sepia, OLED, OLED Night |

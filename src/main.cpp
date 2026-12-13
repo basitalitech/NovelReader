@@ -178,7 +178,7 @@ int main()
                                                reader::controls::display_coordinate(back_data.report[i].x, back_panel.minDispX, back_panel.maxDispX, 960),
                                                reader::controls::display_coordinate(back_data.report[i].y, back_panel.minDispY, back_panel.maxDispY, 544)});
                 }
-                const auto rear_action = rear_touch.sample(back_points, now, suppressed, app.rear_touch_reversed());
+                const auto rear_action = rear_touch.sample(back_points, now, suppressed, app.rear_touch_reversed(), app.portrait_orientation());
                 if (rear_action != reader::controls::RearTouchAction::None && app.input_context() == context_before)
                     running = app.input(rear_action == reader::controls::RearTouchAction::Next ? SCE_CTRL_RIGHT : SCE_CTRL_LEFT);
             }

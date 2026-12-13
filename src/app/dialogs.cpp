@@ -23,7 +23,7 @@ namespace novelreader
         if (screen_ == Screen::Illustrations)
             return book_.illustrations.size();
         if (screen_ == Screen::Bookmarks)
-            return bookmarks().size();
+            return bookmarks_tab_ == 1 ? global_highlights().size() : bookmarks().size();
         if (is_online_screen() && screen_ != Screen::Novel)
             return online_size();
         return 0;
@@ -42,7 +42,7 @@ namespace novelreader
         if (screen_ == Screen::Illustrations)
             return illustration_selected_;
         if (screen_ == Screen::Bookmarks)
-            return bookmark_selected_;
+            return bookmarks_tab_ == 1 ? highlight_selected_ : bookmark_selected_;
         return online_selected_;
     }
     bool App::paged_screen() const
@@ -311,10 +311,12 @@ namespace novelreader
         }
         if (screen_ == Screen::Settings && menu_.empty() && !feedback_active() && !online_busy_ && (pressed & SCE_CTRL_CROSS))
         {
-            if (setting_row_ == 14 || setting_row_ == 17)
+            if (setting_row_ == 14 || setting_row_ == 17 || setting_row_ == 22)
             {
                 if (setting_row_ == 14)
                     settings_.auto_scan_books = !settings_.auto_scan_books;
+                else if (setting_row_ == 22)
+                    settings_.auto_scroll_auto_advance = !settings_.auto_scroll_auto_advance;
                 else
                     settings_.library_show_titles = !settings_.library_show_titles;
                 commit_settings_live(false);
@@ -690,7 +692,15 @@ namespace novelreader
         }
         else if (screen_ == Screen::Reader)
         {
-            menu_ = {{"Read aloud (TTS)", 0, Command::Speech}, {"Chapters", SCE_CTRL_CROSS}, {"Illustrations", 0, Command::Illustrations}, {"Reader Settings", 0, Command::Appearance}, {"Bookmarks", 0, Command::BookmarkActions}, {publication_.online ? "Back to chapters" : "Back to library", SCE_CTRL_CIRCLE}, {immersive_ ? "Show reading bar" : "Hide reading bar", 0, Command::Immersive}};
+            menu_ = {{"Read aloud (TTS)", 0, Command::Speech},
+                     {"Chapters", SCE_CTRL_CROSS},
+                     {"Illustrations", 0, Command::Illustrations},
+                     {"Reader Settings", 0, Command::Appearance},
+                     {"Bookmarks", 0, Command::BookmarkActions},
+                     {"Highlights & Notes", 0, Command::HighlightsMenu},
+                     {"Auto-scroll", 0, Command::AutoScrollMenu},
+                     {"Reading layout", 0, Command::ReadingLayoutMenu},
+                     {publication_.online ? "Back to chapters" : "Back to library", SCE_CTRL_CIRCLE}};
         }
         else if (screen_ == Screen::Catalog)
         {
@@ -799,6 +809,8 @@ namespace novelreader
             return {{"Select", SCE_CTRL_CROSS}};
         if (screen_ == Screen::WifiUpload)
             return {{"Stop & Back", SCE_CTRL_CIRCLE}};
+        if (screen_ == Screen::Reader && selecting_passage_)
+            return {};
         if (screen_ == Screen::Reader && quick_hud_open_)
         {
             std::vector<Action> actions = {{"Select", SCE_CTRL_CROSS}, {"Close", SCE_CTRL_CIRCLE}};
@@ -871,6 +883,8 @@ namespace novelreader
         const int count = static_cast<int>(actions.size());
         if (count <= 0 || index < 0 || index >= count)
             return {0, 0, 0, 0};
+        const int cw = canvas_width(), ch = canvas_height();
+        const int bar_y = ch - 60;
         const auto action_width = [&](const Action &action)
         {
             const auto icon = reader::visual::controller_icon_width(controller_key(action.button));
@@ -878,10 +892,10 @@ namespace novelreader
         };
         if (count > 1 && actions.back().command == Command::More)
         {
-            const int options_width = std::max(200, action_width(actions.back()));
-            const int options_x = 932 - options_width;
+            const int options_width = std::max(is_portrait() ? 136 : 200, action_width(actions.back()));
+            const int options_x = cw - 28 - options_width;
             if (index == count - 1)
-                return {options_x, 484, options_width, 56};
+                return {options_x, bar_y, options_width, 56};
             const int gap = 8;
             const int available = std::max(0, options_x - 28 - gap * (count - 1));
             int total = 0;
@@ -893,23 +907,28 @@ namespace novelreader
                 const int desired = action_width(actions[i]);
                 const int w = total > available && total > 0 ? desired * available / total : desired;
                 if (i == index)
-                    return {x, 484, w, 56};
+                    return {x, bar_y, w, 56};
                 x += w + gap;
             }
         }
         if (screen_ == Screen::Home && menu_.empty() && !feedback_active() && !online_busy_ && count == 1)
-            return {28, 484, 240, 56};
+            return {28, bar_y, 240, 56};
+        if (is_portrait())
+        {
+            const int w = (cw - 56 - (count - 1) * 12) / count;
+            return {28 + index * (w + 12), bar_y, w, 56};
+        }
         return reader::ui::toolbar_button(index, count);
     }
     void App::draw_toolbar() const
     {
         using namespace reader::visual;
-        if (screen_ == Screen::Reader && immersive_ && !quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_)
+        if (screen_ == Screen::Reader && (selecting_passage_ || (immersive_ && !quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_)))
             return;
         const auto actions = toolbar();
         if (actions.empty())
             return;
-        hint_bar();
+        hint_bar(canvas_width(), canvas_height(), draw_y_offset_);
         for (std::size_t i = 0; i < actions.size(); ++i)
             draw_footer_action(toolbar_rect(actions, i), actions[i]);
     }
@@ -934,7 +953,8 @@ namespace novelreader
         const bool right = action.button == SCE_CTRL_START;
         const int edge = box.x + box.width - 16;
         const int left = right ? std::max(box.x, edge - desired) : box.x + 16;
-        return {left, hint_bar_top, std::min(desired, edge - left), 544 - hint_bar_top};
+        const int top = canvas_height() - hint_bar_height;
+        return {left, top, std::min(desired, edge - left), hint_bar_height};
     }
     reader::ui::Rect App::footer_touch_rect(const reader::ui::Rect &box, const Action &action) const
     {
@@ -953,29 +973,35 @@ namespace novelreader
         const bool pressed = action.enabled && action.label == pressed_action_ && sceKernelGetProcessTimeWide() < pressed_until_;
         const auto tint = !action.enabled ? mix(t.surface, t.muted, 0.55f) : pressed ? t.accent
                                                                                      : reader::visual::text;
-        controller_hint(fonts_, key, action.label, bounds.x, hint_bar_center, edge - bounds.x, tint);
+        const int center_y = canvas_height() - hint_bar_height / 2 + draw_y_offset_;
+        if (center_y < -24 || center_y > 568)
+            return;
+        controller_hint(fonts_, key, action.label, bounds.x, center_y, edge - bounds.x, tint);
     }
     void App::draw_menu() const
     {
         using namespace reader::visual;
         const auto &t = active_theme();
+        const int cw = canvas_width(), ch = canvas_height();
         const int scrim_top = has_sidebar() ? 0 : 44;
-        vita2d_draw_rectangle(0, scrim_top, 960, hint_bar_top - scrim_top, 0x58000000u);
+        vita2d_draw_rectangle(0, scrim_top + draw_y_offset_, cw, ch - hint_bar_height - scrim_top, 0x58000000u);
         const auto layout = menu_layout();
-        const auto &box = layout.box;
+        auto box = layout.box;
+        box.y += draw_y_offset_;
         popup(box);
         const bool submenu = !menu_parents_.empty();
         if (submenu)
         {
             const auto back = layout.back();
-            icon(Icon::ChevronLeft, back.x + 16, back.y + 16, t.accent, 1.0f);
+            icon(Icon::ChevronLeft, back.x + 16, back.y + 16 + draw_y_offset_, t.accent, 1.0f);
         }
         const int title_left = submenu ? 40 : 14;
         text(box.x + title_left, box.y + 25, t.text, 0.88f, menu_title_, box.width - title_left - 14, reader::FontRole::Heading);
         divider(box.x + 12, box.y + 33, box.width - 24, false, t.border);
         for (int i = layout.first; i < layout.first + layout.visible && i < static_cast<int>(menu_.size()); ++i)
         {
-            const auto row = layout.row(i);
+            auto row = layout.row(i);
+            row.y += draw_y_offset_;
             const auto &action = menu_[i];
             const bool selected = i == static_cast<int>(menu_selected_);
             if (selected)
@@ -989,6 +1015,8 @@ namespace novelreader
                                            : (action.index - 1 < shelves_.shelves.size() && shelves_.shelves[action.index - 1] == active_shelf_);
             else if (action.command == Command::ToggleBookShelf && action.index < shelves_.shelves.size())
                 active = reader::book_in_shelf(shelves_, shelf_book_target_, shelves_.shelves[action.index]);
+            else if (action.command == Command::SetReadingLayout)
+                active = static_cast<int>(action.index) == settings_.reading_layout;
             const auto tint = action.enabled ? t.text : t.muted;
             if (active)
                 icon(Icon::Check, row.x + 17, row.y + 17, t.accent, 0.88f);
@@ -1001,7 +1029,81 @@ namespace novelreader
     }
     bool App::menu_opens_submenu(Command command)
     {
-        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf || command == Command::LibraryLayoutMenu;
+        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf || command == Command::LibraryLayoutMenu || command == Command::ReadingLayoutMenu || command == Command::AutoScrollMenu || command == Command::HighlightsMenu || command == Command::ViewBookHighlights || command == Command::HighlightDelete;
+    }
+    void App::show_reading_layout_menu()
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        menu_title_ = "Reading layout";
+        menu_ = {{"Single page (Landscape)", 0, Command::SetReadingLayout, true, 0},
+                 {"Two-column 3D book", 0, Command::SetReadingLayout, true, 1},
+                 {"Portrait 90° CCW (Locked)", 0, Command::SetReadingLayout, true, 2},
+                 {"Portrait 90° CW (Locked)", 0, Command::SetReadingLayout, true, 3},
+                 {"Follow orientation (Auto)", 0, Command::SetReadingLayout, true, 4},
+                 {immersive_ ? "Show reading bar" : "Hide reading bar", 0, Command::Immersive}};
+        menu_selected_ = static_cast<std::size_t>(std::max(0, std::min(reader::reading_layout_count - 1, settings_.reading_layout)));
+        ++folder_revision_;
+    }
+    void App::show_auto_scroll_menu()
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        menu_title_ = "Auto-scroll";
+        const std::string toggle_lbl = auto_scroll_active_ ? (auto_scroll_paused_ ? "Resume auto-scroll" : "Pause auto-scroll") : "Start auto-scroll";
+        menu_ = {{toggle_lbl, 0, Command::AutoScrollToggle, !lines_.empty()},
+                 {"Stop auto-scroll", 0, Command::AutoScrollStop, auto_scroll_active_},
+                 {"Slower (" + std::to_string(std::max(reader::auto_scroll_speed_min, settings_.auto_scroll_speed - 1)) + "/10)", 0, Command::AutoScrollSlower, settings_.auto_scroll_speed > reader::auto_scroll_speed_min},
+                 {"Faster (" + std::to_string(std::min(reader::auto_scroll_speed_max, settings_.auto_scroll_speed + 1)) + "/10)", 0, Command::AutoScrollFaster, settings_.auto_scroll_speed < reader::auto_scroll_speed_max},
+                 {settings_.auto_scroll_auto_advance ? "Next chapter: On" : "Next chapter: Off", 0, Command::AutoScrollAutoAdvance}};
+        menu_selected_ = 0;
+        ++folder_revision_;
+    }
+    void App::show_highlights_menu()
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        menu_title_ = "Highlights & Notes";
+        menu_ = {{"Highlight passage", 0, Command::StartHighlightSelection, !lines_.empty()},
+                 {"Book highlights (" + std::to_string(annotations_.items.size()) + ")", 0, Command::ViewBookHighlights, !annotations_.items.empty(), 0}};
+        menu_selected_ = 0;
+        ++folder_revision_;
+    }
+    void App::show_book_highlights(std::size_t first)
+    {
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        menu_title_ = "Highlights (" + std::to_string(annotations_.items.size()) + ")";
+        menu_.clear();
+        constexpr std::size_t per_page = 6;
+        for (auto i = first; i < annotations_.items.size() && i < first + per_page; ++i)
+        {
+            const auto &ann = annotations_.items[i];
+            std::string lbl = "Ch " + std::to_string(ann.chapter + 1) + " · " + (ann.note.empty() ? ann.quote : (ann.note + " — " + ann.quote));
+            menu_.push_back({lbl, 0, Command::JumpToHighlight, true, static_cast<std::size_t>(ann.id)});
+        }
+        if (first)
+            menu_.push_back({"Previous highlights", 0, Command::ViewBookHighlights, true, first - per_page});
+        if (first + per_page < annotations_.items.size())
+            menu_.push_back({"More highlights", 0, Command::ViewBookHighlights, true, first + per_page});
+        menu_selected_ = 0;
+        ++folder_revision_;
+    }
+    void App::show_highlight_popup(std::uint64_t id)
+    {
+        const auto *ann = annotations_.find(id);
+        if (!ann)
+            return;
+        active_annotation_id_ = id;
+        add_book_menu_ = false;
+        focus_memory_.erase(100);
+        const char *color_names[] = {"Yellow", "Green", "Blue", "Pink"};
+        menu_title_ = ann->note.empty() ? "Highlight" : ("Note: " + ann->note);
+        menu_ = {{ann->note.empty() ? "Add note..." : "Edit note...", 0, Command::HighlightEditNote},
+                 {"Color: " + std::string(color_names[std::max(0, std::min(3, ann->color))]), 0, Command::HighlightCycleColor},
+                 {"Delete highlight", 0, Command::HighlightDelete}};
+        menu_selected_ = 0;
+        ++folder_revision_;
     }
     bool App::menu_option_active(Command command) const
     {
@@ -1059,9 +1161,19 @@ namespace novelreader
             float opacity = 1.0f;
             if (notice_until_ > now && (notice_until_ - now) < 300000)
                 opacity = static_cast<float>(notice_until_ - now) / 300000.f;
-            const std::string clipped = fit(message_, 0.80f, 576, reader::FontRole::Interface);
+            const int cw = canvas_width(), ch = canvas_height();
+            const std::string clipped = fit(message_, 0.80f, std::min(576, cw - 80), reader::FontRole::Interface);
             const int tw = fonts_.width(reader::FontRole::Interface, 21, clipped);
-            const auto tbox = reader::ui::toast_rect(tw);
+            auto tbox = reader::ui::toast_rect(tw);
+            if (is_portrait())
+            {
+                tbox.width = std::min(tbox.width, cw - 32);
+                tbox.x = (cw - tbox.width) / 2;
+                tbox.y = ch - 100;
+            }
+            tbox.y += draw_y_offset_;
+            if (tbox.y + tbox.height < 0 || tbox.y > 544)
+                return;
             toast_box(tbox.x, tbox.y, tbox.width, tbox.height, opacity);
             const unsigned text_alpha = static_cast<unsigned>(255 * std::max(0.f, std::min(1.f, opacity)));
             const unsigned tint = (t.text & 0x00ffffffu) | (text_alpha << 24);

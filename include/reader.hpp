@@ -175,6 +175,31 @@ namespace reader
     constexpr int reading_font_custom = 3;   // 0 = Literata, 1 = Atkinson, 2 = Vita system, 3 = Custom.
     constexpr int default_reading_wpm = 230;
 
+    enum class ReadingLayout
+    {
+        SinglePage = 0,       // Classic landscape single-column (960x544, default)
+        TwoColumnBook = 1,    // Landscape two-column open-book spread with 3D book background
+        PortraitCCW = 2,      // Locked 90° CCW vertical reading (D-pad at bottom)
+        PortraitCW = 3,       // Locked 90° CW vertical reading (D-pad at top)
+        FollowOrientation = 4 // Auto-follows Vita physical orientation (Landscape / Portrait CCW / Portrait CW)
+    };
+    constexpr int reading_layout_count = 5;
+    inline bool is_portrait_layout(ReadingLayout layout)
+    {
+        return layout == ReadingLayout::PortraitCCW || layout == ReadingLayout::PortraitCW;
+    }
+
+    enum class HighlightColor
+    {
+        Yellow = 0,
+        Green = 1,
+        Blue = 2,
+        Pink = 3
+    };
+    constexpr int highlight_color_count = 4;
+    constexpr int auto_scroll_speed_min = 1;
+    constexpr int auto_scroll_speed_max = 10;
+
     struct Settings
     {
         int font = 1;    // Small, medium, large.
@@ -205,6 +230,10 @@ namespace reader
         bool library_show_titles = true;
         int ui_theme = static_cast<int>(UiTheme::MidnightViolet);
         int status_bar_position = static_cast<int>(StatusBarPosition::TopRight);
+        int reading_layout = static_cast<int>(ReadingLayout::SinglePage);
+        int auto_scroll_speed = 4;
+        bool auto_scroll_auto_advance = true;
+        int highlight_default_color = static_cast<int>(HighlightColor::Yellow);
     };
 
     struct BookmarkPosition
@@ -372,6 +401,43 @@ namespace reader
     bool save_progress(const std::string &path, const Progress &progress);
     Settings load_settings(const std::string &path);
     bool save_settings(const std::string &path, const Settings &settings);
+
+    constexpr std::size_t max_annotations = 256;
+    constexpr std::size_t max_annotation_quote_bytes = 160;
+    constexpr std::size_t max_annotation_note_bytes = 512;
+
+    struct Annotation
+    {
+        std::uint64_t id = 0;
+        std::size_t chapter = 0;
+        std::string chapter_id;
+        std::size_t begin = 0;
+        std::size_t end = 0;
+        int color = static_cast<int>(HighlightColor::Yellow);
+        std::string quote;
+        std::string note;
+        std::uint64_t created_at = 0;
+    };
+
+    struct AnnotationStore
+    {
+        std::uint64_t next_id = 1;
+        std::vector<Annotation> items;
+
+        std::uint64_t add(Annotation entry);
+        Annotation *find(std::uint64_t id);
+        const Annotation *find(std::uint64_t id) const;
+        bool remove(std::uint64_t id);
+    };
+
+    std::string annotations_path(const std::string &directory, const std::string &filename);
+    AnnotationStore load_annotations(const std::string &path);
+    bool save_annotations(const std::string &path, const AnnotationStore &store);
+    void restore_annotations(const Publication &publication, AnnotationStore &store);
+    std::string extract_excerpt(const std::string &text, std::size_t begin, std::size_t end,
+                                std::size_t max_bytes = max_annotation_quote_bytes);
+    std::pair<std::size_t, std::size_t> sentence_bounds_at(const std::string &text, std::size_t offset);
+    std::size_t step_word_boundary(const std::string &text, std::size_t offset, bool forward);
 
     struct ReadingStats
     {

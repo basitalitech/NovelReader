@@ -184,10 +184,103 @@ namespace reader
             return mask ^ (a | b);
         }
 
+        unsigned remap_directions(unsigned mask, unsigned up, unsigned down, unsigned left, unsigned right, int orientation)
+        {
+            if (orientation != 1 && orientation != 2)
+                return mask;
+            const unsigned dir_bits = up | down | left | right;
+            unsigned result = mask & ~dir_bits;
+            if (orientation == 1)
+            {
+                // 90° CCW (D-pad at bottom): phys Up->Left, Down->Right, Left->Down, Right->Up
+                if (mask & up)
+                    result |= left;
+                if (mask & down)
+                    result |= right;
+                if (mask & left)
+                    result |= down;
+                if (mask & right)
+                    result |= up;
+            }
+            else
+            {
+                // 90° CW (D-pad at top): phys Up->Right, Down->Left, Left->Up, Right->Down
+                if (mask & up)
+                    result |= right;
+                if (mask & down)
+                    result |= left;
+                if (mask & left)
+                    result |= up;
+                if (mask & right)
+                    result |= down;
+            }
+            return result;
+        }
+
+        Point map_point_to_portrait(Point physical, int orientation)
+        {
+            if (orientation == 1)
+            {
+                const int px = std::max(0, std::min(543, physical.y));
+                const int py = std::max(0, std::min(959, 959 - physical.x));
+                return {physical.id, px, py};
+            }
+            if (orientation == 2)
+            {
+                const int px = std::max(0, std::min(543, 543 - physical.y));
+                const int py = std::max(0, std::min(959, physical.x));
+                return {physical.id, px, py};
+            }
+            return physical;
+        }
+
+        Gesture map_gesture_to_portrait(const Gesture &physical, int orientation)
+        {
+            if (orientation != 1 && orientation != 2)
+                return physical;
+            Gesture out = physical;
+            if (orientation == 1)
+            {
+                out.x = physical.y;
+                out.y = 960.f - physical.x;
+                out.dx = physical.dy;
+                out.dy = -physical.dx;
+                if (physical.start_x >= 0)
+                {
+                    out.start_x = physical.start_y;
+                    out.start_y = 960.f - physical.start_x;
+                }
+            }
+            else
+            {
+                out.x = 544.f - physical.y;
+                out.y = physical.x;
+                out.dx = -physical.dy;
+                out.dy = physical.dx;
+                if (physical.start_x >= 0)
+                {
+                    out.start_x = 544.f - physical.start_y;
+                    out.start_y = physical.start_x;
+                }
+            }
+            return out;
+        }
+
         namespace
         {
-            int rear_touch_zone(const Point &point)
+            int rear_touch_zone(const Point &point, int portrait_orientation = 0)
             {
+                if (portrait_orientation != 0)
+                {
+                    const auto p = map_point_to_portrait(point, portrait_orientation);
+                    if (p.y < 60 || p.y >= 900)
+                        return 0;
+                    if (p.x >= 16 && p.x < 240)
+                        return -1;
+                    if (p.x >= 304 && p.x < 528)
+                        return 1;
+                    return 0;
+                }
                 if (point.y < 54 || point.y >= 435)
                     return 0;
                 if (point.x >= 96 && point.x < 336)
@@ -213,7 +306,7 @@ namespace reader
         }
 
         RearTouchAction RearTouch::sample(const std::vector<Point> &points, std::uint64_t now,
-                                          bool suppressed, bool reversed)
+                                          bool suppressed, bool reversed, int portrait_orientation)
         {
             if (suppressed)
             {
@@ -241,7 +334,7 @@ namespace reader
                     now >= suppressed_until_ && now >= cooldown_until_)
                 {
                     const auto duration = now - started_at_;
-                    if (duration >= 40000 && duration <= 350000 && rear_touch_zone(last_) == zone_)
+                    if (duration >= 40000 && duration <= 350000 && rear_touch_zone(last_, portrait_orientation) == zone_)
                     {
                         cooldown_until_ = now + 300000;
                         action = ((zone_ > 0) != reversed) ? RearTouchAction::Next : RearTouchAction::Previous;
@@ -265,7 +358,7 @@ namespace reader
                     blocked_ = true;
                     return RearTouchAction::None;
                 }
-                const int zone = rear_touch_zone(point);
+                const int zone = rear_touch_zone(point, portrait_orientation);
                 if (zone == 0)
                 {
                     blocked_ = true;
@@ -284,7 +377,7 @@ namespace reader
                 return RearTouchAction::None;
             }
             if (std::abs(point.x - start_.x) > 36 || std::abs(point.y - start_.y) > 36 ||
-                rear_touch_zone(point) != zone_)
+                rear_touch_zone(point, portrait_orientation) != zone_)
                 moved_ = true;
             last_ = point;
             return RearTouchAction::None;

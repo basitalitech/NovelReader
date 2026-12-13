@@ -927,7 +927,9 @@ struct FrontendTest
             check(app.menu_.empty() && app.screen_ == Screen::Reader && app.progress_.has_bookmark,
                   "Menu bookmark action did not share the bookmark operation");
             app.gesture({reader::controls::GestureKind::Hold, 500, 220, 0, 0, 1, 500, 220});
-            check(app.screen_ == Screen::Reader && app.progress_.bookmark == app.lines_[app.top_].offset, "Hold saved wrong bookmark");
+            check(app.screen_ == Screen::Reader && app.selecting_passage_, "Hold did not enter passage selection");
+            app.input(SCE_CTRL_CIRCLE);
+            check(!app.selecting_passage_, "Circle did not cancel passage selection");
             app.input(SCE_CTRL_TRIANGLE);
             app.input(SCE_CTRL_SQUARE);
             check(app.screen_ == Screen::Reader && app.menu_.empty(), "Removed Reader shortcuts still open screens");
@@ -1016,7 +1018,13 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 13 && app.setting_first_ == 2, "Reading tab did not scroll down to Paragraph spacing");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 13 && app.setting_first_ == 2, "Focus moved below Paragraph spacing");
+            check(app.setting_row_ == 20 && app.setting_first_ == 3, "Reading tab did not scroll down to Reading layout");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 21 && app.setting_first_ == 4, "Reading tab did not scroll down to Auto-scroll speed");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 22 && app.setting_first_ == 5, "Reading tab did not scroll down to Auto-scroll next ch");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 22 && app.setting_first_ == 5, "Focus moved below Auto-scroll next ch");
 
             // Switch to Display tab via Triangle: App theme (18), Page theme (3), Page effect (4), Night dimmer (9), Blue-light filter (10).
             app.input(SCE_CTRL_TRIANGLE);
@@ -2039,7 +2047,9 @@ struct FrontendTest
                 app.input(SCE_CTRL_DOWN);
                 app.input(SCE_CTRL_DOWN);
                 app.input(SCE_CTRL_RIGHT);
-                app.input(SCE_CTRL_RIGHT); // Pill 2: Reader Settings
+                app.input(SCE_CTRL_RIGHT);
+                app.input(SCE_CTRL_RIGHT);
+                app.input(SCE_CTRL_RIGHT); // Pill 4: Reader Settings
                 app.input(SCE_CTRL_CROSS);
                 check(app.screen_ == Screen::Settings && !app.quick_hud_open_, "Quick-HUD Settings pill did not open Settings");
                 app.select_settings_tab(1);
@@ -2983,7 +2993,7 @@ struct FrontendTest
                         saw_stats = true;
                     if (d.text == "Recently Read")
                         saw_shelf = true;
-                    if (d.text == "Quick Bookmark")
+                    if (d.text == "Quick Bookmark" || d.text == "Last Bookmark")
                         saw_qmark = true;
                 }
                 check(saw_stats && saw_shelf && saw_qmark, "Richer Home dashboard sections did not render");
@@ -3384,6 +3394,186 @@ struct FrontendTest
                 app.redraw_ = false;
                 check(app.message_.empty() && !app.needs_redraw(), "Toast and animations did not settle to idle");
                 reader::visual::set_active_theme(reader::UiTheme::MidnightViolet);
+            }
+
+            // v0.9.7: Portrait 90° mode, Two-Column 3D Book spread, Auto-Scroll, and Passage Highlights & Notes.
+            {
+                const std::string v097_book = "v097-reading.txt";
+                std::remove(reader::progress_path(progress_directory, v097_book).c_str());
+                std::remove(reader::annotations_path(progress_directory, v097_book).c_str());
+                {
+                    std::ofstream out(books_directory + "/" + v097_book);
+                    for (int p = 0; p < 60; ++p)
+                        out << "Sentence one of paragraph " << p << " explores the quiet library. "
+                            << "Sentence two continues across the bright open page with crisp typography!\n\n";
+                }
+                App app(&pgf);
+                app.navigate(1);
+                app.scan(v097_book);
+                app.open();
+                settle_reader_load(app);
+                check(app.screen_ == Screen::Reader && !app.lines_.empty(), "v0.9.7 test book did not open");
+
+                // 1. Two-Column 3D Book mode: reflows to column width, turns 2 columns per press, renders cleanly.
+                app.set_reading_layout(static_cast<int>(reader::ReadingLayout::TwoColumnBook));
+                settle_reader_load(app);
+                check(app.is_two_column() && app.reading_width() < 420, "Two-column mode did not narrow column width");
+                const auto left_end_col = app.visible_end_single(app.top_);
+                const auto spread_end = app.visible_end();
+                check(spread_end > left_end_col, "Two-column visible_end did not span two columns");
+                app.draw_frame();
+                app.input(SCE_CTRL_RIGHT);
+                check(app.top_ == spread_end, "Two-column Right did not advance by a full 2-column spread");
+                // Exercise the exclusive 3D open-book spine-hinged page flip across both halves (0..0.5 and 0.5..1.0).
+                check(app.page_turn_until_ > 0, "Two-column Right did not start 3D book page turn");
+                test_textured_batches() = 0;
+                app.draw_frame(); // Captures incoming spread + draws first half of 3D book flip
+                check(test_textured_batches() >= 2, "3D open-book flip did not draw stationary + turning leaf meshes");
+                test_process_time() += 320000; // Advance into second half (p > 0.5)
+                test_textured_batches() = 0;
+                app.draw_frame();
+                check(test_textured_batches() >= 2, "3D open-book flip second half did not draw incoming reverse leaf");
+                test_process_time() += 400000;
+                app.needs_redraw();
+                const auto spread_offset = app.lines_[app.top_].offset;
+                app.input(SCE_CTRL_LEFT);
+                check(app.top_ == 0, "Two-column Left did not return by a full 2-column spread");
+                app.input(SCE_CTRL_RIGHT);
+
+                // Timed auto-spread-turn in Two-Column mode.
+                app.start_auto_scroll();
+                check(app.auto_scroll_active_ && app.keep_awake_active(), "Auto-scroll did not activate keep-awake");
+                const auto before_turn_top = app.top_;
+                for (int step = 0; step < 400 && app.top_ == before_turn_top; ++step)
+                {
+                    test_process_time() += 50000;
+                    app.needs_redraw();
+                }
+                check(app.top_ > before_turn_top, "Two-column timed auto-spread-turn did not advance spread");
+                app.stop_auto_scroll(true);
+
+                // 2. Portrait 90° CCW mode: 2-pass offscreen render, rotated quad blit, physical night overlay once, remapped D-pad.
+                app.set_reading_layout(static_cast<int>(reader::ReadingLayout::PortraitCCW));
+                settle_reader_load(app);
+                check(app.is_portrait() && app.canvas_width() == 544 && app.canvas_height() == 960,
+                      "PortraitCCW did not switch canvas to 544x960");
+                app.settings_.night_dimmer = 2;
+                test_textured_batches() = 0;
+                test_drawn_rects().clear();
+                test_capture_rects() = true;
+                app.draw_frame();
+                test_capture_rects() = false;
+                check(test_textured_batches() >= 2, "Portrait 2-tile mode did not present both top and bottom rotated quads");
+                int night_rects = 0;
+                for (const auto &r : test_drawn_rects())
+                    if (r.x == 0 && r.y == 0 && r.w == 960 && r.h == 544 && (r.color & 0x00ffffffu) == 0 && (r.color >> 24) > 0)
+                        ++night_rects;
+                check(night_rects == 1, "Portrait mode must apply night dimmer exactly once on physical display pass");
+
+                // Locked PortraitCCW does NOT rotate when the Vita tilts CW.
+                test_motion_state() = {{0.85f, 0.f, 0.f}, {1.f, 0.f, 0.f}};
+                test_process_time() += 300000;
+                app.needs_redraw();
+                check(!test_motion_sampling() && app.portrait_orientation() == 1,
+                      "Locked PortraitCCW unexpectedly rotated via motion sensor");
+
+                // Follow orientation mode follows Vita CCW / CW / Landscape orientation dynamically.
+                app.set_reading_layout(static_cast<int>(reader::ReadingLayout::FollowOrientation));
+                settle_reader_load(app);
+                test_motion_state() = {{0.85f, 0.f, 0.f}, {1.f, 0.f, 0.f}};
+                test_process_time() += 300000;
+                app.needs_redraw();
+                settle_reader_load(app);
+                check(test_motion_sampling() && app.portrait_orientation() == 2 && app.is_portrait(),
+                      "Follow orientation did not switch to PortraitCW");
+                test_motion_state() = {{-0.85f, 0.f, 0.f}, {-1.f, 0.f, 0.f}};
+                test_process_time() += 300000;
+                app.needs_redraw();
+                check(app.portrait_orientation() == 1 && app.is_portrait(),
+                      "Follow orientation did not switch to PortraitCCW");
+                test_motion_state() = {{0.f, -0.95f, 0.f}, {0.f, -1.f, 0.f}};
+                test_process_time() += 300000;
+                app.needs_redraw();
+                settle_reader_load(app);
+                check(app.portrait_orientation() == 0 && !app.is_portrait(),
+                      "Follow orientation did not return to Landscape");
+                app.set_reading_layout(static_cast<int>(reader::ReadingLayout::PortraitCCW));
+                settle_reader_load(app);
+                // In PortraitCCW, physical Down maps to logical Right (next page).
+                const auto p_before = app.top_;
+                app.physical_input(SCE_CTRL_DOWN);
+                const auto p_after = app.top_;
+                check(p_after > p_before, "PortraitCCW physical Down did not advance page");
+                app.physical_input(SCE_CTRL_UP);
+                check(app.top_ < p_after, "PortraitCCW physical Up did not return to previous page");
+
+                // 3. Smooth sub-pixel Auto-Scroll in Portrait mode + suspend pause.
+                app.start_auto_scroll();
+                const auto scroll_start_top = app.top_;
+                for (int step = 0; step < 60; ++step)
+                {
+                    test_process_time() += 50000;
+                    app.needs_redraw();
+                }
+                check(app.top_ > scroll_start_top, "Smooth auto-scroll did not advance lines");
+                app.handle_power_event(SCE_POWER_CB_APP_SUSPEND);
+                check(app.auto_scroll_paused_, "Power suspend did not pause auto-scroll");
+                app.stop_auto_scroll(true);
+
+                // Return to SinglePage and verify exact byte offset preserved.
+                const auto portrait_offset = app.lines_[app.top_].offset;
+                app.set_reading_layout(static_cast<int>(reader::ReadingLayout::SinglePage));
+                settle_reader_load(app);
+                check(!app.is_portrait() && app.lines_[app.top_].offset <= portrait_offset &&
+                          app.lines_[app.top_].offset + app.lines_[app.top_].text.size() + 64 >= portrait_offset,
+                      "Returning from Portrait to SinglePage lost reading position");
+
+                // 4. Passage Highlights & Text Notes: Hold -> expand -> color -> Triangle (IME note) -> persist -> Bookmarks hub.
+                // Also verify fullscreen bottom status bar clearance.
+                app.immersive_ = true;
+                app.settings_.status_bar = static_cast<int>(reader::StatusBarMode::Always);
+                app.settings_.status_bar_position = static_cast<int>(reader::StatusBarPosition::BottomSplit);
+                check(app.bottom_status_bar_visible(), "Bottom status bar visibility helper did not detect fullscreen BottomSplit");
+                app.gesture({reader::controls::GestureKind::Hold, 300, 120, 0, 0, 1, 300, 120});
+                check(app.selecting_passage_ && app.selection_end_ > app.selection_begin_, "Hold did not start passage selection");
+                app.draw_frame(); // Exercises selection bar lifted above bottom status bar
+                const auto init_end = app.selection_end_;
+                app.input(SCE_CTRL_RIGHT);
+                check(app.selection_end_ >= init_end, "Right did not expand passage selection");
+                app.input(SCE_CTRL_SQUARE);
+                check(app.selection_color_ == 1, "Square did not cycle highlight color");
+                app.input(SCE_CTRL_TRIANGLE);
+                check(!app.selecting_passage_ && app.annotations_.items.size() == 1 && app.ime_active_,
+                      "Triangle did not save highlight and open IME note keyboard");
+                // Deliver mocked IME note text.
+                const std::string note_str = "Great opening line!";
+                for (std::size_t i = 0; i < note_str.size(); ++i)
+                    app.ime_input_[i] = static_cast<SceWChar16>(note_str[i]);
+                app.ime_input_[note_str.size()] = 0;
+                test_ime_button() = SCE_IME_DIALOG_BUTTON_ENTER;
+                test_ime_status() = SCE_COMMON_DIALOG_STATUS_FINISHED;
+                app.tick_online();
+                check(!app.ime_active_ && app.annotations_.items[0].note == note_str,
+                      "IME note was not saved on highlight");
+                const auto persisted = reader::load_annotations(reader::annotations_path(progress_directory, v097_book));
+                check(persisted.items.size() == 1 && persisted.items[0].note == note_str && persisted.items[0].color == 1,
+                      "Highlight & note did not persist to .ann file");
+                app.draw_frame();
+
+                // Verify Bookmarks -> Highlights & Notes tab lists the highlight and jumps back.
+                app.navigate(2);
+                app.input(SCE_CTRL_TRIANGLE);
+                check(app.bookmarks_tab_ == 1 && app.global_highlights().size() >= 1,
+                      "Bookmarks Highlights & Notes tab did not list saved highlight");
+                app.draw_frame();
+                app.input(SCE_CTRL_CROSS);
+                settle_reader_load(app);
+                check(app.screen_ == Screen::Reader, "Selecting highlight in Bookmarks hub did not open Reader");
+
+                (void)spread_offset;
+                std::remove((books_directory + "/" + v097_book).c_str());
+                std::remove(reader::progress_path(progress_directory, v097_book).c_str());
+                std::remove(reader::annotations_path(progress_directory, v097_book).c_str());
             }
         }
 };

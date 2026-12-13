@@ -132,24 +132,60 @@ namespace novelreader
     {
         open_keyboard(KeyboardPurpose::LibrarySearch, u"Search library (empty clears search)");
     }
-    void App::open_keyboard(KeyboardPurpose purpose, const char16_t *title)
+    void App::open_keyboard(KeyboardPurpose purpose, const char16_t *title, const std::string &initial_utf8)
     {
         ime_purpose_ = purpose;
         const bool number = purpose == KeyboardPurpose::ChapterJump;
+        const std::size_t max_len = number ? 5 : (purpose == KeyboardPurpose::HighlightNote ? 256 : 64);
         SceImeDialogParam param;
         sceImeDialogParamInit(&param);
         param.supportedLanguages = SCE_IME_LANGUAGE_ENGLISH;
         param.type = number ? SCE_IME_TYPE_NUMBER : SCE_IME_TYPE_DEFAULT;
         param.dialogMode = SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
         param.title = reinterpret_cast<const SceWChar16 *>(title);
-        param.maxTextLength = number ? 5 : 64;
+        param.maxTextLength = static_cast<unsigned>(max_len);
         ime_input_[0] = ime_initial_[0] = 0;
+        std::size_t out_i = 0;
+        for (std::size_t i = 0; i < initial_utf8.size() && out_i < max_len;)
+        {
+            const unsigned char lead = static_cast<unsigned char>(initial_utf8[i]);
+            unsigned cp = lead;
+            std::size_t step = 1;
+            if (lead >= 0xf0 && i + 3 < initial_utf8.size())
+            {
+                cp = ((lead & 0x07u) << 18) | ((static_cast<unsigned char>(initial_utf8[i + 1]) & 0x3fu) << 12) |
+                     ((static_cast<unsigned char>(initial_utf8[i + 2]) & 0x3fu) << 6) |
+                     (static_cast<unsigned char>(initial_utf8[i + 3]) & 0x3fu);
+                step = 4;
+            }
+            else if (lead >= 0xe0 && i + 2 < initial_utf8.size())
+            {
+                cp = ((lead & 0x0fu) << 12) | ((static_cast<unsigned char>(initial_utf8[i + 1]) & 0x3fu) << 6) |
+                     (static_cast<unsigned char>(initial_utf8[i + 2]) & 0x3fu);
+                step = 3;
+            }
+            else if (lead >= 0xc0 && i + 1 < initial_utf8.size())
+            {
+                cp = ((lead & 0x1fu) << 6) | (static_cast<unsigned char>(initial_utf8[i + 1]) & 0x3fu);
+                step = 2;
+            }
+            i += step;
+            if (cp < 0x10000)
+                ime_initial_[out_i++] = static_cast<SceWChar16>(cp);
+            else if (out_i + 1 < max_len)
+            {
+                cp -= 0x10000;
+                ime_initial_[out_i++] = static_cast<SceWChar16>(0xd800 + (cp >> 10));
+                ime_initial_[out_i++] = static_cast<SceWChar16>(0xdc00 + (cp & 0x3ff));
+            }
+        }
+        ime_initial_[out_i] = 0;
         param.initialText = ime_initial_;
         param.inputTextBuffer = ime_input_;
         if (sceImeDialogInit(&param) >= 0)
             ime_active_ = true;
         else
-            message_ = number ? "Could not open chapter keyboard. Use left/right to browse chapters." : "Could not open search keyboard.";
+            message_ = number ? "Could not open chapter keyboard. Use left/right to browse chapters." : "Could not open keyboard.";
     }
     void App::open_online_reader(std::size_t chapter)
     {
@@ -222,10 +258,11 @@ namespace novelreader
             if (result.button == SCE_IME_DIALOG_BUTTON_ENTER)
             {
                 std::string query;
-                for (std::size_t i = 0; i < 64 && ime_input_[i]; ++i)
+                const std::size_t read_limit = ime_purpose_ == KeyboardPurpose::HighlightNote ? 256 : 64;
+                for (std::size_t i = 0; i < read_limit && ime_input_[i]; ++i)
                 {
                     unsigned c = ime_input_[i];
-                    if (c >= 0xd800 && c <= 0xdbff && i + 1 < 64 && ime_input_[i + 1] >= 0xdc00 && ime_input_[i + 1] <= 0xdfff)
+                    if (c >= 0xd800 && c <= 0xdbff && i + 1 < read_limit && ime_input_[i + 1] >= 0xdc00 && ime_input_[i + 1] <= 0xdfff)
                     {
                         c = 0x10000 + (c - 0xd800) * 1024 + ime_input_[++i] - 0xdc00;
                     }
@@ -275,6 +312,17 @@ namespace novelreader
                 }
                 else if (ime_purpose_ == KeyboardPurpose::BookSearch)
                     begin_book_search(query);
+                else if (ime_purpose_ == KeyboardPurpose::HighlightNote)
+                {
+                    if (auto *ann = annotations_.find(active_annotation_id_))
+                    {
+                        ann->note = query;
+                        if (save_book_annotations())
+                            notify(query.empty() ? "Note cleared." : "Note saved.");
+                        else
+                            message_ = "Could not save note. Check storage.";
+                    }
+                }
                 else if (ime_purpose_ == KeyboardPurpose::NewShelf)
                 {
                     const auto clean = reader::normalize_shelf_name(query);

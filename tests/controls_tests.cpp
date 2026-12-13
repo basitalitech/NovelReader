@@ -419,6 +419,39 @@ int main()
         check(rear.sample({}, 5280000, false) == RearTouchAction::None, "Rear touch triggered inside suppression cooldown");
         rear.sample({{17, 740, 220}}, 5400000, false);
         check(rear.sample({}, 5500000, false) == RearTouchAction::Next, "Rear touch did not rearm after suppression cooldown");
+
+        // v0.9.7: Portrait 90° CCW & CW directional, touch point, gesture, and rear-touch remapping.
+        constexpr unsigned U = 1u, D = 2u, L = 4u, R = 8u, X = 16u;
+        check(remap_directions(U | X, U, D, L, R, 1) == (L | X), "PortraitCCW Up did not map to Left");
+        check(remap_directions(D, U, D, L, R, 1) == R, "PortraitCCW Down did not map to Right");
+        check(remap_directions(L, U, D, L, R, 1) == D, "PortraitCCW Left did not map to Down");
+        check(remap_directions(R, U, D, L, R, 1) == U, "PortraitCCW Right did not map to Up");
+        check(remap_directions(U | X, U, D, L, R, 2) == (R | X), "PortraitCW Up did not map to Right");
+        check(remap_directions(D, U, D, L, R, 2) == L, "PortraitCW Down did not map to Left");
+        check(remap_directions(L, U, D, L, R, 2) == U, "PortraitCW Left did not map to Up");
+        check(remap_directions(R, U, D, L, R, 2) == D, "PortraitCW Right did not map to Down");
+
+        const auto p_ccw = map_point_to_portrait({1, 959, 0}, 1);
+        check(p_ccw.x == 0 && p_ccw.y == 0, "PortraitCCW top-left point mapping mismatch");
+        const auto p_cw = map_point_to_portrait({1, 0, 543}, 2);
+        check(p_cw.x == 0 && p_cw.y == 0, "PortraitCW top-left point mapping mismatch");
+
+        const Gesture g_phys{GestureKind::Drag, 400.f, 100.f, 20.f, -30.f, 1.f, 380.f, 130.f};
+        const auto g_ccw = map_gesture_to_portrait(g_phys, 1);
+        check(near(g_ccw.x, 100.f) && near(g_ccw.y, 560.f) && near(g_ccw.dx, -30.f) && near(g_ccw.dy, -20.f),
+              "PortraitCCW gesture mapping mismatch");
+        const auto g_cw = map_gesture_to_portrait(g_phys, 2);
+        check(near(g_cw.x, 444.f) && near(g_cw.y, 400.f) && near(g_cw.dx, 30.f) && near(g_cw.dy, 20.f),
+              "PortraitCW gesture mapping mismatch");
+
+        // Portrait rear touch: in PortraitCCW, physical y=330 -> px=330 (right portrait zone -> Next).
+        RearTouch portrait_rear;
+        portrait_rear.sample({{20, 480, 330}}, 1000000, false, false, 1);
+        check(portrait_rear.sample({}, 1120000, false, false, 1) == RearTouchAction::Next,
+              "PortraitCCW rear right-zone tap did not turn forward");
+        portrait_rear.sample({{21, 880, 210}}, 1600000, false, false, 1);
+        check(portrait_rear.sample({}, 1720000, false, false, 1) == RearTouchAction::Previous,
+              "PortraitCCW rear left-zone tap did not turn back");
         std::cout << "Analog and touch control tests passed\n";
     }
     catch (const std::exception &error)

@@ -10,21 +10,58 @@ namespace reader
 {
     namespace ui
     {
-        struct ReadingArea
-        {
-            int top, height;
-        };
-        inline ReadingArea reading_area(bool immersive) { return immersive ? ReadingArea{24, 476} : ReadingArea{76, 340}; }
-        constexpr int page_size = 4;
-        constexpr int library_top = 144, library_pitch = 80, library_row_height = 76;
-        constexpr int list_left = 24, list_right = 936;
-        constexpr int toolbar_top = 480, toolbar_height = 64;
-        constexpr int image_top = 132, image_height = 332, image_center_y = image_top + image_height / 2;
         struct Rect
         {
             int x, y, width, height;
             bool contains(int px, int py) const { return px >= x && px < x + width && py >= y && py < y + height; }
         };
+        struct ReadingArea
+        {
+            int top, height;
+        };
+        inline ReadingArea reading_area(bool immersive, ReadingLayout layout = ReadingLayout::SinglePage)
+        {
+            if (is_portrait_layout(layout))
+                return immersive ? ReadingArea{28, 900} : ReadingArea{72, 748};
+            if (layout == ReadingLayout::TwoColumnBook)
+                return immersive ? ReadingArea{34, 466} : ReadingArea{72, 336};
+            return immersive ? ReadingArea{24, 476} : ReadingArea{76, 340};
+        }
+        struct BookSpreadGeometry
+        {
+            Rect book;
+            Rect left_page;
+            Rect right_page;
+            Rect left_text;
+            Rect right_text;
+            int spine_x;
+        };
+        inline BookSpreadGeometry book_spread_geometry(bool immersive, int margin)
+        {
+            const auto area = reading_area(immersive, ReadingLayout::TwoColumnBook);
+            const int m = std::max(0, std::min(2, margin));
+            const int book_x = 24, book_w = 912;
+            const int book_top = immersive ? 14 : 52;
+            const int book_bottom = immersive ? 530 : 418;
+            const int book_h = book_bottom - book_top;
+            const int spine_x = 480;
+            const int outer_pad = 22 + m * 8;
+            const int inner_pad = 26 + m * 6;
+            const int col_w = (spine_x - inner_pad) - (book_x + outer_pad);
+            BookSpreadGeometry g;
+            g.book = {book_x, book_top, book_w, book_h};
+            g.left_page = {book_x + 8, book_top + 6, spine_x - (book_x + 8), book_h - 12};
+            g.right_page = {spine_x, book_top + 6, (book_x + book_w - 8) - spine_x, book_h - 12};
+            g.left_text = {book_x + outer_pad, area.top, col_w, area.height};
+            g.right_text = {spine_x + inner_pad, area.top, col_w, area.height};
+            g.spine_x = spine_x;
+            return g;
+        }
+        constexpr int page_size = 4;
+        constexpr int library_top = 144, library_pitch = 80, library_row_height = 76;
+        constexpr int list_left = 24, list_right = 936;
+        constexpr int toolbar_top = 480, toolbar_height = 64;
+        constexpr int image_top = 132, image_height = 332, image_center_y = image_top + image_height / 2;
         constexpr int sidebar_width = 196;
         constexpr int sidebar_count = 5;
         inline Rect home_continue() { return {220, 86, 472, 198}; }
@@ -39,17 +76,46 @@ namespace reader
             return index == 0 ? Rect{764, 42, 172, 44} : Rect{0, 0, 0, 0};
         }
         inline Rect status_strip() { return {748, 8, 196, 28}; }
-        inline Rect reader_progress_strip() { return {32, 418, 896, 62}; }
+        inline Rect reader_progress_strip(bool portrait = false)
+        {
+            return portrait ? Rect{20, 834, 504, 62} : Rect{32, 418, 896, 62};
+        }
         struct QuickHud
         {
             static constexpr int row_count = 4;    // 0: Scrubber, 1: Dimmer, 2: Warmth, 3: Actions
-            static constexpr int action_count = 3; // 0: TTS, 1: Immersive, 2: Settings
-            static Rect box() { return {48, 248, 864, 236}; }
-            static Rect row(int index) { return {64, 294 + index * 44, 832, 40}; }
-            static Rect scrub_track() { return {204, 304, 560, 22}; }
-            static Rect dimmer_track() { return {268, 348, 496, 22}; }
-            static Rect warmth_selector() { return {584, 386, 296, 34}; }
-            static Rect action_pill(int index) { return {68 + index * 278, 430, 266, 38}; }
+            static constexpr int action_count = 5; // 0: TTS, 1: Immersive, 2: Auto-scroll, 3: Highlight, 4: Settings
+            static Rect box(bool portrait = false)
+            {
+                return portrait ? Rect{20, 588, 504, 308} : Rect{48, 248, 864, 236};
+            }
+            static Rect row(int index, bool portrait = false)
+            {
+                if (portrait)
+                    return {32, 634 + index * 46, 480, index == 3 ? 98 : 42};
+                return {64, 294 + index * 44, 832, 40};
+            }
+            static Rect scrub_track(bool portrait = false)
+            {
+                return portrait ? Rect{132, 644, 286, 22} : Rect{204, 304, 560, 22};
+            }
+            static Rect dimmer_track(bool portrait = false)
+            {
+                return portrait ? Rect{176, 690, 244, 22} : Rect{268, 348, 496, 22};
+            }
+            static Rect warmth_selector(bool portrait = false)
+            {
+                return portrait ? Rect{212, 730, 292, 34} : Rect{584, 386, 296, 34};
+            }
+            static Rect action_pill(int index, bool portrait = false)
+            {
+                if (portrait)
+                {
+                    if (index < 3)
+                        return {36 + index * 160, 778, 152, 40};
+                    return {36 + (index - 3) * 240, 826, 232, 40};
+                }
+                return {66 + index * 166, 430, 158, 38};
+            }
         };
         // One geometry source for popup drawing, focus and touch. Eleven compact rows
         // fit even the Reader's complete action list without covering the whole screen.
@@ -58,8 +124,12 @@ namespace reader
             static constexpr int capacity = 11, pitch = 36;
             Rect box;
             int first, visible;
-            Popup(int count, int selected = 0, int width = 344) : box{960 - 24 - width, 484 - (44 + std::min(count, int(capacity)) * pitch), width, 44 + std::min(count, int(capacity)) * pitch},
-                                                                  first(std::max(0, selected - capacity + 1)), visible(std::min(count, int(capacity))) {}
+            Popup(int count, int selected = 0, int width = 344, int canvas_w = 960, int canvas_h = 544)
+                : box{canvas_w - 24 - std::min(width, canvas_w - 48),
+                      (canvas_h - 60) - (44 + std::min(count, int(capacity)) * pitch),
+                      std::min(width, canvas_w - 48),
+                      44 + std::min(count, int(capacity)) * pitch},
+                  first(std::max(0, selected - capacity + 1)), visible(std::min(count, int(capacity))) {}
             Rect row(int index) const { return {box.x + 10, box.y + 36 + (index - first) * pitch, box.width - 20, pitch - 2}; }
             Rect back() const { return {box.x + 8, box.y + 2, 32, 32}; }
         };
@@ -241,7 +311,7 @@ namespace reader
             System = 3
         };
         constexpr int settings_tab_count = 4;
-        constexpr int settings_count = 20; // 0..17 legacy + 18 App theme + 19 Status bar position
+        constexpr int settings_count = 24; // 0..19 legacy + 20 Reading layout + 21 Auto-scroll speed + 22 Auto-scroll next ch + 23 Highlight color
         constexpr int settings_visible = 5;
         constexpr int settings_pitch = 62;
         inline Rect settings_tab_rect(int tab) { return {224 + tab * 100, 65, 96, 30}; }
@@ -250,15 +320,15 @@ namespace reader
             switch (tab)
             {
             case SettingsTab::Reading:
-                return {0, 1, 2, 5, 11, 12, 13};
+                return {0, 1, 2, 5, 11, 12, 13, 20, 21, 22};
             case SettingsTab::Display:
-                return {18, 3, 4, 9, 10};
+                return {18, 3, 4, 9, 10, 23};
             case SettingsTab::Library:
                 return {15, 16, 17, 14};
             case SettingsTab::System:
                 return {6, 19, 7, 8};
             }
-            return {0, 1, 2, 5, 11, 12, 13};
+            return {0, 1, 2, 5, 11, 12, 13, 20, 21, 22};
         }
         inline int settings_tab_of(int setting_id)
         {
@@ -288,6 +358,7 @@ namespace reader
             const int w = std::max(220, std::min(640, text_width + 64));
             return {480 - w / 2, 444, w, 38};
         }
+        inline Rect bookmarks_tab_rect(int tab) { return {224 + tab * 176, 56, 170, 30}; }
         inline Rect bookmark_row(int index) { return {220, 100 + index * 104, 716, 94}; }
         inline Rect about_action(int index)
         {

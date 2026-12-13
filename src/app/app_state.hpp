@@ -26,6 +26,7 @@
 #include <psp2/power.h>
 #include <psp2/rtc.h>
 #include <psp2/system_param.h>
+#include <psp2/motion.h>
 #endif
 #include <vita2d.h>
 
@@ -195,7 +196,23 @@ namespace novelreader
         LibraryGridNormal,
         LibraryGridCompact,
         LibraryToggleTitles,
-        SettingsNextTab
+        SettingsNextTab,
+        ReadingLayoutMenu,
+        SetReadingLayout,
+        AutoScrollMenu,
+        AutoScrollToggle,
+        AutoScrollStop,
+        AutoScrollSlower,
+        AutoScrollFaster,
+        AutoScrollAutoAdvance,
+        HighlightsMenu,
+        StartHighlightSelection,
+        ViewBookHighlights,
+        HighlightEditNote,
+        HighlightCycleColor,
+        HighlightDelete,
+        ConfirmDeleteHighlight,
+        JumpToHighlight
     };
     enum class KeyboardPurpose
     {
@@ -204,7 +221,8 @@ namespace novelreader
         BookSearch,
         ChapterJump,
         NewShelf,
-        RenameShelf
+        RenameShelf,
+        HighlightNote
     };
     struct Action
     {
@@ -261,6 +279,19 @@ namespace novelreader
         const char *confirm_label() const { return circle_confirm() ? "Circle" : "Cross"; }
         bool rear_touch_enabled() const { return settings_.rear_touch != static_cast<int>(reader::RearTouchMode::Off); }
         bool rear_touch_reversed() const { return settings_.rear_touch == static_cast<int>(reader::RearTouchMode::Reversed); }
+        int portrait_orientation() const
+        {
+            if (screen_ != Screen::Reader)
+                return 0;
+            const auto l = reading_layout();
+            if (l == reader::ReadingLayout::PortraitCCW)
+                return 1;
+            if (l == reader::ReadingLayout::PortraitCW)
+                return 2;
+            if (l == reader::ReadingLayout::FollowOrientation)
+                return motion_portrait_orient_; // 0 = Landscape, 1 = CCW, 2 = CW
+            return 0;
+        }
         bool reader_surface_active() const;
         bool keep_awake_active() const;
         void tick_power(std::uint64_t now);
@@ -399,9 +430,12 @@ namespace novelreader
         void draw_about() const;
         bool is_online_screen() const;
         std::size_t online_size() const;
-        reader::ui::ReadingArea reading_area() const { return reader::ui::reading_area(immersive_); }
+        reader::ui::ReadingArea reading_area() const { return reader::ui::reading_area(immersive_, effective_layout()); }
         void notify(const std::string &value);
-        reader::ui::Popup menu_layout() const { return {static_cast<int>(menu_.size()), static_cast<int>(menu_selected_)}; }
+        reader::ui::Popup menu_layout() const
+        {
+            return {static_cast<int>(menu_.size()), static_cast<int>(menu_selected_), 344, canvas_width(), canvas_height()};
+        }
         void close_menu();
         void back_menu();
         void show_add_book();
@@ -445,7 +479,7 @@ namespace novelreader
         void search_library();
         void show_find(std::size_t first = 0, bool results = false);
         void book_search_keyboard();
-        void open_keyboard(KeyboardPurpose purpose, const char16_t *title);
+        void open_keyboard(KeyboardPurpose purpose, const char16_t *title, const std::string &initial_utf8 = {});
         void begin_book_search(const std::string &query);
         void tick_book_search();
         void open_search_match(std::size_t index);
@@ -481,7 +515,8 @@ namespace novelreader
         reader::ui::Rect feedback_action(bool retry) const;
         void draw_feedback() const;
 
-        std::size_t visible_end() const { return reader::layout_page_end(lines_, top_, reading_area().height); }
+        std::size_t visible_end_single(std::size_t start) const { return reader::layout_page_end(lines_, start, reading_area().height); }
+        std::size_t visible_end() const;
         float animation_remaining(std::uint64_t until, std::uint64_t duration) const;
         float scroll_displacement() const;
         struct ReadingWindow
@@ -497,7 +532,62 @@ namespace novelreader
 
         void sync_inline_images();
 
-        void draw_inline_image(const reader::LayoutBlock &block, int y, int shift = 0) const;
+        void draw_inline_image(const reader::LayoutBlock &block, int y, int shift = 0, int col_left = -1, int col_width = -1) const;
+
+        // Portrait, Two-Column Book, Auto-Scroll, and Passage Highlights/Notes helpers
+        reader::ReadingLayout reading_layout() const
+        {
+            return static_cast<reader::ReadingLayout>(std::max(0, std::min(reader::reading_layout_count - 1, settings_.reading_layout)));
+        }
+        reader::ReadingLayout effective_layout() const
+        {
+            const auto l = reading_layout();
+            if (l == reader::ReadingLayout::FollowOrientation)
+                return motion_portrait_orient_ == 1 ? reader::ReadingLayout::PortraitCCW
+                     : motion_portrait_orient_ == 2 ? reader::ReadingLayout::PortraitCW
+                                                    : reader::ReadingLayout::SinglePage;
+            return l;
+        }
+        bool is_portrait() const { return reader::is_portrait_layout(effective_layout()); }
+        bool is_two_column() const { return effective_layout() == reader::ReadingLayout::TwoColumnBook; }
+        int canvas_width() const { return (screen_ == Screen::Reader && is_portrait()) ? 544 : 960; }
+        int canvas_height() const { return (screen_ == Screen::Reader && is_portrait()) ? 960 : 544; }
+        void set_reading_layout(int layout);
+        void tick_orientation(std::uint64_t now);
+        void stop_motion_sampling();
+        bool bottom_status_bar_visible() const;
+        void draw_portrait_present(vita2d_texture *top_tex, vita2d_texture *bot_tex) const;
+        void draw_book_page_turn(float remaining) const;
+        void show_reading_layout_menu();
+
+        void start_auto_scroll();
+        void toggle_auto_scroll_pause();
+        void stop_auto_scroll(bool save_pos = true);
+        void adjust_auto_scroll_speed(int delta);
+        void tick_auto_scroll(std::uint64_t now);
+        void draw_auto_scroll_bar() const;
+        void show_auto_scroll_menu();
+
+        struct GlobalHighlightRow
+        {
+            std::size_t entry;
+            reader::Annotation annotation;
+        };
+        void load_book_annotations();
+        bool save_book_annotations();
+        const std::vector<GlobalHighlightRow> &global_highlights() const;
+        void enter_passage_selection(std::size_t initial_offset);
+        void cancel_passage_selection();
+        bool input_passage_selection(unsigned pressed);
+        bool gesture_passage_selection(const reader::controls::Gesture &gesture);
+        void commit_passage_selection(bool open_note_ime);
+        void draw_passage_selection_bar() const;
+        std::uint64_t annotation_at_point(int x, int y) const;
+        std::size_t offset_at_point(int x, int y) const;
+        void show_highlights_menu();
+        void show_book_highlights(std::size_t first = 0);
+        void show_highlight_popup(std::uint64_t id);
+        void draw_line_in_column(const reader::LayoutBlock &line, int col_left, int col_width, int y, int shift = 0) const;
 
         void save_library_preferences(bool force = false);
         void release_image();
@@ -521,8 +611,22 @@ namespace novelreader
             return {t.bg_top, t.surface, t.text, t.muted, t.accent};
         }
         unsigned reading_pixels() const { return 22 + settings_.font * 4 + settings_.font_half_step * 2; }
-        int reading_left() const { return 32 + settings_.margin * 16; }
-        int reading_width() const { return 960 - 2 * reading_left(); }
+        int reading_left() const
+        {
+            if (is_portrait())
+                return 20 + settings_.margin * 12;
+            if (is_two_column())
+                return reader::ui::book_spread_geometry(immersive_, settings_.margin).left_text.x;
+            return 32 + settings_.margin * 16;
+        }
+        int reading_width() const
+        {
+            if (is_portrait())
+                return 544 - 2 * reading_left();
+            if (is_two_column())
+                return reader::ui::book_spread_geometry(immersive_, settings_.margin).left_text.width;
+            return 960 - 2 * reading_left();
+        }
         reader::FontRole reading_font() const;
         reader::LayoutOptions layout_options() const;
         int line_height() const { return static_cast<int>(std::lround(reading_pixels() * (1.2f + settings_.spacing * 0.3f))); }
@@ -676,6 +780,28 @@ namespace novelreader
         std::uint64_t page_turn_until_ = 0;
         bool page_turn_forward_ = true;
         std::unique_ptr<vita2d_texture, TextureDeleter> turn_page_;
+        std::unique_ptr<vita2d_texture, TextureDeleter> turn_page_in_;
+        std::unique_ptr<vita2d_texture, TextureDeleter> portrait_top_;
+        std::unique_ptr<vita2d_texture, TextureDeleter> portrait_bottom_;
+        int turn_page_w_ = 0, turn_page_h_ = 0;
+        bool turn_page_in_dirty_ = false;
+        mutable int draw_y_offset_ = 0;
+        bool motion_sampling_ = false;
+        int motion_portrait_orient_ = 0;
+        std::uint64_t motion_next_poll_ = 0;
+        bool auto_scroll_active_ = false, auto_scroll_paused_ = false;
+        float auto_scroll_offset_px_ = 0.0f;
+        std::uint64_t auto_scroll_last_us_ = 0, auto_scroll_save_us_ = 0;
+        std::uint64_t auto_scroll_turn_accum_us_ = 0, auto_scroll_pill_until_ = 0;
+        reader::AnnotationStore annotations_;
+        bool selecting_passage_ = false, selection_adjust_start_ = false;
+        std::size_t selection_begin_ = 0, selection_end_ = 0;
+        int selection_color_ = 0;
+        std::uint64_t active_annotation_id_ = 0, pending_delete_annotation_id_ = 0;
+        int bookmarks_tab_ = 0;
+        std::size_t highlight_selected_ = 0;
+        mutable std::vector<GlobalHighlightRow> global_highlights_;
+        mutable bool highlights_dirty_ = true;
         std::string pressed_action_;
         std::uint64_t pressed_until_ = 0;
         std::size_t description_row_ = 0;
@@ -716,7 +842,7 @@ namespace novelreader
         std::string online_source_, online_manifest_, online_browse_url_, online_query_;
         std::size_t online_selected_ = 0, pending_offset_ = 0;
         bool online_busy_ = false, removal_busy_ = false, online_read_in_place_ = false, pending_end_ = false, ime_active_ = false, online_from_library_ = false;
-        SceWChar16 ime_input_[65]{}, ime_initial_[1]{};
+        SceWChar16 ime_input_[257]{}, ime_initial_[257]{};
         reader::Settings settings_;
         reader::Settings previous_settings_;
         reader::Book book_;

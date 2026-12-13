@@ -215,3 +215,40 @@ inline int sceKernelPowerTick(int type)
     test_last_power_tick_type() = type;
     return 0;
 }
+
+struct SceFVector3
+{
+    float x, y, z;
+};
+struct SceMotionState
+{
+    SceFVector3 acceleration;
+    SceFVector3 basicOrientation;
+};
+inline SceMotionState &test_motion_state()
+{
+    static SceMotionState value{{0.f, -1.f, 0.f}, {0.f, -1.f, 0.f}};
+    return value;
+}
+inline bool &test_motion_sampling()
+{
+    static bool value = false;
+    return value;
+}
+inline int sceMotionStartSampling()
+{
+    test_motion_sampling() = true;
+    return 0;
+}
+inline int sceMotionStopSampling()
+{
+    test_motion_sampling() = false;
+    return 0;
+}
+inline int sceMotionGetState(SceMotionState *state)
+{
+    if (!state || !test_motion_sampling())
+        return -1;
+    *state = test_motion_state();
+    return 0;
+}

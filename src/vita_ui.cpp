@@ -539,18 +539,21 @@ namespace reader
                                                    : key == ControllerButton::Select  ? 78
                                                                                       : 30;
         }
-        void hint_bar()
+        void hint_bar(int width, int height, int y_offset)
         {
             const auto &t = active_theme();
             const unsigned fill = alpha(t.chrome_bottom, 248);
+            const float top = static_cast<float>(height - hint_bar_height + y_offset);
+            const float w = static_cast<float>(width);
+            const float h = static_cast<float>(height + y_offset);
             const vita2d_color_vertex vertices[] = {
-                {0, 496, 0.5f, fill}, {960, 496, 0.5f, fill}, {0, 544, 0.5f, fill}, {960, 496, 0.5f, fill}, {960, 544, 0.5f, fill}, {0, 544, 0.5f, fill}};
+                {0, top, 0.5f, fill}, {w, top, 0.5f, fill}, {0, h, 0.5f, fill}, {w, top, 0.5f, fill}, {w, h, 0.5f, fill}, {0, h, 0.5f, fill}};
             auto *data = static_cast<vita2d_color_vertex *>(vita2d_pool_memalign(sizeof(vertices), 8));
             if (!data)
                 return;
             std::memcpy(data, vertices, sizeof(vertices));
             vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLES, data, 6);
-            vita2d_draw_rectangle(0, hint_bar_top, 960, 1, t.border);
+            vita2d_draw_rectangle(0, top, w, 1, t.border);
         }
         void controller_icon_scaled(ControllerButton key, int x, int center_y, float scale, unsigned tint)
         {
@@ -1117,6 +1120,157 @@ namespace reader
                 const float dy = cy + radius * std::sin(angle);
                 vita2d_draw_fill_circle(dx, dy, dot_r, alpha(tint, opacity));
             }
+        }
+
+        unsigned highlight_accent_color(HighlightColor c)
+        {
+            switch (c)
+            {
+            case HighlightColor::Green:
+                return color(78, 198, 134);
+            case HighlightColor::Blue:
+                return color(86, 168, 245);
+            case HighlightColor::Pink:
+                return color(236, 114, 156);
+            case HighlightColor::Yellow:
+            default:
+                return color(238, 192, 68);
+            }
+        }
+
+        unsigned highlight_fill_color(HighlightColor c, int page_theme)
+        {
+            const bool light_paper = (page_theme == 1 || page_theme == 2);
+            const unsigned base = highlight_accent_color(c);
+            return alpha(base, light_paper ? 102 : 76);
+        }
+
+        void draw_book_spread_bg(int page_theme, float book_progress, bool immersive)
+        {
+            const float progress = std::max(0.f, std::min(1.f, book_progress));
+            const auto g = ui::book_spread_geometry(immersive, 1);
+
+            // Theme-calibrated 3D book palette: desk, hardcover board, paper, page-edge, spine shadow.
+            unsigned desk, board, board_rim, paper, paper_hi, spine_dark, edge_light, edge_dark;
+            switch (page_theme)
+            {
+            case 1: // Paper
+                desk = color(206, 209, 204);
+                board = color(88, 72, 62);
+                board_rim = color(122, 102, 88);
+                paper = color(245, 245, 241);
+                paper_hi = color(252, 252, 249);
+                spine_dark = color(178, 176, 168);
+                edge_light = color(232, 231, 224);
+                edge_dark = color(186, 184, 176);
+                break;
+            case 2: // Sepia
+                desk = color(198, 180, 148);
+                board = color(92, 62, 38);
+                board_rim = color(132, 94, 58);
+                paper = color(239, 226, 199);
+                paper_hi = color(247, 237, 214);
+                spine_dark = color(174, 152, 118);
+                edge_light = color(224, 208, 178);
+                edge_dark = color(178, 158, 126);
+                break;
+            case 3: // OLED
+                desk = color(0, 0, 0);
+                board = color(24, 22, 32);
+                board_rim = color(52, 48, 66);
+                paper = color(8, 8, 11);
+                paper_hi = color(14, 14, 18);
+                spine_dark = color(0, 0, 0);
+                edge_light = color(32, 32, 40);
+                edge_dark = color(12, 12, 16);
+                break;
+            case 4: // OLED Night
+                desk = color(0, 0, 0);
+                board = color(26, 20, 15);
+                board_rim = color(56, 44, 32);
+                paper = color(9, 7, 5);
+                paper_hi = color(16, 13, 10);
+                spine_dark = color(0, 0, 0);
+                edge_light = color(38, 30, 22);
+                edge_dark = color(14, 10, 8);
+                break;
+            default: // Night (0)
+                desk = color(14, 13, 19);
+                board = color(46, 40, 58);
+                board_rim = color(76, 66, 94);
+                paper = color(25, 24, 30);
+                paper_hi = color(32, 30, 38);
+                spine_dark = color(10, 9, 14);
+                edge_light = color(54, 50, 62);
+                edge_dark = color(20, 18, 26);
+                break;
+            }
+
+            // 1. Ambient desk backdrop.
+            const int bg_top = immersive ? 0 : 44;
+            vita2d_draw_rectangle(0, bg_top, 960, 544 - bg_top, desk);
+
+            // 2. Soft drop shadow beneath the open book.
+            const auto &b = g.book;
+            rounded(b.x + 3, b.y + 5, b.width, b.height, alpha(color(0, 0, 0), page_theme >= 3 ? 40 : 72), 10);
+
+            // 3. Hardcover boards peeking around edges.
+            rounded(b.x, b.y, b.width, b.height, board_rim, 8);
+            rounded(b.x + 2, b.y + 2, b.width - 4, b.height - 4, board, 7);
+
+            // 4. Progress-weighted fore-edge stacked page thickness (left grows as you read, right shrinks).
+            const int left_stack = 3 + static_cast<int>(std::lround(progress * 7.0f));
+            const int right_stack = 3 + static_cast<int>(std::lround((1.0f - progress) * 7.0f));
+            const int sheet_top = b.y + 6;
+            const int sheet_h = b.height - 12;
+            for (int i = 0; i < left_stack; ++i)
+                vita2d_draw_rectangle(b.x + 5 + i, sheet_top + (left_stack - i) / 2, 1,
+                                      sheet_h - (left_stack - i), (i & 1) ? edge_light : edge_dark);
+            for (int i = 0; i < right_stack; ++i)
+                vita2d_draw_rectangle(b.x + b.width - 6 - i, sheet_top + (right_stack - i) / 2, 1,
+                                      sheet_h - (right_stack - i), (i & 1) ? edge_light : edge_dark);
+
+            // 5. Left & right curved paper sheets via batched horizontal vertex gradient.
+            const int lx0 = b.x + 5 + left_stack;
+            const int rx1 = b.x + b.width - 5 - right_stack;
+            const int sx = g.spine_x;
+            const int stops_x[] = {lx0, lx0 + 28, (lx0 + sx) / 2, sx - 32, sx - 10, sx,
+                                   sx + 10, sx + 32, (sx + rx1) / 2, rx1 - 28, rx1};
+            const unsigned stops_c[] = {
+                mix(paper, edge_dark, 0.22f), paper, paper_hi, paper,
+                mix(paper, spine_dark, 0.45f), spine_dark,
+                mix(paper, spine_dark, 0.45f), paper, paper_hi, paper, mix(paper, edge_dark, 0.22f)};
+            constexpr int segments = 10;
+            vita2d_color_vertex verts[segments * 6];
+            const float y0 = static_cast<float>(sheet_top);
+            const float y1 = static_cast<float>(sheet_top + sheet_h);
+            for (int s = 0; s < segments; ++s)
+            {
+                const float x0 = static_cast<float>(stops_x[s]);
+                const float x1 = static_cast<float>(stops_x[s + 1]);
+                const unsigned c0 = stops_c[s];
+                const unsigned c1 = stops_c[s + 1];
+                verts[s * 6 + 0] = {x0, y0, 0.5f, c0};
+                verts[s * 6 + 1] = {x1, y0, 0.5f, c1};
+                verts[s * 6 + 2] = {x0, y1, 0.5f, c0};
+                verts[s * 6 + 3] = {x1, y0, 0.5f, c1};
+                verts[s * 6 + 4] = {x1, y1, 0.5f, c1};
+                verts[s * 6 + 5] = {x0, y1, 0.5f, c0};
+            }
+            if (auto *data = static_cast<vita2d_color_vertex *>(vita2d_pool_memalign(sizeof(verts), 8)))
+            {
+                std::memcpy(data, verts, sizeof(verts));
+                vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLES, data, segments * 6);
+            }
+            else
+            {
+                vita2d_draw_rectangle(lx0, sheet_top, rx1 - lx0, sheet_h, paper);
+            }
+
+            // 6. Crisp center binding crease line + top/bottom page-edge hairline.
+            vita2d_draw_rectangle(sx - 1, sheet_top, 2, sheet_h, alpha(color(0, 0, 0), page_theme >= 3 ? 180 : 95));
+            vita2d_draw_rectangle(lx0, sheet_top, rx1 - lx0, 1, edge_dark);
+            vita2d_draw_rectangle(lx0, sheet_top + sheet_h - 1, rx1 - lx0, 1, edge_dark);
         }
     }
 }

@@ -612,6 +612,93 @@ int main()
                         const auto reloaded = reader::load_settings(settings_path);
                         check(reloaded.ui_theme == reader::ui_theme_count - 1, "Out-of-range ui_theme did not clamp");
                   }
+
+                  // v0.9.7: ReadingLayout, Auto-scroll, Highlight color NRS4 persistence & legacy fallback.
+                  {
+                        write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"\" 0 1 1 0 0\n");
+                        const auto legacy = reader::load_settings(settings_path);
+                        check(legacy.reading_layout == static_cast<int>(reader::ReadingLayout::SinglePage) &&
+                                  legacy.auto_scroll_speed == 4 && legacy.auto_scroll_auto_advance &&
+                                  legacy.highlight_default_color == static_cast<int>(reader::HighlightColor::Yellow),
+                              "Legacy v0.9.6 NRS4 did not default v0.9.7 settings");
+                        reader::Settings s;
+                        s.reading_layout = static_cast<int>(reader::ReadingLayout::PortraitCW);
+                        s.auto_scroll_speed = 9;
+                        s.auto_scroll_auto_advance = false;
+                        s.highlight_default_color = static_cast<int>(reader::HighlightColor::Blue);
+                        check(reader::save_settings(settings_path, s), "Failed saving v0.9.7 settings");
+                        const auto reloaded = reader::load_settings(settings_path);
+                        check(reloaded.reading_layout == s.reading_layout &&
+                                  reloaded.auto_scroll_speed == 9 &&
+                                  !reloaded.auto_scroll_auto_advance &&
+                                  reloaded.highlight_default_color == s.highlight_default_color,
+                              "v0.9.7 settings did not round-trip");
+                  }
+
+                  // v0.9.7: Companion AnnotationStore (NRA1) persistence & UTF-8/CJK boundary helpers.
+                  {
+                        const std::string ann_file = reader::annotations_path(directory, "sample.epub");
+                        reader::AnnotationStore store;
+                        reader::Annotation a1;
+                        a1.chapter = 2;
+                        a1.chapter_id = "ch-003.xhtml";
+                        a1.begin = 12;
+                        a1.end = 48;
+                        a1.color = static_cast<int>(reader::HighlightColor::Green);
+                        a1.quote = "Every story begins with \"one\" page.";
+                        a1.note = "Remember this foreshadowing!";
+                        a1.created_at = 1700000123;
+                        const auto id1 = store.add(a1);
+                        check(id1 == 1, "AnnotationStore did not assign id 1");
+
+                        reader::Annotation a2;
+                        a2.chapter = 0;
+                        a2.begin = 0;
+                        a2.end = 15;
+                        a2.color = static_cast<int>(reader::HighlightColor::Pink);
+                        a2.quote = "静かな夜だった。";
+                        a2.note = "好きな一文";
+                        a2.created_at = 1700000456;
+                        const auto id2 = store.add(a2);
+                        check(id2 == 2 && store.items.size() == 2, "Second annotation failed");
+
+                        check(reader::save_annotations(ann_file, store), "save_annotations failed");
+                        auto loaded = reader::load_annotations(ann_file);
+                        check(loaded.items.size() == 2 && loaded.next_id == 3, "load_annotations count/next_id mismatch");
+                        check(loaded.find(id1) && loaded.find(id1)->note == a1.note && loaded.find(id1)->quote == a1.quote,
+                              "Annotation 1 round-trip failed");
+                        check(loaded.find(id2) && loaded.find(id2)->quote == a2.quote && loaded.find(id2)->note == a2.note,
+                              "CJK annotation round-trip failed");
+
+                        reader::Publication pub;
+                        pub.online = true;
+                        pub.chapters = {{"Ch 1", "ch-001.xhtml", 0, 0, false},
+                                        {"Ch 2", "ch-002.xhtml", 0, 0, false},
+                                        {"Ch 3", "ch-002b.xhtml", 0, 0, false},
+                                        {"Ch 4", "ch-003.xhtml", 0, 0, false}};
+                        reader::restore_annotations(pub, loaded);
+                        check(loaded.find(id1)->chapter == 3, "restore_annotations did not remap online chapter_id");
+
+                        check(loaded.remove(id1) && !loaded.find(id1) && loaded.items.size() == 1, "Annotation remove failed");
+                        write(ann_file, "CORRUPT\n99 99\n");
+                        check(reader::load_annotations(ann_file).items.empty(), "Corrupt .ann file was not rejected");
+                        std::remove(ann_file.c_str());
+
+                        const std::string en = "First sentence here. Second sentence follows! Third.";
+                        const auto sb = reader::sentence_bounds_at(en, 24);
+                        check(en.substr(sb.first, sb.second - sb.first) == "Second sentence follows!",
+                              "English sentence_bounds_at mismatch");
+                        const auto w_fwd = reader::step_word_boundary(en, 0, true);
+                        check(w_fwd == 5, "step_word_boundary forward failed");
+                        const auto w_back = reader::step_word_boundary(en, 14, false);
+                        check(w_back == 6, "step_word_boundary backward failed");
+
+                        const std::string ja = "最初の文です。次の文はこちら！";
+                        const auto jb = reader::sentence_bounds_at(ja, 0);
+                        check(ja.substr(jb.first, jb.second - jb.first) == "最初の文です。",
+                              "CJK sentence_bounds_at mismatch");
+                        check(reader::step_word_boundary(ja, 0, true) == 3, "CJK step_word_boundary forward failed");
+                  }
             }
             std::cout << "Reader tests passed\n";
       }

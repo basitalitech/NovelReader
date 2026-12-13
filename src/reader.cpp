@@ -701,7 +701,24 @@ namespace reader
                                                                             result.ui_theme = std::max(0, std::min(ui_theme_count - 1, ui_theme));
                                                                             int status_pos = 0;
                                                                             if (input >> status_pos)
+                                                                            {
                                                                                 result.status_bar_position = std::max(0, std::min(status_bar_position_count - 1, status_pos));
+                                                                                int reading_layout = 0, auto_scroll_speed = 4, auto_scroll_advance = 1, hl_color = 0;
+                                                                                if (input >> reading_layout)
+                                                                                {
+                                                                                    result.reading_layout = std::max(0, std::min(reading_layout_count - 1, reading_layout));
+                                                                                    if (input >> auto_scroll_speed)
+                                                                                    {
+                                                                                        result.auto_scroll_speed = std::max(auto_scroll_speed_min, std::min(auto_scroll_speed_max, auto_scroll_speed));
+                                                                                        if (input >> auto_scroll_advance)
+                                                                                        {
+                                                                                            result.auto_scroll_auto_advance = auto_scroll_advance != 0;
+                                                                                            if (input >> hl_color)
+                                                                                                result.highlight_default_color = std::max(0, std::min(highlight_color_count - 1, hl_color));
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
@@ -738,6 +755,9 @@ namespace reader
         result.library_grid_size = bounded(result.library_grid_size);
         result.ui_theme = std::max(0, std::min(ui_theme_count - 1, result.ui_theme));
         result.status_bar_position = std::max(0, std::min(status_bar_position_count - 1, result.status_bar_position));
+        result.reading_layout = std::max(0, std::min(reading_layout_count - 1, result.reading_layout));
+        result.auto_scroll_speed = std::max(auto_scroll_speed_min, std::min(auto_scroll_speed_max, result.auto_scroll_speed));
+        result.highlight_default_color = std::max(0, std::min(highlight_color_count - 1, result.highlight_default_color));
         return result;
     }
 
@@ -770,7 +790,11 @@ namespace reader
                << bounded(settings.library_grid_size) << ' '
                << (settings.library_show_titles ? 1 : 0) << ' '
                << std::max(0, std::min(ui_theme_count - 1, settings.ui_theme)) << ' '
-               << std::max(0, std::min(status_bar_position_count - 1, settings.status_bar_position)) << '\n';
+               << std::max(0, std::min(status_bar_position_count - 1, settings.status_bar_position)) << ' '
+               << std::max(0, std::min(reading_layout_count - 1, settings.reading_layout)) << ' '
+               << std::max(auto_scroll_speed_min, std::min(auto_scroll_speed_max, settings.auto_scroll_speed)) << ' '
+               << (settings.auto_scroll_auto_advance ? 1 : 0) << ' '
+               << std::max(0, std::min(highlight_color_count - 1, settings.highlight_default_color)) << '\n';
         return detail::atomic_write(path, output.str());
     }
 
@@ -1426,6 +1450,313 @@ namespace reader
         for (auto &mark : progress.other_bookmarks)
             changed = remap(mark.chapter, mark.offset) || changed;
         return changed;
+    }
+
+    std::uint64_t AnnotationStore::add(Annotation entry)
+    {
+        if (items.size() >= max_annotations || entry.end <= entry.begin)
+            return 0;
+        entry.color = std::max(0, std::min(highlight_color_count - 1, entry.color));
+        if (entry.quote.size() > max_annotation_quote_bytes)
+            entry.quote = extract_excerpt(entry.quote, 0, entry.quote.size(), max_annotation_quote_bytes);
+        if (entry.note.size() > max_annotation_note_bytes)
+            entry.note = extract_excerpt(entry.note, 0, entry.note.size(), max_annotation_note_bytes);
+        if (!entry.id)
+            entry.id = next_id++;
+        else if (entry.id >= next_id)
+            next_id = entry.id + 1;
+        const std::uint64_t assigned = entry.id;
+        items.push_back(std::move(entry));
+        return assigned;
+    }
+
+    Annotation *AnnotationStore::find(std::uint64_t id)
+    {
+        for (auto &item : items)
+            if (item.id == id)
+                return &item;
+        return nullptr;
+    }
+
+    const Annotation *AnnotationStore::find(std::uint64_t id) const
+    {
+        for (const auto &item : items)
+            if (item.id == id)
+                return &item;
+        return nullptr;
+    }
+
+    bool AnnotationStore::remove(std::uint64_t id)
+    {
+        const auto before = items.size();
+        items.erase(std::remove_if(items.begin(), items.end(), [&](const Annotation &a)
+                                   { return a.id == id; }),
+                    items.end());
+        return items.size() != before;
+    }
+
+    std::string annotations_path(const std::string &directory, const std::string &filename)
+    {
+        std::string p = progress_path(directory, filename);
+        if (p.size() >= 4 && p.compare(p.size() - 4, 4, ".pos") == 0)
+            p.replace(p.size() - 4, 4, ".ann");
+        else
+            p += ".ann";
+        return p;
+    }
+
+    AnnotationStore load_annotations(const std::string &path)
+    {
+        std::ifstream input(path);
+        std::string magic;
+        std::uint64_t next_id = 1;
+        std::size_t count = 0;
+        if (!(input >> magic >> next_id >> count) || magic != "NRA1" || count > max_annotations)
+            return {};
+        AnnotationStore store;
+        store.next_id = std::max<std::uint64_t>(1, next_id);
+        store.items.reserve(count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            Annotation a;
+            std::uint64_t chapter = 0, begin = 0, end = 0;
+            if (!(input >> a.id >> chapter >> begin >> end >> a.color >> a.created_at >>
+                  std::quoted(a.chapter_id) >> std::quoted(a.quote) >> std::quoted(a.note)))
+                return {};
+            if (a.id == 0 || chapter >= 20000 || begin > max_book_bytes * 4 || end > max_book_bytes * 4 ||
+                end <= begin || a.chapter_id.size() > 1024 ||
+                a.quote.size() > max_annotation_quote_bytes + 8 ||
+                a.note.size() > max_annotation_note_bytes + 8 ||
+                a.created_at > UINT64_C(32503680000))
+                return {};
+            a.chapter = static_cast<std::size_t>(chapter);
+            a.begin = static_cast<std::size_t>(begin);
+            a.end = static_cast<std::size_t>(end);
+            a.color = std::max(0, std::min(highlight_color_count - 1, a.color));
+            if (a.id >= store.next_id)
+                store.next_id = a.id + 1;
+            store.items.push_back(std::move(a));
+        }
+        return store;
+    }
+
+    bool save_annotations(const std::string &path, const AnnotationStore &store)
+    {
+        std::ostringstream output;
+        const std::size_t count = std::min(store.items.size(), max_annotations);
+        output << "NRA1\n"
+               << std::max<std::uint64_t>(1, store.next_id) << ' ' << count << '\n';
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto &a = store.items[i];
+            std::string clean_quote = a.quote;
+            std::string clean_note = a.note;
+            for (char &c : clean_quote)
+                if (c == '\r' || c == '\n')
+                    c = ' ';
+            for (char &c : clean_note)
+                if (c == '\r' || c == '\n')
+                    c = ' ';
+            output << a.id << ' ' << a.chapter << ' ' << a.begin << ' ' << a.end << ' '
+                   << std::max(0, std::min(highlight_color_count - 1, a.color)) << ' '
+                   << a.created_at << ' '
+                   << std::quoted(a.chapter_id) << ' '
+                   << std::quoted(clean_quote) << ' '
+                   << std::quoted(clean_note) << '\n';
+        }
+        return detail::atomic_write(path, output.str());
+    }
+
+    void restore_annotations(const Publication &publication, AnnotationStore &store)
+    {
+        if (publication.chapters.empty())
+            return;
+        for (auto &a : store.items)
+        {
+            if (publication.online && !a.chapter_id.empty())
+            {
+                for (std::size_t i = 0; i < publication.chapters.size(); ++i)
+                {
+                    if (publication.chapters[i].path == a.chapter_id)
+                    {
+                        a.chapter = i;
+                        break;
+                    }
+                }
+            }
+            if (a.chapter >= publication.chapters.size())
+                a.chapter = publication.chapters.size() - 1;
+        }
+    }
+
+    std::string extract_excerpt(const std::string &text, std::size_t begin, std::size_t end, std::size_t max_bytes)
+    {
+        if (begin >= text.size() || end <= begin)
+            return {};
+        end = std::min(end, text.size());
+        std::string raw;
+        raw.reserve(std::min(end - begin, max_bytes));
+        bool prev_space = true;
+        for (std::size_t i = begin; i < end;)
+        {
+            const unsigned char ch = static_cast<unsigned char>(text[i]);
+            if (ch == '\n' || ch == '\r' || ch == '\t' || ch == ' ')
+            {
+                if (!prev_space && raw.size() + 1 <= max_bytes)
+                    raw += ' ';
+                prev_space = true;
+                ++i;
+                continue;
+            }
+            const std::size_t next = next_cluster(text, i);
+            const std::size_t len = next - i;
+            if (raw.size() + len > max_bytes)
+            {
+                if (raw.size() >= 3 && max_bytes >= 3)
+                {
+                    while (!raw.empty() && raw.size() + 3 > max_bytes)
+                    {
+                        raw.pop_back();
+                        while (!raw.empty() && (static_cast<unsigned char>(raw.back()) & 0xc0) == 0x80)
+                            raw.pop_back();
+                    }
+                    while (!raw.empty() && raw.back() == ' ')
+                        raw.pop_back();
+                    raw += "...";
+                }
+                break;
+            }
+            raw.append(text, i, len);
+            prev_space = false;
+            i = next;
+        }
+        while (!raw.empty() && raw.back() == ' ')
+            raw.pop_back();
+        return raw;
+    }
+
+    namespace
+    {
+        bool is_sentence_terminator(unsigned cp)
+        {
+            return cp == '.' || cp == '!' || cp == '?' || cp == 0x3002 || cp == 0xff01 || cp == 0xff1f;
+        }
+
+        std::size_t utf8_floor(const std::string &text, std::size_t pos)
+        {
+            if (pos >= text.size())
+                return text.size();
+            while (pos > 0 && (static_cast<unsigned char>(text[pos]) & 0xc0) == 0x80)
+                --pos;
+            return pos;
+        }
+
+        std::size_t prev_char(const std::string &text, std::size_t pos)
+        {
+            if (pos == 0)
+                return 0;
+            --pos;
+            while (pos > 0 && (static_cast<unsigned char>(text[pos]) & 0xc0) == 0x80)
+                --pos;
+            return pos;
+        }
+    } // namespace
+
+    std::pair<std::size_t, std::size_t> sentence_bounds_at(const std::string &text, std::size_t offset)
+    {
+        if (text.empty())
+            return {0, 0};
+        std::size_t pos = utf8_floor(text, std::min(offset, text.size() - 1));
+        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\n'))
+            ++pos;
+        if (pos >= text.size())
+        {
+            pos = utf8_floor(text, std::min(offset, text.size() - 1));
+            while (pos > 0 && (text[pos] == ' ' || text[pos] == '\n'))
+                pos = prev_char(text, pos);
+        }
+        // Scan backward for paragraph break or sentence terminator.
+        std::size_t begin = pos;
+        while (begin > 0)
+        {
+            const std::size_t p = prev_char(text, begin);
+            const unsigned cp = codepoint(text, p);
+            if (cp == '\n')
+                break;
+            if (is_sentence_terminator(cp) && begin < pos)
+                break;
+            begin = p;
+        }
+        while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\n'))
+            ++begin;
+        // Scan forward for sentence terminator or newline (capped at 360 bytes).
+        std::size_t end = std::max(begin, pos);
+        const std::size_t limit = std::min(text.size(), begin + 360);
+        while (end < limit)
+        {
+            const unsigned cp = codepoint(text, end);
+            if (cp == '\n')
+                break;
+            const std::size_t next = next_cluster(text, end);
+            end = next;
+            if (is_sentence_terminator(cp))
+                break;
+        }
+        while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\n'))
+            --end;
+        if (end <= begin && begin < text.size())
+            end = next_cluster(text, begin);
+        return {begin, end};
+    }
+
+    std::size_t step_word_boundary(const std::string &text, std::size_t offset, bool forward)
+    {
+        if (text.empty())
+            return 0;
+        offset = utf8_floor(text, std::min(offset, text.size()));
+        if (forward)
+        {
+            if (offset >= text.size())
+                return text.size();
+            const unsigned first = codepoint(text, offset);
+            if (east_asian(first))
+                return next_cluster(text, offset);
+            std::size_t p = offset;
+            while (p < text.size() && (text[p] == ' ' || text[p] == '\n'))
+                ++p;
+            while (p < text.size() && text[p] != ' ' && text[p] != '\n')
+            {
+                const unsigned cp = codepoint(text, p);
+                if (east_asian(cp))
+                {
+                    if (p == offset)
+                        return next_cluster(text, p);
+                    break;
+                }
+                p = next_cluster(text, p);
+            }
+            return p;
+        }
+        else
+        {
+            if (offset == 0)
+                return 0;
+            std::size_t p = prev_char(text, offset);
+            while (p > 0 && (text[p] == ' ' || text[p] == '\n'))
+                p = prev_char(text, p);
+            const unsigned last = codepoint(text, p);
+            if (east_asian(last))
+                return p;
+            while (p > 0)
+            {
+                const std::size_t prev = prev_char(text, p);
+                const unsigned cp = codepoint(text, prev);
+                if (cp == ' ' || cp == '\n' || east_asian(cp))
+                    break;
+                p = prev;
+            }
+            return p;
+        }
     }
 
 } // namespace reader

@@ -32,9 +32,11 @@ controls in the reader. Home and About have no Options menu.
 | Import browser | Cross opens a folder or toggles a book; Square imports the selection; Start → Import folder (recursive) imports a subfolder tree; Triangle refreshes; Circle goes to parent, storage list (`ux0:`, `uma0:`, `imc0:`, `grw0:`), then Library |
 | Wi-Fi upload | Displays the local `http://<vita-ip>:8080` upload address and live transfer progress; Circle stops the server and returns to Library |
 | Local book details | Cross opens the selected action. Square manages Shelves / Tags. Locate file appears when an imported TXT or EPUB is missing. Circle returns to Library |
-| Bookmarks | Cross opens the saved passage; Start → Remove asks for confirmation; Circle returns to the caller |
-| Reader | Left/Right turns pages; Up/Down steps by line; Cross opens Chapters; Square toggles a bookmark at the current position; Triangle opens the Quick-HUD; Select jumps to the newest bookmark; Start opens Reading controls; Circle saves and returns to Library or online chapters |
-| Reader Quick-HUD | Up/Down selects Scrubber, Night dimmer, Blue-light filter, or Quick actions (TTS, Reading bar, Settings); Left/Right scrubs pages or adjusts sliders; L/R jumps chapters (or 10% in TXT); Cross confirms or activates; Select undoes a scrub jump; Circle or Triangle closes |
+| Bookmarks | Triangle/Square or tap switches between **Bookmarks** and **Highlights & Notes**; Cross opens the saved passage or highlight; Start → Remove asks for confirmation; Circle returns to the caller |
+| Reader | Left/Right turns pages (or spreads in Two-Column Book mode); Up/Down steps by line (or adjusts Auto-scroll speed when Auto-scroll is active); Cross opens Chapters; Square toggles a bookmark at the current position; Triangle opens the Quick-HUD; Select jumps to the newest bookmark; Start opens Reading controls (including Highlights & Notes, Auto-scroll, and Reading layout); Circle saves and returns to Library or online chapters |
+| Reader Quick-HUD | Up/Down selects Scrubber, Night dimmer, Blue-light filter, or Quick actions (TTS, Reading bar, Auto-scroll, Highlight, Settings); Left/Right scrubs pages or adjusts sliders; L/R jumps chapters (or 10% in TXT); Cross confirms or activates; Select undoes a scrub jump; Circle or Triangle closes |
+| Passage Selection | Entered via long-press (`Hold`) on text, Quick-HUD → Highlight, or Start → Highlights & Notes → Highlight passage. Left/Right steps by word/CJK cluster; Up/Down steps by line; L/R switches active handle (Start/End); Square cycles highlight color (Yellow, Green, Blue, Pink); Triangle saves and opens the Vita keyboard to add a note; Cross saves immediately; Circle cancels |
+| Portrait Mode (90° CCW / CW) | D-pad, analog sticks, front touch taps/drags, and rear touchpad zones automatically remap to match your vertical handheld orientation while keeping L/R chapter navigation consistent |
 | Reader shoulders | L/R changes chapters in EPUB, online, and multi-chapter TXT books; for single-chapter TXT, turns pages |
 | Chapters | Up/Down selects across pages; Left/Right browses five entries; Cross opens; Square switches between Chapters and EPUB Sections when available; Triangle jumps by chapter number; Circle returns |
 | Illustrations | Up/Down selects; Left/Right browses four entries; Cross views; Circle returns to Chapters |
@@ -75,10 +77,10 @@ shoulders together have no shortcut.
 | Sidebar, footer, buttons, lists | Tap an enabled target to activate its labeled action |
 | Library | Tap a cover or list row for details. Drag vertically to scroll |
 | Paged lists and Bookmarks | Tap an entry; swipe to browse pages |
-| Reader body | Tap left/right zones to turn pages; tap center to show/hide reading bars; tap progress strip to open Quick-HUD |
-| Reader Quick-HUD | Drag or tap the Progress or Night dimmer sliders; tap left/right on Blue-light filter; tap TTS, Reading bar, or Settings pills; tap outside to close |
+| Reader body | Tap left/right zones to turn pages; tap an existing highlight to inspect/edit its note, color, or delete; tap center to show/hide reading bars (or pause/resume Auto-scroll when active); tap progress strip to open Quick-HUD |
+| Reader Quick-HUD | Drag or tap the Progress or Night dimmer sliders; tap left/right on Blue-light filter; tap TTS, Reading bar, Auto-scroll, Highlight, or Settings pills; tap outside to close |
 | Reader body | Drag horizontally to preview a page turn, then release to complete or settle back; drag vertically to scroll and settle onto a line |
-| Reader body | Hold and release to save a bookmark |
+| Reader body | Hold and release on text to start Passage Selection for highlighting and notes |
 | Reader illustration | Tap to inspect; drag/pinch to pan/zoom; tap to return |
 | Image viewer | Drag to pan; pinch to zoom; tap the image to toggle fit/2× |
 | Settings | Tap category tabs (Reading, Display, Library, System), toggle switches, selectors/sliders, or swipe horizontally on a row (changes auto-apply); tap footer Back, Category, or Reset |

@@ -84,6 +84,7 @@ namespace novelreader
         speech_.stop();
         online_.cancel();
         library_assets_.stop();
+        stop_motion_sampling();
         if (ime_active_)
         {
             sceImeDialogAbort();
@@ -224,6 +225,8 @@ namespace novelreader
         const auto now = sceKernelGetProcessTimeWide();
         tick_power(now);
         tick_reading_stats(now);
+        tick_auto_scroll(now);
+        tick_orientation(now);
         if (!status_polled_ || now >= status_next_poll_)
             refresh_status(now);
         if (library_scroll_started_)
@@ -283,7 +286,7 @@ namespace novelreader
             redraw_ = true;
         // System dialogs require regular common-dialog updates even without input.
         return redraw_ || ime_active_ || reader_busy_ || page_turn_until_ || scroll_until_ || bars_until_ ||
-               focus_anim_until_ || toast_fading;
+               focus_anim_until_ || toast_fading || (auto_scroll_active_ && !auto_scroll_paused_);
     }
     void App::step_frame()
     {
@@ -296,6 +299,61 @@ namespace novelreader
     }
     void App::draw_frame(vita2d_texture *target)
     {
+        if (!target && screen_ == Screen::Reader && is_portrait())
+        {
+            if (!portrait_top_)
+            {
+                portrait_top_.reset(vita2d_create_empty_texture_rendertarget(960, 544, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8));
+                if (portrait_top_)
+                    vita2d_texture_set_filters(portrait_top_.get(), SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            }
+            if (!portrait_bottom_)
+            {
+                portrait_bottom_.reset(vita2d_create_empty_texture_rendertarget(960, 544, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8));
+                if (portrait_bottom_)
+                    vita2d_texture_set_filters(portrait_bottom_.get(), SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            }
+            if (portrait_top_ && portrait_bottom_)
+            {
+                draw_y_offset_ = 0;
+                draw_frame(portrait_top_.get());
+                draw_y_offset_ = -480;
+                draw_frame(portrait_bottom_.get());
+                draw_y_offset_ = 0;
+                vita2d_set_clear_color(palette().background);
+                vita2d_start_drawing();
+                vita2d_clear_screen();
+                draw_portrait_present(portrait_top_.get(), portrait_bottom_.get());
+                draw_night_overlay();
+                vita2d_end_drawing();
+                if (ime_active_)
+                    vita2d_common_dialog_update();
+                return;
+            }
+        }
+        if (!target && screen_ == Screen::Reader && is_two_column() && turn_page_in_dirty_ &&
+            settings_.page_effect != static_cast<int>(reader::PageEffect::None) && page_turn_remaining() > 0)
+        {
+            turn_page_in_dirty_ = false;
+            if (!turn_page_in_)
+            {
+                turn_page_in_.reset(vita2d_create_empty_texture_rendertarget(960, 544, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8));
+                if (turn_page_in_)
+                    vita2d_texture_set_filters(turn_page_in_.get(), SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            }
+            if (turn_page_in_)
+            {
+                const auto saved_until = page_turn_until_;
+                const auto saved_drag = drag_axis_;
+                page_turn_until_ = 0;
+                drag_axis_ = 0;
+                draw_frame(turn_page_in_.get());
+                vita2d_wait_rendering_done();
+                fonts_.finish_frame();
+                page_turn_until_ = saved_until;
+                drag_axis_ = saved_drag;
+            }
+        }
         const reader::perf::Scope frame(reader::perf::Event::FrameWork);
         tick_speech();
         const reader::perf::Duration timing(pending_reader_load_.frame_time(reader::perf::FrameStage::Draw, !target && screen_ == Screen::Reader));
@@ -349,11 +407,15 @@ namespace novelreader
             draw_status_strip();
             draw_toolbar();
         }
-        // Curl the captured sheet after composing the incoming page and its
-        // reading bars. Modal feedback remains above the turning sheet.
-        if (screen_ == Screen::Reader && settings_.page_effect == static_cast<int>(reader::PageEffect::PageCurl) &&
-            turn_page_ && menu_.empty() && !quick_hud_open_ && !feedback_active() && page_turn_remaining() > 0)
-            draw_page_curl(page_turn_remaining());
+        // Page-turn overlays: exclusive 3D open-book spine flip in Two-Column mode,
+        // classic single-sheet Page Curl in landscape Single-Page mode.
+        if (screen_ == Screen::Reader && turn_page_ && menu_.empty() && !quick_hud_open_ && !feedback_active() && page_turn_remaining() > 0)
+        {
+            if (is_two_column() && settings_.page_effect != static_cast<int>(reader::PageEffect::None))
+                draw_book_page_turn(page_turn_remaining());
+            else if (!is_portrait() && settings_.page_effect == static_cast<int>(reader::PageEffect::PageCurl))
+                draw_page_curl(page_turn_remaining());
+        }
         if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_)
             draw_quick_hud();
         draw_feedback();
@@ -396,11 +458,12 @@ namespace novelreader
     }
     bool App::reader_surface_active() const
     {
-        return screen_ == Screen::Reader && !inspecting_ && !quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_ && !ime_active_;
+        return screen_ == Screen::Reader && !inspecting_ && !quick_hud_open_ && !selecting_passage_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_ && !ime_active_;
     }
     bool App::keep_awake_active() const
     {
         return speech_.status().state == reader::speech::State::Speaking ||
+               (auto_scroll_active_ && !auto_scroll_paused_) ||
                reader_busy_ ||
                wifi_server_.running() ||
                (online_busy_ && (retry_request_.action == reader::online::Action::Download ||
@@ -446,6 +509,11 @@ namespace novelreader
                 if (!lines_.empty() && status.playback_offset != reader::speech::unknown_playback_offset)
                     top_ = reader::block_at_offset(lines_, status.playback_offset);
             }
+            if (auto_scroll_active_ && !auto_scroll_paused_)
+            {
+                auto_scroll_paused_ = true;
+                auto_scroll_offset_px_ = 0.0f;
+            }
             flush_quick_hud_settings();
             flush_stats();
             save();
@@ -474,7 +542,9 @@ namespace novelreader
     }
     bool App::physical_input(unsigned raw_pressed)
     {
-        const unsigned logical = circle_confirm() ? reader::controls::swap_buttons(raw_pressed, SCE_CTRL_CROSS, SCE_CTRL_CIRCLE) : raw_pressed;
+        unsigned logical = circle_confirm() ? reader::controls::swap_buttons(raw_pressed, SCE_CTRL_CROSS, SCE_CTRL_CIRCLE) : raw_pressed;
+        if (portrait_orientation() != 0 && !ime_active_)
+            logical = reader::controls::remap_directions(logical, SCE_CTRL_UP, SCE_CTRL_DOWN, SCE_CTRL_LEFT, SCE_CTRL_RIGHT, portrait_orientation());
         return input(logical, true);
     }
     bool App::input(unsigned pressed, bool physical)
@@ -556,6 +626,8 @@ namespace novelreader
         }
         if (screen_ == Screen::Reader && quick_hud_open_)
             return input_quick_hud(pressed);
+        if (screen_ == Screen::Reader && selecting_passage_)
+            return input_passage_selection(pressed);
         if (physical && focus_input(pressed))
             return focus_result_;
         if (screen_ == Screen::Reader && inspecting_ && pressed)
@@ -613,9 +685,38 @@ namespace novelreader
         }
         if (screen_ == Screen::Bookmarks)
         {
-            const auto &marks = bookmarks();
+            if (pressed & (SCE_CTRL_TRIANGLE | SCE_CTRL_SQUARE))
+            {
+                bookmarks_tab_ = 1 - bookmarks_tab_;
+                focus_memory_.erase(focus_key());
+                ++folder_revision_;
+                return true;
+            }
             if (pressed & SCE_CTRL_LEFT)
                 sidebar_focus_ = true;
+            if (bookmarks_tab_ == 1)
+            {
+                const auto &hls = global_highlights();
+                if ((pressed & SCE_CTRL_UP) && highlight_selected_)
+                    --highlight_selected_;
+                if ((pressed & SCE_CTRL_DOWN) && highlight_selected_ + 1 < hls.size())
+                    ++highlight_selected_;
+                if (pressed & SCE_CTRL_CIRCLE)
+                {
+                    screen_ = bookmarks_return_;
+                    nav_active_ = nav_selected_ = bookmarks_nav_return_;
+                    sidebar_focus_ = false;
+                    return true;
+                }
+                if ((pressed & SCE_CTRL_CROSS) && highlight_selected_ < hls.size())
+                {
+                    const auto &row = hls[highlight_selected_];
+                    reader::BookmarkPosition pos{row.annotation.chapter, row.annotation.begin, row.annotation.chapter_id};
+                    resume_book(row.entry, true, pos);
+                }
+                return true;
+            }
+            const auto &marks = bookmarks();
             if ((pressed & SCE_CTRL_UP) && bookmark_selected_)
                 --bookmark_selected_;
             if ((pressed & SCE_CTRL_DOWN) && bookmark_selected_ + 1 < marks.size())
@@ -716,7 +817,7 @@ namespace novelreader
     std::uint64_t App::input_context() const
     {
         // Content identity plus exclusive input layer; no strings or allocation.
-        return folder_revision_ * 2048 + (reader_busy_ ? 1024 : 0) + static_cast<unsigned>(screen_) * 64 + (importing_ ? 32 : 0) +
+        return folder_revision_ * 8192 + (selecting_passage_ ? 4096 : 0) + (reader_busy_ ? 1024 : 0) + static_cast<unsigned>(screen_) * 64 + (importing_ ? 32 : 0) +
                (quick_hud_open_ ? 16 : 0) + (!menu_.empty() ? 1 : 0) + (online_busy_ ? 2 : 0) +
                (feedback_active() ? 4 : 0) + (ime_active_ ? 8 : 0);
     }
@@ -745,8 +846,11 @@ namespace novelreader
     {
         return screen_ == Screen::Library && !importing_ && !ime_active_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_;
     }
-    bool App::gesture(const reader::controls::Gesture &gesture)
+    bool App::gesture(const reader::controls::Gesture &raw_gesture)
     {
+        const auto gesture = (portrait_orientation() != 0 && !ime_active_)
+                                 ? reader::controls::map_gesture_to_portrait(raw_gesture, portrait_orientation())
+                                 : raw_gesture;
         const reader::perf::InputTimer timing(input_started_, gesture.kind != reader::controls::GestureKind::None);
         tick_browser();
         tick_reader_load();
@@ -774,6 +878,8 @@ namespace novelreader
         }
         if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_)
             return gesture_quick_hud(gesture);
+        if (screen_ == Screen::Reader && selecting_passage_ && menu_.empty() && !feedback_active() && !online_busy_)
+            return gesture_passage_selection(gesture);
         if (gesture.kind == GestureKind::Drag || gesture.kind == GestureKind::Release)
         {
             if (can_drag_library())
@@ -842,30 +948,35 @@ namespace novelreader
                     {
                         const int row = control.index;
                         const int slot = reader::ui::settings_slot_in_tab(row);
-                        if (row == 1 || row == 2 || row == 9)
+                        if (row == 1 || row == 2 || row == 9 || row == 21)
                         {
                             const auto track = reader::ui::settings_slider(slot, setting_first_);
                             if (track.contains(x, y))
                             {
                                 const int steps = row == 1 ? 4 : row == 9 ? reader::night_dimmer_max
-                                                                          : 2;
+                                                               : row == 21 ? (reader::auto_scroll_speed_max - reader::auto_scroll_speed_min)
+                                                                           : 2;
                                 const int step = std::max(0, std::min(steps, static_cast<int>(std::lround(static_cast<float>(steps) * (x - track.x) / track.width))));
                                 if (row == 1)
                                     set_font_step(step);
                                 else if (row == 2)
                                     settings_.spacing = step;
+                                else if (row == 21)
+                                    settings_.auto_scroll_speed = reader::auto_scroll_speed_min + step;
                                 else
                                     settings_.night_dimmer = step;
                                 commit_settings_live(row == 1 || row == 2);
                             }
                         }
-                        else if (row == 14 || row == 17)
+                        else if (row == 14 || row == 17 || row == 22)
                         {
                             const auto sw = reader::ui::settings_toggle(slot, setting_first_);
                             if (x >= sw.x - 16)
                             {
                                 if (row == 14)
                                     settings_.auto_scan_books = !settings_.auto_scan_books;
+                                else if (row == 22)
+                                    settings_.auto_scroll_auto_advance = !settings_.auto_scroll_auto_advance;
                                 else
                                     settings_.library_show_titles = !settings_.library_show_titles;
                                 commit_settings_live(false);
@@ -877,6 +988,20 @@ namespace novelreader
                     }
                     return activate(control);
                 }
+            if (screen_ == Screen::Bookmarks && menu_.empty() && !feedback_active() && !online_busy_)
+            {
+                for (int t = 0; t < 2; ++t)
+                {
+                    const auto tab_box = reader::ui::bookmarks_tab_rect(t);
+                    if (tab_box.contains(x, y) && tab_box.contains(start_x, start_y))
+                    {
+                        bookmarks_tab_ = t;
+                        focus_memory_.erase(focus_key());
+                        ++folder_revision_;
+                        return true;
+                    }
+                }
+            }
             if (screen_ == Screen::Settings && menu_.empty() && !feedback_active() && !online_busy_)
             {
                 for (int t = 0; t < reader::ui::settings_tab_count; ++t)
@@ -928,7 +1053,7 @@ namespace novelreader
             return true;
         if (online_busy_)
             return true;
-        if (gesture.kind == GestureKind::Tap && y >= reader::visual::hint_bar_top && !(screen_ == Screen::Reader && immersive_))
+        if (gesture.kind == GestureKind::Tap && y >= canvas_height() - reader::visual::hint_bar_height && !(screen_ == Screen::Reader && immersive_))
             return true;
         if (gesture.kind == GestureKind::Transform)
         {
@@ -939,10 +1064,15 @@ namespace novelreader
         }
         if (gesture.kind == GestureKind::Hold)
         {
-            if (screen_ == Screen::Reader && x >= 48 && x < 912 && y >= reading_area().top &&
+            const int cw = canvas_width();
+            const int margin_x = is_portrait() ? 16 : 48;
+            if (screen_ == Screen::Reader && x >= margin_x && x < cw - margin_x && y >= reading_area().top &&
                 y < reading_area().top + reading_area().height &&
-                reader::ui::Rect{48, reading_area().top, 864, reading_area().height}.contains(start_x, start_y))
-                return perform({"Save bookmark", 0, Command::SaveBookmark});
+                reader::ui::Rect{margin_x, reading_area().top, cw - 2 * margin_x, reading_area().height}.contains(start_x, start_y))
+            {
+                enter_passage_selection(offset_at_point(x, y));
+                return true;
+            }
             return true;
         }
         if (gesture.kind == GestureKind::Swipe)
@@ -1022,45 +1152,58 @@ namespace novelreader
         if (screen_ == Screen::Reader)
         {
             const auto area = reading_area();
+            const int cw = canvas_width();
+            const int margin_x = is_portrait() ? 16 : 48;
             if (!immersive_ && y < area.top && start_y < area.top)
             {
                 show_more();
                 return true;
             }
-            if (!immersive_ && reader::ui::reader_progress_strip().contains(x, y) &&
-                reader::ui::reader_progress_strip().contains(start_x, start_y))
+            const auto strip = reader::ui::reader_progress_strip(is_portrait());
+            if (!immersive_ && strip.contains(x, y) && strip.contains(start_x, start_y))
             {
                 open_quick_hud(0);
                 return true;
             }
-            const reader::ui::Rect body{48, area.top, 864, area.height};
+            const reader::ui::Rect body{margin_x, area.top, cw - 2 * margin_x, area.height};
             if (!body.contains(x, y) || !body.contains(start_x, start_y))
                 return true;
+            // Tap an existing highlight to inspect its note, change color, or delete.
+            if (const auto hl_id = annotation_at_point(x, y))
+            {
+                show_highlight_popup(hl_id);
+                return true;
+            }
             int block_y = area.top;
+            const int img_cx = cw / 2;
             for (auto at = top_; at < visible_end(); ++at)
             {
                 const auto &block = lines_[at];
                 if (block.illustration != reader::no_illustration && y >= block_y && y < block_y + block.height &&
-                    (!block.image_width || std::abs(x - 480) <= block.image_width / 2))
+                    (!block.image_width || std::abs(x - img_cx) <= block.image_width / 2))
                 {
-                    if (start_y < block_y || start_y >= block_y + block.height || (block.image_width && std::abs(start_x - 480) > block.image_width / 2))
+                    if (start_y < block_y || start_y >= block_y + block.height || (block.image_width && std::abs(start_x - img_cx) > block.image_width / 2))
                         return true;
                     show_illustration(block.illustration, Screen::Reader);
                     return true;
                 }
                 block_y += block.height;
             }
-            const auto zone = [](int px)
-            { return px < 320 ? 0 : px < 640 ? 1
-                                             : 2; };
+            const int third = cw / 3;
+            const auto zone = [third](int px)
+            { return px < third ? 0 : px < 2 * third ? 1
+                                                     : 2; };
             if (zone(x) != zone(start_x))
                 return true;
-            if (x >= 320 && x < 640)
+            if (x >= third && x < 2 * third)
             {
-                toggle_immersive();
+                if (auto_scroll_active_)
+                    toggle_auto_scroll_pause();
+                else
+                    toggle_immersive();
                 return true;
             }
-            return input(x < 320 ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT);
+            return input(x < third ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT);
         }
         if (screen_ == Screen::Image)
         {
@@ -1338,10 +1481,13 @@ namespace novelreader
         const unsigned accent_tone = immersive_reader ? palette().accent : reader::visual::active_theme().accent;
         const unsigned pill_fill = (palette().panel & 0x00ffffffu) | 0xb8000000u;
 
+        const int cw = canvas_width(), ch = canvas_height();
         // Bottom-split mode in immersive Reader: Battery/Wi-Fi left, chapter % center, clock right.
         if (immersive_reader && pos == reader::StatusBarPosition::BottomSplit)
         {
-            const int bar_y = 510, bar_h = 26, center_y = bar_y + bar_h / 2, baseline = center_y + 6;
+            const int bar_y = ch - 34 + draw_y_offset_, bar_h = 26, center_y = bar_y + bar_h / 2, baseline = center_y + 6;
+            if (bar_y + bar_h < 0 || bar_y > 544)
+                return;
             const int pad_x = 10;
             // Left: Wi-Fi + Battery
             int left_w = 0;
@@ -1369,14 +1515,14 @@ namespace novelreader
             // Center: Chapter progress %
             if (show_chapter_pct)
             {
-                const int cx = 480 - ch_w / 2;
+                const int cx = cw / 2 - ch_w / 2;
                 reader::visual::rounded(cx - pad_x, bar_y, ch_w + pad_x * 2, bar_h, pill_fill, 13);
                 fonts_.draw(reader::FontRole::Heading, pixels, cx, baseline, accent_tone, ch_pct_text);
             }
             // Right: Clock
             if (!clock_text.empty())
             {
-                const int rx = 940 - clock_w;
+                const int rx = cw - 20 - clock_w;
                 reader::visual::rounded(rx - pad_x, bar_y, clock_w + pad_x * 2, bar_h, pill_fill, 13);
                 fonts_.draw(reader::FontRole::Interface, pixels, rx, baseline, text_tone, clock_text);
             }
@@ -1396,9 +1542,11 @@ namespace novelreader
                                               (immersive_reader && pos == reader::StatusBarPosition::BottomLeft));
         const bool align_bottom = immersive_reader && (pos == reader::StatusBarPosition::BottomLeft ||
                                                        pos == reader::StatusBarPosition::BottomRight);
-        const int y = align_bottom ? 510 : (immersive_reader ? 4 : strip.y);
+        const int y = (align_bottom ? (ch - 34) : (immersive_reader ? 4 : strip.y)) + draw_y_offset_;
         const int h = align_bottom ? 26 : strip.height;
-        const int right = align_left ? (20 + total_w) : (has_sidebar() ? 936 : strip.x + strip.width);
+        if (y + h < 0 || y > 544)
+            return;
+        const int right = align_left ? (20 + total_w) : (has_sidebar() ? 936 : (cw - 16));
         const int center_y = y + h / 2;
         const int baseline = center_y + 6;
         if (immersive_reader)
@@ -1438,26 +1586,29 @@ namespace novelreader
     }
     void App::draw_chrome() const
     {
-        if (has_sidebar())
+        if (has_sidebar() || draw_y_offset_ < 0)
             return;
         using namespace reader::visual;
         const auto &t = active_theme();
-        vita2d_draw_rectangle(0, 0, 960, 44, t.sidebar);
+        const int cw = canvas_width();
+        vita2d_draw_rectangle(0, 0, cw, 44, t.sidebar);
         if (screen_ == Screen::Reader)
         {
             const bool status_top_left = settings_.status_bar != static_cast<int>(reader::StatusBarMode::Off) &&
                                          settings_.status_bar_position == static_cast<int>(reader::StatusBarPosition::TopLeft);
-            if (!status_top_left)
+            if (!status_top_left && !is_portrait())
                 this->text(16, 30, t.muted, 0.88f, "NovelReader", 190, reader::FontRole::Heading);
-            const auto title = fit(publication_.title, 0.96f, 480, reader::FontRole::Interface);
+            const int max_tw = is_portrait() ? 280 : 480;
+            const auto title = fit(publication_.title, 0.96f, max_tw, reader::FontRole::Interface);
             const int width = fonts_.width(reader::FontRole::Interface, 25, title);
-            this->text(480 - width / 2, 30, t.text, 0.96f, title, 480, reader::FontRole::Interface);
+            const int tx = is_portrait() ? (status_top_left ? cw - 16 - width : 16) : (cw / 2 - width / 2);
+            this->text(tx, 30, t.text, 0.96f, title, max_tw, reader::FontRole::Interface);
         }
         else
         {
             this->text(16, 30, t.text, 0.92f, breadcrumb_text(), 696, reader::FontRole::Heading);
         }
-        divider(0, 43, 960, false, t.border);
+        divider(0, 43, cw, false, t.border);
     }
     void App::draw_home() const
     {
@@ -2033,6 +2184,91 @@ namespace novelreader
         case Command::SettingsNextTab:
             select_settings_tab((setting_tab_ + 1) % reader::ui::settings_tab_count);
             break;
+        case Command::ReadingLayoutMenu:
+            show_reading_layout_menu();
+            break;
+        case Command::SetReadingLayout:
+            set_reading_layout(static_cast<int>(action.index));
+            break;
+        case Command::AutoScrollMenu:
+            show_auto_scroll_menu();
+            break;
+        case Command::AutoScrollToggle:
+            if (auto_scroll_active_)
+                toggle_auto_scroll_pause();
+            else
+                start_auto_scroll();
+            break;
+        case Command::AutoScrollStop:
+            stop_auto_scroll(true);
+            notify("Auto-scroll stopped.");
+            break;
+        case Command::AutoScrollSlower:
+            adjust_auto_scroll_speed(-1);
+            show_auto_scroll_menu();
+            break;
+        case Command::AutoScrollFaster:
+            adjust_auto_scroll_speed(1);
+            show_auto_scroll_menu();
+            break;
+        case Command::AutoScrollAutoAdvance:
+            settings_.auto_scroll_auto_advance = !settings_.auto_scroll_auto_advance;
+            previous_settings_.auto_scroll_auto_advance = settings_.auto_scroll_auto_advance;
+            reader::save_settings(settings_path, settings_);
+            show_auto_scroll_menu();
+            break;
+        case Command::HighlightsMenu:
+            show_highlights_menu();
+            break;
+        case Command::StartHighlightSelection:
+            if (!lines_.empty())
+                enter_passage_selection(lines_[top_].offset);
+            break;
+        case Command::ViewBookHighlights:
+            show_book_highlights(action.index);
+            break;
+        case Command::HighlightEditNote:
+            if (const auto *ann = annotations_.find(active_annotation_id_))
+                open_keyboard(KeyboardPurpose::HighlightNote, u"Edit highlight note", ann->note);
+            break;
+        case Command::HighlightCycleColor:
+            if (auto *ann = annotations_.find(active_annotation_id_))
+            {
+                ann->color = (ann->color + 1) % reader::highlight_color_count;
+                save_book_annotations();
+                show_highlight_popup(active_annotation_id_);
+            }
+            break;
+        case Command::HighlightDelete:
+            if (annotations_.find(active_annotation_id_))
+            {
+                pending_delete_annotation_id_ = active_annotation_id_;
+                menu_title_ = "Delete this highlight?";
+                menu_ = {{"Yes, delete", 0, Command::ConfirmDeleteHighlight}, {"Keep highlight", 0}};
+                menu_selected_ = 1;
+                focus_memory_.erase(100);
+                ++folder_revision_;
+            }
+            break;
+        case Command::ConfirmDeleteHighlight:
+            if (pending_delete_annotation_id_)
+            {
+                const auto id = pending_delete_annotation_id_;
+                pending_delete_annotation_id_ = 0;
+                active_annotation_id_ = 0;
+                if (annotations_.remove(id) && save_book_annotations())
+                    notify("Highlight deleted.");
+            }
+            break;
+        case Command::JumpToHighlight:
+            if (const auto *ann = annotations_.find(action.index))
+            {
+                if (ann->chapter != chapter_ || lines_.empty())
+                    start_chapter_load(ann->chapter, ann->begin);
+                else if (move_to_position(ann->chapter, ann->begin))
+                    save();
+            }
+            break;
         case Command::Illustrations:
             if (screen_ == Screen::Contents && lines_.empty())
             {
@@ -2117,6 +2353,8 @@ namespace novelreader
                         thumbnail_generation_[reader::library_book_path(filename, books_directory)] = "";
                     const auto progress = reader::progress_path(progress_directory, filename);
                     const bool progress_removed = std::remove(progress.c_str()) == 0 || errno == ENOENT;
+                    std::remove(reader::annotations_path(progress_directory, filename).c_str());
+                    highlights_dirty_ = true;
                     if (!progress_removed)
                     {
                         message_ = "Removed from Library, but saved progress could not be deleted. Check storage.";
@@ -2404,7 +2642,7 @@ namespace novelreader
             reading_session_tick_ = 0;
             return;
         }
-        if (speech_.status().state == reader::speech::State::Speaking)
+        if (speech_.status().state == reader::speech::State::Speaking || (auto_scroll_active_ && !auto_scroll_paused_))
             reading_last_activity_ = now;
         if (!reading_session_tick_)
         {

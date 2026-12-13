@@ -283,6 +283,43 @@ int main()
         check(tbox.x >= 0 && tbox.x + tbox.width <= 960 && tbox.y >= 420 && tbox.y + tbox.height < hint_bar_top,
               "Toast rect escapes bottom floating safe area");
 
+        // v0.9.7: Two-column BookSpreadGeometry, 3D spread draw, highlight colors, and Portrait QuickHud bounds.
+        for (bool imm : {false, true})
+            for (int margin = 0; margin <= 2; ++margin)
+            {
+                const auto g = reader::ui::book_spread_geometry(imm, margin);
+                check(g.left_text.x + g.left_text.width < g.spine_x && g.right_text.x > g.spine_x,
+                      "Book spread columns overlap spine gutter");
+                check(g.left_text.width == g.right_text.width && g.left_text.width >= 360,
+                      "Book spread column widths are unequal or too narrow");
+            }
+        for (int pt = 0; pt < reader::page_theme_count; ++pt)
+        {
+            draws = 0;
+            draw_book_spread_bg(pt, 0.45f, false);
+            check(draws >= 1, "3D book spread background did not submit vertex draws");
+        }
+        for (int hc = 0; hc < reader::highlight_color_count; ++hc)
+        {
+            const auto fill = highlight_fill_color(static_cast<reader::HighlightColor>(hc), 0);
+            check((fill >> 24) > 0 && (fill >> 24) < 200, "Highlight fill alpha out of translucent range");
+        }
+        for (bool portrait : {false, true})
+        {
+            const int cw = portrait ? 544 : 960;
+            const int ch = portrait ? 960 : 544;
+            const auto qbox = reader::ui::QuickHud::box(portrait);
+            check(qbox.x >= 0 && qbox.x + qbox.width <= cw && qbox.y >= 0 && qbox.y + qbox.height <= ch - hint_bar_height,
+                  "QuickHud box exceeds canvas bounds");
+            for (int a = 0; a < reader::ui::QuickHud::action_count; ++a)
+            {
+                const auto pill = reader::ui::QuickHud::action_pill(a, portrait);
+                check(pill.x >= qbox.x && pill.x + pill.width <= qbox.x + qbox.width &&
+                          pill.y >= qbox.y && pill.y + pill.height <= qbox.y + qbox.height,
+                      "QuickHud action pill escapes QuickHud box");
+            }
+        }
+
         std::cout << "Button geometry passed\n";
     }
     catch (const std::exception &e)

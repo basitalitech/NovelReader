@@ -126,7 +126,7 @@ namespace reader
         int controller_icon_width(ControllerButton button);
         void controller_icon(ControllerButton button, int x, int center_y, unsigned tint = text);
         void controller_icon_scaled(ControllerButton button, int x, int center_y, float scale, unsigned tint = text);
-        void hint_bar();
+        void hint_bar(int width = 960, int height = 544, int y_offset = 0);
         void button(int x, int y, int width, int height, ButtonState state = ButtonState::Normal,
                     ButtonStyle style = ButtonStyle::Secondary);
         void button_focus(int x, int y, int width, int height);
@@ -137,5 +137,8 @@ namespace reader
         void wifi_icon(int x, int center_y, bool connected, unsigned tint = text);
         void progress(int x, int y, int width, float fraction, int height = 5);
         void spinner(int cx, int cy, int radius, float phase, unsigned tint = accent);
+        void draw_book_spread_bg(int page_theme, float book_progress, bool immersive);
+        unsigned highlight_fill_color(HighlightColor color, int page_theme);
+        unsigned highlight_accent_color(HighlightColor color);
     }
 }
