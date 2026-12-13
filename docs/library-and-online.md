@@ -97,6 +97,44 @@ with the packaged CA bundle; check Wi-Fi and the Vita's date/time when diagnosin
 connection failures. Limits include 4 MiB per response, 2 MiB per chapter text,
 20,000 chapter entries, and 400 chapter-list pages per novel.
 
+## Batch "Check for New Chapters" & Unread Badges
+
+- Open **Library → Options (`Start`) → Check for new chapters** (or press **Triangle** on the **Online novels** screen) to refresh every online novel in your Library sequentially in the background while keeping the Vita awake.
+- One failing or unavailable source does not stop the batch; completed updates are saved atomically and summarized at the end, and **Circle** cancels cleanly while keeping already-checked updates.
+- Online novel covers display an **accent `+N` badge** when new chapters have been discovered (cleared once you open the novel) and a **subtle unread chapter count pill** (`N`) while unread chapters remain beyond your current chapter. If a previously finished novel gains new chapters, its progress recalculates automatically.
+
+## External User `.lua` Sources
+
+Place custom Lua source adapters in `ux0:data/NovelReader/sources/<id>.lua` (lowercase ASCII `[a-z0-9_-]`, max 32 chars, max 128 KiB). Dropping a script with the same filename as a built-in source (for example `novgo.lua`) overrides the built-in adapter without rebuilding the VPK. Press **Square** (**Reload**) on **Online novels** to hot-reload scripts, and open **Options (`Start`) → Source errors** if any custom script fails validation.
+
+Each external `.lua` file must return a table `{ name, home, hosts, run }`:
+
+```lua
+return {
+  name = "My Novel Site",
+  home = "https://example.com",
+  hosts = { "https://api.example.com" }, -- optional extra HTTPS prefixes (up to 8)
+  run = function(op, url, query)
+    if op == "browse" then
+      local html = get(url ~= "" and url or home .. "/latest")
+      return { items = common.links(html, home, "^https://example%.com/novel/[^/]+$", false), next = common.next(html, home) }
+    elseif op == "chapters" then
+      local html = get(url)
+      return {
+        title = common.text(html, "h1"),
+        cover = common.cover(html, home),
+        items = common.links(html, home, "^https://example%.com/novel/[^/]+/ch%-%d+$", true)
+      }
+    end
+    local body = common.first(get(url), "div", "class", "chapter-content")
+    assert(body and #body.text > 0, "Chapter text unavailable.")
+    return { text = body.text }
+  end
+}
+```
+
+External scripts run in the same sandbox as built-in adapters (no `io`/`os`/`package`/`debug`/`load`, 24 MiB memory cap, 30M instruction cap, max 2 HTTPS requests per call, restricted strictly to declared `home` and `hosts`). If you later remove an external `.lua` file, previously downloaded chapters remain readable offline.
+
 ## Saved data and removal
 
 | Location | Contents |
@@ -104,6 +142,7 @@ connection failures. Limits include 4 MiB per response, 2 MiB per chapter text,
 | `ux0:data/NovelReader/library.txt` | Imported membership and online favorites |
 | `ux0:data/NovelReader/shelves.txt` | Custom shelves / tags and book assignments |
 | `ux0:data/NovelReader/ignored.txt` | Books removed from Library that should be skipped by `books/` auto-scan |
+| `ux0:data/NovelReader/sources/` | Optional external user `.lua` online source adapters |
 | `ux0:data/NovelReader/updates/` | Verified release `.vpk` packages downloaded from GitHub Releases |
 | `ux0:data/NovelReader/settings.txt` | Reader and library preferences |
 | `ux0:data/NovelReader/progress/` | Per-book reading position and bookmark |

@@ -311,14 +311,23 @@ namespace novelreader
         }
         if (screen_ == Screen::Settings && menu_.empty() && !feedback_active() && !online_busy_ && (pressed & SCE_CTRL_CROSS))
         {
-            if (setting_row_ == 14 || setting_row_ == 17 || setting_row_ == 22)
+            if (setting_row_ == 14 || setting_row_ == 17 || setting_row_ == 22 || setting_row_ == 24)
             {
                 if (setting_row_ == 14)
                     settings_.auto_scan_books = !settings_.auto_scan_books;
                 else if (setting_row_ == 22)
                     settings_.auto_scroll_auto_advance = !settings_.auto_scroll_auto_advance;
+                else if (setting_row_ == 24)
+                {
+                    settings_.ui_sounds = !settings_.ui_sounds;
+                    sound_.set_enabled(settings_.ui_sounds);
+                    if (settings_.ui_sounds)
+                        play_sound(reader::sound::Effect::Confirm);
+                }
                 else
                     settings_.library_show_titles = !settings_.library_show_titles;
+                if (setting_row_ != 24)
+                    play_sound(reader::sound::Effect::Confirm);
                 commit_settings_live(false);
             }
             return true;
@@ -332,6 +341,7 @@ namespace novelreader
             }
             if (feedback_active())
             {
+                play_sound(reader::sound::Effect::Back);
                 update_download_ready_ = false;
                 message_.clear();
                 feedback_page_ = 0;
@@ -339,6 +349,7 @@ namespace novelreader
             }
             if (screen_ == Screen::Settings)
             {
+                play_sound(reader::sound::Effect::Back);
                 finish_settings(false);
                 return true;
             }
@@ -393,18 +404,25 @@ namespace novelreader
             return true;
         if (pressed & SCE_CTRL_CROSS)
         {
+            play_sound(reader::sound::Effect::Confirm);
             focus_result_ = activate(*current);
             return true;
         }
         if (current->kind == WidgetKind::Setting)
         {
             if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))
+            {
+                if (current->index != 24)
+                    play_sound(reader::sound::Effect::Focus);
                 adjust_setting(current->index, pressed & SCE_CTRL_LEFT ? -1 : 1);
+            }
             else
             {
                 const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
                 const int slot = reader::ui::settings_slot_in_tab(current->index);
                 const int next_slot = std::max(0, std::min(static_cast<int>(items.size()) - 1, slot + (pressed & SCE_CTRL_UP ? -1 : 1)));
+                if (next_slot != slot)
+                    play_sound(reader::sound::Effect::Focus);
                 setting_row_ = items[static_cast<std::size_t>(next_slot)];
                 ensure_setting_visible();
                 focus_memory_[focus_key()] = 1000 + setting_row_;
@@ -462,6 +480,8 @@ namespace novelreader
                 }
             }
         }
+        if (next != id)
+            play_sound(reader::sound::Effect::Focus);
         set_focus(next);
         return true;
     }
@@ -538,9 +558,12 @@ namespace novelreader
         redraw_ = true;
         message_ = notice_ = value;
         notice_until_ = sceKernelGetProcessTimeWide() + 2800000;
+        play_sound(reader::sound::Effect::Notify);
     }
     void App::close_menu()
     {
+        if (!menu_.empty())
+            play_sound(reader::sound::Effect::Back);
         menu_.clear();
         menu_parents_.clear();
         add_book_menu_ = false;
@@ -554,6 +577,7 @@ namespace novelreader
             close_menu();
             return;
         }
+        play_sound(reader::sound::Effect::Back);
         auto parent = std::move(menu_parents_.back());
         menu_parents_.pop_back();
         menu_ = std::move(parent.actions);
@@ -687,8 +711,17 @@ namespace novelreader
                      {"Shelves / Tags", 0, Command::ShelvesMenu},
                      {"View and layout", 0, Command::LibraryLayoutMenu},
                      {"Add a new book", 0, Command::AddBook},
+                     {"Check for new chapters", 0, Command::CheckNewChapters, has_online_library_books()},
                      {"Scan books folder", 0, Command::ScanBooksFolder},
                      {"Save and exit app", 0, Command::Exit}};
+        }
+        else if (screen_ == Screen::Sources)
+        {
+            menu_ = {{"Reload sources", 0, Command::ReloadSources},
+                     {"Check library for new chapters", 0, Command::CheckNewChapters, has_online_library_books()}};
+            if (!source_issues_.empty())
+                menu_.push_back({"Source errors (" + std::to_string(source_issues_.size()) + ")", 0, Command::ViewSourceIssues});
+            menu_.push_back({"Back to library", SCE_CTRL_CIRCLE});
         }
         else if (screen_ == Screen::Reader)
         {
@@ -844,6 +877,12 @@ namespace novelreader
             return {{"Back", SCE_CTRL_CIRCLE, Command::CancelSettings}, {"Category", SCE_CTRL_TRIANGLE, Command::SettingsNextTab}, {"Reset", SCE_CTRL_SELECT, Command::ResetSettings}, options};
         if (screen_ == Screen::Contents && !publication_.contents.empty())
             return {{"Open", SCE_CTRL_CROSS}, {"Back", SCE_CTRL_CIRCLE}, {contents_sections_ ? "Chapters" : "Sections", SCE_CTRL_SQUARE, Command::ToggleSections}, options};
+        if (screen_ == Screen::Sources)
+            return {{"Open", SCE_CTRL_CROSS, Command::Button, online_size() > 0},
+                    {"Back", SCE_CTRL_CIRCLE},
+                    {"Reload", SCE_CTRL_SQUARE, Command::ReloadSources},
+                    {"Check new", SCE_CTRL_TRIANGLE, Command::CheckNewChapters, has_online_library_books()},
+                    options};
         if (paged_screen())
         {
             const auto count = page_count();

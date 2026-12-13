@@ -223,6 +223,8 @@ namespace novelreader
     }
     void App::focus_library_book(std::size_t index)
     {
+        if (selected_ != index)
+            play_sound(reader::sound::Effect::Focus);
         set_item(index, true);
         focus_memory_[focus_key()] = 1000 + selected_;
     }
@@ -422,6 +424,16 @@ namespace novelreader
             commit_settings_live(false);
             return;
         }
+        if (row == 24)
+        {
+            const bool next = delta > 0 ? true : delta < 0 ? false : settings_.ui_sounds;
+            settings_.ui_sounds = next;
+            sound_.set_enabled(settings_.ui_sounds);
+            if (settings_.ui_sounds)
+                play_sound(reader::sound::Effect::Confirm);
+            commit_settings_live(false);
+            return;
+        }
         int *value = row == 2 ? &settings_.spacing
                      : row == 3 ? &settings_.theme
                      : row == 4 ? &settings_.page_effect
@@ -452,6 +464,7 @@ namespace novelreader
     {
         settings_ = previous_settings_;
         immersive_ = settings_.immersive != 0;
+        sound_.set_enabled(settings_.ui_sounds);
         sync_custom_font();
         sync_ui_theme();
     }
@@ -462,11 +475,13 @@ namespace novelreader
         {
             settings_reflow_pending_ = false;
             immersive_ = settings_.immersive != 0;
+            sound_.set_enabled(settings_.ui_sounds);
             sync_custom_font();
             start_reflow(lines_[top_].offset, true, false);
             return;
         }
         settings_reflow_pending_ = false;
+        sound_.set_enabled(settings_.ui_sounds);
         sync_custom_font();
         sync_ui_theme();
         screen_ = settings_return_;
@@ -932,6 +947,34 @@ namespace novelreader
             vita2d_set_clip_rectangle(220, reader::ui::grid_top, 936, reader::ui::grid_bottom);
         else
             vita2d_disable_clipping();
+        draw_cover_unread_badge(item, x, y, width, height);
+    }
+    void App::draw_cover_unread_badge(const reader::LibraryItem &item, int x, int y, int width, int height) const
+    {
+        if (!item.online || width < 60 || height < 80)
+            return;
+        const bool has_new = item.new_chapters > 0;
+        const std::size_t count = has_new ? item.new_chapters : item.unread_chapters;
+        if (count == 0)
+            return;
+        using namespace reader::visual;
+        const auto &t = active_theme();
+        std::string label;
+        if (has_new)
+            label = count > 99 ? "+99+" : ("+" + std::to_string(count));
+        else
+            label = count > 99 ? "99+" : std::to_string(count);
+        const unsigned px = width < 85 ? 14 : 16;
+        const int bh = width < 85 ? 18 : 22;
+        const int tw = fonts_.width(reader::FontRole::Heading, px, label);
+        const int bw = std::max(bh, tw + (width < 85 ? 10 : 12));
+        const int bx = x + width - bw - 5;
+        const int by = y + 5;
+        const unsigned bg = has_new ? t.accent : 0xd812101cu;
+        const unsigned border = has_new ? 0xcc0a0812u : t.border_bright;
+        const unsigned fg = has_new ? color(255, 255, 255) : t.text;
+        pill(bx, by, bw, bh, bg, border);
+        fonts_.draw(reader::FontRole::Heading, px, bx + (bw - tw) / 2, by + bh - (width < 85 ? 4 : 5), fg, label);
     }
     const std::vector<App::GlobalHighlightRow> &App::global_highlights() const
     {
@@ -1531,6 +1574,9 @@ namespace novelreader
     void App::load_library_item(reader::LibraryItem &item)
     {
         item.progress = reader::load_progress(reader::progress_path(progress_directory, item.filename));
+        item.online = false;
+        item.new_chapters = 0;
+        item.unread_chapters = 0;
         if (item.error.empty() && (reader::is_epub_book(item.filename) || reader::is_online_book(item.filename)))
         {
             reader::Publication metadata;
@@ -1542,6 +1588,19 @@ namespace novelreader
                 item.author = metadata.author;
                 item.cover_path = metadata.cover_path;
                 item.chapters = metadata.chapters.size();
+                item.online = metadata.online;
+                item.new_chapters = metadata.new_chapters;
+                if (item.online && item.chapters > 0)
+                {
+                    if (item.progress.percent == 100 && item.progress.chapter + 1 < item.chapters)
+                        item.progress.percent = static_cast<int>(((item.progress.chapter + 1) * 100) / item.chapters);
+                    if (item.progress.percent == 100 && item.progress.chapter + 1 >= item.chapters)
+                        item.unread_chapters = 0;
+                    else if (!reader::reading_started(item.progress))
+                        item.unread_chapters = item.chapters;
+                    else
+                        item.unread_chapters = item.chapters > item.progress.chapter + 1 ? item.chapters - item.progress.chapter - 1 : 0;
+                }
             }
         }
     }
@@ -1720,10 +1779,22 @@ namespace novelreader
                 const int fw = fonts_.width(reader::FontRole::Heading, 16, fmt) + 12;
                 pill(box.x + 72, box.y + 36, fw, 20, t.accent_soft, t.border);
                 fonts_.draw(reader::FontRole::Heading, 16, box.x + 78, box.y + 52, t.accent, fmt);
+                int meta_x = box.x + 72 + fw + 8;
+                if (item.online && (item.new_chapters > 0 || item.unread_chapters > 0))
+                {
+                    const bool has_new = item.new_chapters > 0;
+                    const std::string btxt = has_new
+                                                 ? ("+" + std::to_string(item.new_chapters) + " new")
+                                                 : (std::to_string(item.unread_chapters) + " unread");
+                    const int bw = fonts_.width(reader::FontRole::Heading, 15, btxt) + 12;
+                    pill(meta_x, box.y + 36, bw, 20, has_new ? t.accent : t.surface_raised, has_new ? t.accent : t.border);
+                    fonts_.draw(reader::FontRole::Heading, 15, meta_x + 6, box.y + 51, has_new ? color(255, 255, 255) : t.muted, btxt);
+                    meta_x += bw + 8;
+                }
                 std::string line2 = item.author.empty() ? (item.guide ? "Built-in guide" : "Local book") : item.author;
                 if (item.chapters > 1 || reader::is_epub_book(item.filename) || reader::is_online_book(item.filename))
                     line2 += "  ·  " + std::to_string(item.chapters) + " ch";
-                text(box.x + 72 + fw + 8, box.y + 52, t.muted, 0.78f, line2, 456 - fw);
+                text(meta_x, box.y + 52, t.muted, 0.78f, line2, std::max(40, box.x + 536 - meta_x));
                 std::string line3;
                 unsigned line3_color = t.muted;
                 if (!item.error.empty())
@@ -1999,7 +2070,8 @@ namespace novelreader
     {
         using namespace reader::visual;
         const auto &t = active_theme();
-        text(box.x + 2, box.y - 10, t.muted, 0.74f, "Vita hardware preview", box.width);
+        text(box.x + 2, box.y - 10, t.muted, 0.74f,
+             std::string("Vita hardware · Sounds ") + (settings_.ui_sounds ? "On" : "Off"), box.width);
         card(box.x, box.y, box.width, box.height, CardStyle::Recessed, false, 12);
         const int px = box.x + 16, pw = box.width - 32;
         // 1. Mini status bar preview
@@ -2109,7 +2181,8 @@ namespace novelreader
                                 "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
                                 "Text alignment", "Paragraph indent", "Paragraph spacing", "Auto-scan books",
                                 "Library view", "Library grid size", "Cover titles", "App theme", "Status position",
-                                "Reading layout", "Auto-scroll speed", "Auto-scroll next ch.", "Highlight color"};
+                                "Reading layout", "Auto-scroll speed", "Auto-scroll next ch.", "Highlight color",
+                                "Sound effects"};
         const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                               "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                               "Change the page-turn animation.", "Adjust the space on either side of the page.",
@@ -2130,7 +2203,8 @@ namespace novelreader
                               "Choose Single page, 2-Column 3D book, locked Portrait CCW/CW, or Follow orientation.",
                               "Adjust hands-free auto-scroll speed (1 = slow, 10 = fast).",
                               "Automatically advance to the next chapter when auto-scroll reaches the end.",
-                              "Default highlighter color for new passage highlights."};
+                              "Default highlighter color for new passage highlights.",
+                              "Play subtle sound cues for navigation, page turns, and actions."};
         const int tf_idx = typeface_index();
         const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
                                                      : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
@@ -2151,7 +2225,8 @@ namespace novelreader
                                       layout_labels[std::max(0, std::min(reader::reading_layout_count - 1, settings_.reading_layout))],
                                       std::to_string(std::max(reader::auto_scroll_speed_min, std::min(reader::auto_scroll_speed_max, settings_.auto_scroll_speed))) + " / 10",
                                       auto_scan_labels[settings_.auto_scroll_auto_advance ? 1 : 0],
-                                      hl_color_labels[std::max(0, std::min(reader::highlight_color_count - 1, settings_.highlight_default_color))]};
+                                      hl_color_labels[std::max(0, std::min(reader::highlight_color_count - 1, settings_.highlight_default_color))],
+                                      auto_scan_labels[settings_.ui_sounds ? 1 : 0]};
 
         card(220, 106, 408, 324, CardStyle::Standard, false, 8);
         const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
@@ -2189,9 +2264,10 @@ namespace novelreader
                 vita2d_draw_fill_circle(knob, cy, 7, t.accent);
                 text(534, box.y + 50, t.text, 0.86f, values[i], 78, reader::FontRole::Heading);
             }
-            else if (i == 14 || i == 17 || i == 22)
+            else if (i == 14 || i == 17 || i == 22 || i == 24)
             {
                 const bool on = i == 14 ? settings_.auto_scan_books : i == 22 ? settings_.auto_scroll_auto_advance
+                                                                   : i == 24  ? settings_.ui_sounds
                                                                               : settings_.library_show_titles;
                 const auto sw = reader::ui::settings_toggle(slot, setting_first_);
                 toggle_switch(sw.x, sw.y, on, focused);

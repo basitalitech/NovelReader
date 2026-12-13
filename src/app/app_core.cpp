@@ -12,6 +12,7 @@ namespace novelreader
     const std::string shelves_path = root + "/shelves.txt";
     const std::string ignored_path = root + "/ignored.txt";
     const std::string updates_directory = root + "/updates";
+    const std::string user_sources_directory = root + "/sources";
 
     const Palette palettes[5] = {
         {rgb(23, 23, 25), rgb(41, 38, 46), rgb(239, 234, 225),
@@ -28,8 +29,9 @@ namespace novelreader
                                   reader::visual::text, reader::visual::muted, reader::visual::accent};
 
     App::App(vita2d_pgf *font, reader::speech::Player::AudioFactory audio,
-                 reader::online::Fetch transport, std::uint64_t launched_at)
-        : fonts_(font), speech_(std::move(audio)),
+                 reader::online::Fetch transport, std::uint64_t launched_at,
+                 reader::sound::Engine::SinkFactory sound_sink)
+        : fonts_(font), speech_(std::move(audio)), sound_(std::move(sound_sink)),
           online_("app0:", books_directory + "/Online", std::move(transport)),
           settings_(reader::load_settings(settings_path)),
           reader_loader_([this]
@@ -44,6 +46,8 @@ namespace novelreader
         sort_ = static_cast<reader::LibrarySort>(settings_.library_sort);
         filter_ = static_cast<reader::LibraryFilter>(settings_.library_filter);
         immersive_ = settings_.immersive != 0;
+        sound_.set_enabled(settings_.ui_sounds);
+        reader::online::load_user_sources("app0:", user_sources_directory, &source_issues_);
         sync_custom_font();
         sync_ui_theme();
         previous_settings_ = settings_;
@@ -82,6 +86,7 @@ namespace novelreader
         wifi_server_.stop();
         flush_stats();
         speech_.stop();
+        sound_.shutdown();
         online_.cancel();
         library_assets_.stop();
         stop_motion_sampling();
@@ -467,7 +472,23 @@ namespace novelreader
                reader_busy_ ||
                wifi_server_.running() ||
                (online_busy_ && (retry_request_.action == reader::online::Action::Download ||
-                                 retry_request_.action == reader::online::Action::DownloadUpdate));
+                                 retry_request_.action == reader::online::Action::DownloadUpdate ||
+                                 retry_request_.action == reader::online::Action::BatchCheckChapters));
+    }
+    void App::play_sound(reader::sound::Effect effect)
+    {
+        if (!settings_.ui_sounds)
+            return;
+        if (speech_.status().state == reader::speech::State::Speaking)
+            return;
+        if (effect == reader::sound::Effect::Focus)
+        {
+            const auto now = sceKernelGetProcessTimeWide();
+            if (last_focus_sound_ && now >= last_focus_sound_ && now - last_focus_sound_ < 45000)
+                return;
+            last_focus_sound_ = now;
+        }
+        sound_.play(effect);
     }
     void App::tick_power(std::uint64_t now)
     {
@@ -509,6 +530,7 @@ namespace novelreader
                 if (!lines_.empty() && status.playback_offset != reader::speech::unknown_playback_offset)
                     top_ = reader::block_at_offset(lines_, status.playback_offset);
             }
+            sound_.suspend();
             if (auto_scroll_active_ && !auto_scroll_paused_)
             {
                 auto_scroll_paused_ = true;
@@ -968,7 +990,7 @@ namespace novelreader
                                 commit_settings_live(row == 1 || row == 2);
                             }
                         }
-                        else if (row == 14 || row == 17 || row == 22)
+                        else if (row == 14 || row == 17 || row == 22 || row == 24)
                         {
                             const auto sw = reader::ui::settings_toggle(slot, setting_first_);
                             if (x >= sw.x - 16)
@@ -977,6 +999,13 @@ namespace novelreader
                                     settings_.auto_scan_books = !settings_.auto_scan_books;
                                 else if (row == 22)
                                     settings_.auto_scroll_auto_advance = !settings_.auto_scroll_auto_advance;
+                                else if (row == 24)
+                                {
+                                    settings_.ui_sounds = !settings_.ui_sounds;
+                                    sound_.set_enabled(settings_.ui_sounds);
+                                    if (settings_.ui_sounds)
+                                        play_sound(reader::sound::Effect::Confirm);
+                                }
                                 else
                                     settings_.library_show_titles = !settings_.library_show_titles;
                                 commit_settings_live(false);
@@ -1858,6 +1887,15 @@ namespace novelreader
         case Command::ScanBooksFolder:
             scan_books_folder(true);
             break;
+        case Command::CheckNewChapters:
+            start_batch_check_chapters();
+            break;
+        case Command::ReloadSources:
+            reload_user_sources(true);
+            break;
+        case Command::ViewSourceIssues:
+            show_source_issues();
+            break;
         case Command::ShelvesMenu:
             show_shelves_menu();
             break;
@@ -1964,7 +2002,11 @@ namespace novelreader
                     break;
                 }
                 if (save())
+                {
+                    if (!removing)
+                        play_sound(reader::sound::Effect::Bookmark);
                     notify(removing ? "Bookmark removed." : "Bookmark saved. SELECT returns here.");
+                }
                 else
                     progress_ = previous;
             }

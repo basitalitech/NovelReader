@@ -982,6 +982,7 @@ namespace novelreader
                 online_manifest_ = entries_[entry_index].path;
                 online_source_ = online_novel_.source;
                 online_from_library_ = true;
+                clear_online_new_chapters(online_manifest_);
                 refresh_online_summary();
                 online_selected_ = online_saved_chapter_;
                 screen_ = Screen::Novel;
@@ -1589,6 +1590,7 @@ namespace novelreader
     }
     void App::start_page_turn(bool forward)
     {
+        play_sound(reader::sound::Effect::PageTurn);
         if (settings_.page_effect == static_cast<int>(reader::PageEffect::None))
             return;
         page_turn_forward_ = forward;
@@ -3266,6 +3268,7 @@ namespace novelreader
             return;
         }
         active_annotation_id_ = id;
+        play_sound(reader::sound::Effect::Bookmark);
         if (open_note_ime)
             open_keyboard(KeyboardPurpose::HighlightNote, u"Add note to highlight");
         else

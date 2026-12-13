@@ -1070,7 +1070,7 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 14, "Library tab did not move to Auto-scan books");
             app.input(SCE_CTRL_TRIANGLE);
-            check(app.setting_tab_ == 3 && app.setting_row_ == 6 && app.widgets().size() == 4,
+            check(app.setting_tab_ == 3 && app.setting_row_ == 6 && app.widgets().size() == 5,
                   "Triangle did not switch Settings to System tab");
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 19, "System tab did not move to Status position");
@@ -1084,7 +1084,9 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 8, "System tab did not move to Rear touch");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 8, "Focus moved below Rear touch");
+            check(app.setting_row_ == 24, "System tab did not move to Sound effects");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 24, "Focus moved below Sound effects");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0 &&
                       reader::load_settings(settings_path).reading_font == 0,
@@ -2619,10 +2621,11 @@ struct FrontendTest
             tap.y = back.y + 16;
             app.gesture(tap);
             check(app.menu_title_ == "Options" && app.menu_selected_ == 2, "Submenu arrow did not restore parent selection");
-            check(app.menu_.size() == 8 && app.menu_[0].command == Command::Details && app.menu_[1].command == Command::Search &&
+            check(app.menu_.size() == 9 && app.menu_[0].command == Command::Details && app.menu_[1].command == Command::Search &&
                       app.menu_[2].command == Command::Sort && app.menu_[3].command == Command::ShelvesMenu &&
                       app.menu_[4].command == Command::LibraryLayoutMenu && app.menu_[5].command == Command::AddBook &&
-                      app.menu_[6].command == Command::ScanBooksFolder && app.menu_[7].command == Command::Exit,
+                      app.menu_[6].command == Command::CheckNewChapters && app.menu_[7].command == Command::ScanBooksFolder &&
+                      app.menu_[8].command == Command::Exit,
                   "Library Options order changed");
             app.set_focus(2005);
             app.input(SCE_CTRL_CROSS);
@@ -3574,6 +3577,135 @@ struct FrontendTest
                 std::remove((books_directory + "/" + v097_book).c_str());
                 std::remove(reader::progress_path(progress_directory, v097_book).c_str());
                 std::remove(reader::annotations_path(progress_directory, v097_book).c_str());
+            }
+            // v0.9.8: External .lua sources, batch Check for New Chapters, unread badges, and App Sounds
+            {
+                struct SoundSpy
+                {
+                    std::atomic<int> writes{0};
+                };
+                struct SpySink final : reader::sound::Sink
+                {
+                    SoundSpy &spy;
+                    explicit SpySink(SoundSpy &s) : spy(s) {}
+                    bool open(int, std::size_t) override { return true; }
+                    bool write(const short *, std::size_t) override
+                    {
+                        ++spy.writes;
+                        return true;
+                    }
+                    void close() override {}
+                };
+                SoundSpy spy;
+
+                // Prepare an external .lua source in ux0:data/NovelReader/sources/
+                mkdir(user_sources_directory.c_str(), 0777);
+                const std::string ext_script = user_sources_directory + "/fe_custom.lua";
+                const std::string bad_script = user_sources_directory + "/fe_broken.lua";
+                reader::online::atomic_write(ext_script,
+                    "return {\n"
+                    "  name = 'FE Custom',\n"
+                    "  home = 'https://fe.example.org',\n"
+                    "  run = function(op, url, query)\n"
+                    "    if op == 'chapters' then\n"
+                    "      local html = get(url)\n"
+                    "      return { title = 'FE Serial', author = 'Auth', items = common.links(html, 'https://fe.example.org', '^https://fe%.example%.org/c/%d+$', true) }\n"
+                    "    end\n"
+                    "    return { text = 'Chapter body.' }\n"
+                    "  end\n"
+                    "}\n");
+                reader::online::atomic_write(bad_script, "return { name = 'Bad' }");
+
+                // Pre-create a saved online novel in Library with 1 chapter and 100% progress (Finished)
+                mkdir((books_directory + "/Online").c_str(), 0777);
+                mkdir((books_directory + "/Online/fe_custom").c_str(), 0777);
+                reader::online::load_user_sources("app0:", user_sources_directory);
+                reader::online::Novel serial{"fe_custom", "FE Serial", "Auth", "https://fe.example.org/s/1", "Desc",
+                                             {{"Ch 1", "https://fe.example.org/c/1", false}}};
+                const std::string manifest = reader::online::novel_path(books_directory + "/Online", serial);
+                check(reader::online::save_novel(manifest, serial), "Save FE online serial manifest");
+                const std::string serial_id = reader::library_identity(manifest, books_directory);
+                reader::Progress finished_prog;
+                finished_prog.chapter = 0;
+                finished_prog.percent = 100;
+                finished_prog.chapter_id = reader::online::chapter_path(manifest, serial.chapters[0].url);
+                reader::save_progress(reader::progress_path(progress_directory, serial_id), finished_prog);
+
+                App app(nullptr, reader::speech::platform_audio,
+                        [&](const std::string &url) -> std::string
+                        {
+                            if (url == serial.url)
+                                return "<a href='/c/1'>Ch 1</a><a href='/c/2'>Ch 2</a><a href='/c/3'>Ch 3</a>";
+                            return "<p>Body</p>";
+                        },
+                        0, [&spy]() { return std::unique_ptr<reader::sound::Sink>(new SpySink(spy)); });
+
+                check(app.add_to_library(serial_id), "Add online serial to library");
+                app.scan(serial_id, true);
+                check(app.has_online_library_books(), "has_online_library_books should be true");
+                check(!app.source_issues_.empty(), "Broken custom .lua should be reported in source_issues_");
+
+                // Trigger Batch Check for New Chapters
+                app.start_batch_check_chapters();
+                check(app.online_busy_ && app.keep_awake_active(), "BatchCheckChapters should keep Vita awake");
+                for (int i = 0; i < 400 && app.online_busy_; ++i)
+                {
+                    app.tick_online();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                check(!app.online_busy_, "BatchCheckChapters did not finish");
+                check(app.message_.find("2 new chapters") != std::string::npos, "BatchCheckChapters summary missing new chapter count");
+                bool found_badge = false;
+                for (const auto &item : app.entries_)
+                    if (item.path == manifest)
+                    {
+                        check(item.new_chapters == 2 && item.unread_chapters == 2 && item.progress.percent < 100,
+                              "Updated online novel did not update new_chapters/unread_chapters/percent");
+                        found_badge = true;
+                    }
+                check(found_badge, "Updated online novel missing from entries_");
+                app.draw_frame();
+
+                // Opening the novel clears its +2 new_chapters highlight
+                app.clear_online_new_chapters(manifest);
+                for (const auto &item : app.entries_)
+                    if (item.path == manifest)
+                        check(item.new_chapters == 0 && item.unread_chapters == 2,
+                              "clear_online_new_chapters should clear new_chapters while keeping unread_chapters");
+
+                // Verify Sources screen reload & issues dialog
+                app.perform({"Online", 0, Command::Online});
+                check(app.screen_ == Screen::Sources, "Online command did not open Sources screen");
+                app.draw_frame();
+                app.perform({"View issues", 0, Command::ViewSourceIssues});
+                check(app.message_.find("fe_broken.lua") != std::string::npos, "Source issues dialog missing filename");
+                app.message_.clear();
+
+                // Verify Settings -> System -> Sound effects toggle & SpySink
+                app.navigate(3); // Settings
+                app.select_settings_tab(static_cast<int>(reader::ui::SettingsTab::System));
+                app.setting_row_ = 24;
+                app.draw_frame();
+                const int before_sound = spy.writes.load();
+                app.play_sound(reader::sound::Effect::Confirm);
+                for (int i = 0; i < 60 && spy.writes.load() == before_sound; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                check(spy.writes.load() > before_sound, "App sound did not fire when ui_sounds is enabled");
+
+                app.adjust_setting(24, -1); // Turn off
+                check(!app.settings_.ui_sounds && !app.sound_.enabled(), "Sound effects toggle did not disable engine");
+                const int after_disable = spy.writes.load();
+                app.play_sound(reader::sound::Effect::PageTurn);
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                check(spy.writes.load() == after_disable, "App sound fired while ui_sounds was disabled");
+
+                // Cleanup v0.9.8 test artifacts
+                std::remove(ext_script.c_str());
+                std::remove(bad_script.c_str());
+                std::string rm_err;
+                reader::online::remove_downloads(manifest, rm_err);
+                std::remove(reader::progress_path(progress_directory, serial_id).c_str());
+                reader::online::reset_user_sources();
             }
         }
 };

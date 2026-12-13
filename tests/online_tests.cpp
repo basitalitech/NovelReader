@@ -390,6 +390,115 @@ namespace
                   cached(manifest, n.chapters[1].url) && !cached(manifest, n.chapters[2].url),
               "Range download fetched outside its range or failed on a locked chapter");
     }
+    void external_sources_and_batch_check()
+    {
+        const auto dir = scratch();
+        const auto user_src = dir + "/user_sources";
+        mkdir(user_src.c_str(), 0777);
+
+        // 1. Valid custom external .lua source with extra API host
+        const std::string custom_lua =
+            "return {\n"
+            "  name = 'Custom Hub',\n"
+            "  home = 'https://custom.example.org/',\n"
+            "  hosts = { 'https://api.custom.example.org/v1/' },\n"
+            "  run = function(op, url, query)\n"
+            "    if op == 'browse' then\n"
+            "      local raw = get('https://api.custom.example.org/v1/list')\n"
+            "      return { items = { { title = 'Custom Book', url = 'https://custom.example.org/book/1' } } }\n"
+            "    elseif op == 'chapters' then\n"
+            "      local html = get(url)\n"
+            "      return { title = 'Custom Book', author = 'Tester', items = common.links(html, 'https://custom.example.org', '^https://custom%.example%.org/ch/%d+$', true) }\n"
+            "    end\n"
+            "    return { text = 'Hello from custom source!' }\n"
+            "  end\n"
+            "}\n";
+        check(atomic_write(user_src + "/custom_hub.lua", custom_lua), "Write custom source");
+
+        // 2. Invalid external scripts (insecure HTTP home, bad filename, syntax error)
+        check(atomic_write(user_src + "/insecure.lua", "return { name='Bad', home='http://insecure.example.org', run=function() return {} end }"), "Write insecure source");
+        check(atomic_write(user_src + "/BadUpper.lua", "return { name='Bad', home='https://ok.example.org', run=function() return {} end }"), "Write bad-id source");
+        check(atomic_write(user_src + "/broken.lua", "return { name='Broken'"), "Write syntax-error source");
+
+        // 3. Built-in override (novgo.lua)
+        const std::string override_lua =
+            "return {\n"
+            "  name = 'Novgo Custom',\n"
+            "  home = 'https://novgo.net',\n"
+            "  run = function(op, url, query)\n"
+            "    local html = get(url)\n"
+            "    return { title = 'Overridden Novgo', items = common.links(html, 'https://novgo.net', '^https://novgo%.net/book/%d+%.html$', true) }\n"
+            "  end\n"
+            "}\n";
+        check(atomic_write(user_src + "/novgo.lua", override_lua), "Write override source");
+
+        std::vector<SourceIssue> issues;
+        load_user_sources(assets, user_src, &issues);
+        check(issues.size() == 3, "Expected exactly 3 invalid external source issues");
+        check(has_source("custom_hub"), "Custom source not registered");
+        Source custom_info, novgo_info;
+        check(find_source("custom_hub", custom_info) && custom_info.external && !custom_info.overrides_builtin && custom_info.home == "https://custom.example.org", "Custom source metadata mismatch");
+        check(find_source("novgo", novgo_info) && novgo_info.external && novgo_info.overrides_builtin && novgo_info.name == "Novgo Custom", "Built-in override metadata mismatch");
+        check(allowed_url("custom_hub", "https://custom.example.org/book/1"), "Custom home URL rejected");
+        check(allowed_url("custom_hub", "https://api.custom.example.org/v1/list"), "Custom extra host URL rejected");
+        check(!allowed_url("custom_hub", "https://evil.example.org/book/1"), "Unlisted host accepted for custom source");
+
+        // Run custom external adapter
+        std::atomic<bool> cancel{false};
+        const auto browse = run_adapter(assets, "custom_hub", "browse", "", "", [](const std::string &) { return std::string("{}"); }, cancel);
+        check(browse.items.size() == 1 && browse.items[0].title == "Custom Book", "Custom external adapter browse failed");
+
+        // Save manifests for batch check: 1 custom_hub novel (gains +2 ch), 1 novgo novel (unchanged), 1 failing novel
+        const auto books_dir = dir + "/books";
+        mkdir(books_dir.c_str(), 0777);
+        mkdir((books_dir + "/custom_hub").c_str(), 0777);
+        mkdir((books_dir + "/novgo").c_str(), 0777);
+
+        Novel n1{"custom_hub", "Custom Book", "Tester", "https://custom.example.org/book/1", "",
+                 {{"Ch 1", "https://custom.example.org/ch/1", false}}};
+        Novel n2{"novgo", "Overridden Novgo", "", "https://novgo.net/book.html", "",
+                 {{"Ch 1", "https://novgo.net/book/1.html", false}}};
+        Novel n3{"novgo", "Failing Book", "", "https://novgo.net/fail.html", "",
+                 {{"Ch 1", "https://novgo.net/book/1.html", false}}};
+        const auto m1 = novel_path(books_dir, n1);
+        const auto m2 = novel_path(books_dir, n2);
+        const auto m3 = novel_path(books_dir, n3);
+        check(save_novel(m1, n1) && save_novel(m2, n2) && save_novel(m3, n3), "Save batch test manifests");
+
+        Service batch_svc(assets, books_dir, [&](const std::string &url) -> std::string
+                          {
+            if (url == n1.url)
+                return "<a href='/ch/1'>Ch 1</a><a href='/ch/2'>Ch 2</a><a href='/ch/3'>Ch 3</a>";
+            if (url == n2.url)
+                return "<a href='/book/1.html'>Ch 1</a>";
+            throw std::runtime_error("HTTP 503"); });
+
+        Request batch_req;
+        batch_req.action = Action::BatchCheckChapters;
+        batch_req.manifests = {m1, m2, m3};
+        check(batch_svc.start(batch_req), "Start batch check worker");
+        const auto batch_res = finish(batch_svc);
+        check(batch_res.error.empty() && batch_res.batch_results.size() == 3, "Batch check did not complete all 3 novels");
+        check(batch_res.batch_results[0].error.empty() && batch_res.batch_results[0].added_chapters == 2 && batch_res.batch_results[0].total_chapters == 3, "Novel 1 did not detect +2 new chapters");
+        check(batch_res.batch_results[1].error.empty() && batch_res.batch_results[1].added_chapters == 0, "Novel 2 falsely reported new chapters");
+        check(!batch_res.batch_results[2].error.empty(), "Novel 3 failure was not isolated and reported");
+
+        // Verify NEW_CHAPTERS and LAST_CHECKED persisted and clear_new_chapters works
+        Novel loaded1;
+        std::string err;
+        check(load_novel(m1, loaded1, err) && loaded1.new_chapters == 2 && loaded1.last_checked > 0 && loaded1.chapters.size() == 3,
+              "Manifest did not persist NEW_CHAPTERS / LAST_CHECKED");
+        Publication pub1;
+        check(open_publication(m1, pub1, err) && pub1.new_chapters == 2, "open_publication did not expose new_chapters");
+        check(clear_new_chapters(m1) && load_novel(m1, loaded1, err) && loaded1.new_chapters == 0,
+              "clear_new_chapters did not reset badge count");
+
+        // Reset user sources (simulating uninstalling custom_hub.lua): offline manifest remains readable!
+        reset_user_sources();
+        check(!has_source("custom_hub"), "reset_user_sources did not clear custom source");
+        check(load_novel(m1, loaded1, err) && loaded1.title == "Custom Book",
+              "Uninstalled external source novel must remain readable offline");
+    }
 }
 int main(int argc, char **argv)
 {
@@ -429,6 +538,7 @@ int main(int argc, char **argv)
         artwork();
         adapter_limits();
         worker();
+        external_sources_and_batch_check();
         std::cout << "Online tests passed\n";
     }
     catch (const std::exception &e)

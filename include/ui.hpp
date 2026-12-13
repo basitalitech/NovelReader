@@ -311,7 +311,7 @@ namespace reader
             System = 3
         };
         constexpr int settings_tab_count = 4;
-        constexpr int settings_count = 24; // 0..19 legacy + 20 Reading layout + 21 Auto-scroll speed + 22 Auto-scroll next ch + 23 Highlight color
+        constexpr int settings_count = 25; // 0..19 legacy + 20 Reading layout + 21 Auto-scroll speed + 22 Auto-scroll next ch + 23 Highlight color + 24 Sound effects
         constexpr int settings_visible = 5;
         constexpr int settings_pitch = 62;
         inline Rect settings_tab_rect(int tab) { return {224 + tab * 100, 65, 96, 30}; }
@@ -326,7 +326,7 @@ namespace reader
             case SettingsTab::Library:
                 return {15, 16, 17, 14};
             case SettingsTab::System:
-                return {6, 19, 7, 8};
+                return {6, 19, 7, 8, 24};
             }
             return {0, 1, 2, 5, 11, 12, 13, 20, 21, 22};
         }

@@ -6,11 +6,21 @@
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
 progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.6**.
+**0.9.8**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.8
+
+- **Batch "Check for New Chapters" & unread chapter badges**: Check all online novels in your Library in one background pass (**Library → Options (`Start`) → Check for new chapters** or **Triangle** on **Online novels**) with live progress, keep-awake, per-novel fault isolation, and clean `Circle` cancellation. Online covers display a high-contrast **`+N` accent badge** when new chapters arrive (cleared upon opening) and a subtle **unread count pill** (`N`) in Grid, List, and Home views.
+- **External user `.lua` sources (`ux0:data/NovelReader/sources/`)**: Add custom sandboxed Lua source adapters—or override built-in adapters when a site changes layout—without rebuilding the VPK, with hot-reload (**Square** on **Online novels**) and in-app validation diagnostics (**Options → Source errors**).
+- **App sounds (with Settings toggle)**: Subtle, zero-bloat procedural 48 kHz audio cues for navigation, confirms, cancels, page turns, bookmarks, and notifications running on a dedicated non-blocking `SceAudioOut` worker (auto-silenced during active TTS narration and cleanly released on idle/suspend). Toggle anytime under **Settings → System → Sound effects**.
+
+## What's new in 0.9.7
+
+- **Portrait reading mode, 3D Two-Column book, Auto-Scroll & Highlights/Notes**: Locked Portrait CCW/CW & Follow-orientation modes, realistic 3D open-book two-column spread with spine flip, smooth 60 fps hands-free Auto-Scroll, and 4-color passage highlights with UTF-8 notes and Bookmarks & Highlights hub.
 
 ## What's new in 0.9.6
 

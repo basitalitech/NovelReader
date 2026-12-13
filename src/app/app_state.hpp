@@ -10,6 +10,7 @@
 #include "vita_ui.hpp"
 #include "vita_hints.hpp"
 #include "speech.hpp"
+#include "sound.hpp"
 #include "performance.hpp"
 #include "page_curl.hpp"
 
@@ -69,6 +70,7 @@ namespace novelreader
     extern const std::string shelves_path;
     extern const std::string ignored_path;
     extern const std::string updates_directory;
+    extern const std::string user_sources_directory;
 
     struct Palette
     {
@@ -212,7 +214,10 @@ namespace novelreader
         HighlightCycleColor,
         HighlightDelete,
         ConfirmDeleteHighlight,
-        JumpToHighlight
+        JumpToHighlight,
+        CheckNewChapters,
+        ReloadSources,
+        ViewSourceIssues
     };
     enum class KeyboardPurpose
     {
@@ -261,7 +266,8 @@ namespace novelreader
 #endif
     public:
         explicit App(vita2d_pgf *font, reader::speech::Player::AudioFactory audio = reader::speech::platform_audio,
-                     reader::online::Fetch transport = {}, std::uint64_t launched_at = 0);
+                     reader::online::Fetch transport = {}, std::uint64_t launched_at = 0,
+                     reader::sound::Engine::SinkFactory sound_sink = reader::sound::platform_sink);
         ~App();
 
         void draw();
@@ -417,6 +423,13 @@ namespace novelreader
 #endif
         static std::uint32_t cover_seed(const reader::LibraryItem &item);
         void draw_cover(const reader::LibraryItem &item, int x, int y, int width, int height, bool selected = false) const;
+        void draw_cover_unread_badge(const reader::LibraryItem &item, int x, int y, int width, int height) const;
+        void play_sound(reader::sound::Effect effect);
+        bool has_online_library_books() const;
+        void start_batch_check_chapters();
+        void reload_user_sources(bool show_toast = true);
+        void show_source_issues();
+        void clear_online_new_chapters(const std::string &manifest);
         std::string breadcrumb_text() const;
         void draw_background() const;
         void draw_sidebar() const;
@@ -823,6 +836,9 @@ namespace novelreader
         std::vector<bool> offline_chapters_;
         std::size_t offline_count_ = 0, online_saved_chapter_ = 0, download_completed_ = 0, download_total_ = 0;
         reader::speech::Player speech_{reader::speech::platform_audio};
+        reader::sound::Engine sound_{reader::sound::platform_sink};
+        std::uint64_t last_focus_sound_ = 0;
+        std::vector<reader::online::SourceIssue> source_issues_;
         reader::speech::State speech_seen_ = reader::speech::State::Idle;
         std::size_t speech_offset_ = 0;
         std::uint64_t speech_deadline_ = 0;

@@ -8,7 +8,7 @@ if(NOT NOVELREADER_HOST_TESTS AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "Vita toolchain")
 endif()
 
-project(NovelReader VERSION 0.9.7 LANGUAGES C CXX)
+project(NovelReader VERSION 0.9.8 LANGUAGES C CXX)
 option(NOVELREADER_PROFILE "Aggregate performance timings (Vita: performance.csv on clean exit)" OFF)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,11 +20,17 @@ target_include_directories(reader_speech PUBLIC include)
 target_link_libraries(reader_speech PRIVATE flite_slt)
 target_compile_options(reader_speech PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(reader_sound src/sound.cpp src/sound_audio.cpp)
+target_include_directories(reader_sound PUBLIC include)
+target_compile_options(reader_sound PRIVATE -Wall -Wextra -Wpedantic)
+
 if(NOVELREADER_HOST_TESTS)
     find_package(Threads REQUIRED)
     target_link_libraries(reader_speech PRIVATE Threads::Threads)
+    target_link_libraries(reader_sound PRIVATE Threads::Threads)
 else()
     target_link_libraries(reader_speech PRIVATE -Wl,--whole-archive pthread -Wl,--no-whole-archive SceAudio_stub)
+    target_link_libraries(reader_sound PRIVATE -Wl,--whole-archive pthread -Wl,--no-whole-archive SceAudio_stub)
 endif()
 
 add_library(epub_dependencies STATIC third_party/tinyxml2/tinyxml2.cpp
@@ -87,6 +93,11 @@ if(NOVELREADER_HOST_TESTS)
     target_link_libraries(speech_buffer_tests PRIVATE reader_speech)
     add_test(NAME speech_buffering COMMAND speech_buffer_tests)
     set_tests_properties(speech_buffering PROPERTIES TIMEOUT 15)
+    add_executable(sound_tests tests/sound_tests.cpp)
+    target_link_libraries(sound_tests PRIVATE reader_sound)
+    target_compile_options(sound_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME app_sounds COMMAND sound_tests)
+    set_tests_properties(app_sounds PROPERTIES TIMEOUT 15)
     add_executable(vita_ui_tests tests/vita_ui_tests.cpp src/vita_ui.cpp)
     target_include_directories(vita_ui_tests PRIVATE tests/frontend_stubs include)
     target_compile_options(vita_ui_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -142,13 +153,15 @@ if(NOVELREADER_HOST_TESTS)
     add_executable(frontend_tests tests/frontend_tests.cpp ${NOVELREADER_APP_SOURCES} src/vita_ui.cpp src/vita_hints.cpp)
     target_compile_definitions(frontend_tests PRIVATE NOVELREADER_FRONTEND_TESTS)
     target_include_directories(frontend_tests PRIVATE src tests/frontend_stubs)
-    target_link_libraries(frontend_tests PRIVATE reader_online reader_speech)
+    target_link_libraries(frontend_tests PRIVATE reader_online reader_speech reader_sound)
     target_compile_options(frontend_tests PRIVATE -Wall -Wextra -Wpedantic)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/ux0:data/NovelReader/progress")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/ux0:data/NovelReader/books")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/app0:")
     configure_file(assets/welcome.txt "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/app0:/welcome.txt" COPYONLY)
     configure_file(assets/sources/json.lua "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/app0:/sources/json.lua" COPYONLY)
+    configure_file(assets/sources/common.lua "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/app0:/sources/common.lua" COPYONLY)
+    configure_file(assets/sources/novgo.lua "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture/app0:/sources/novgo.lua" COPYONLY)
     add_test(NAME native_frontend_navigation COMMAND frontend_tests)
     set_tests_properties(native_frontend_navigation PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/frontend-fixture")
@@ -164,7 +177,7 @@ else()
     # and allow VitaSDK's libturbojpeg/libz duplicate z_errmsg symbol.
     target_link_options(novelreader PRIVATE -Wl,--defsym=__sce_headroom=0x10000 -Wl,--allow-multiple-definition)
     target_compile_options(novelreader PRIVATE -Wall -Wextra -Wpedantic)
-    target_link_libraries(novelreader PRIVATE reader_online reader_speech vita2d
+    target_link_libraries(novelreader PRIVATE reader_online reader_speech reader_sound vita2d
         SceDisplay_stub SceGxm_stub SceSysmodule_stub SceCtrl_stub SceTouch_stub
         ScePgf_stub SceCommonDialog_stub SceAppMgr_stub ScePower_stub SceRtc_stub
         SceIofilemgr_stub SceProcessmgr_stub SceIme_stub SceAppUtil_stub SceMotion_stub
@@ -176,7 +189,7 @@ else()
     vita_create_self(eboot.bin novelreader UNSAFE)
     include(cmake/CheckLiveAreaAssets.cmake)
     vita_create_vpk(NovelReader.vpk NVRD00001 eboot.bin
-        VERSION "00.97" NAME "NovelReader"
+        VERSION "00.98" NAME "NovelReader"
         FILE third_party/flite/COPYING licenses/flite-COPYING.txt
         FILE third_party/flite/ACKNOWLEDGEMENTS licenses/flite-ACKNOWLEDGEMENTS.txt
         FILE third_party/tinyxml2/LICENSE.txt licenses/tinyxml2-LICENSE.txt

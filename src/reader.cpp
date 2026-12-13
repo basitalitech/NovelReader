@@ -714,7 +714,12 @@ namespace reader
                                                                                         {
                                                                                             result.auto_scroll_auto_advance = auto_scroll_advance != 0;
                                                                                             if (input >> hl_color)
+                                                                                            {
                                                                                                 result.highlight_default_color = std::max(0, std::min(highlight_color_count - 1, hl_color));
+                                                                                                int ui_sounds = 1;
+                                                                                                if (input >> ui_sounds)
+                                                                                                    result.ui_sounds = ui_sounds != 0;
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                                 }
@@ -794,7 +799,8 @@ namespace reader
                << std::max(0, std::min(reading_layout_count - 1, settings.reading_layout)) << ' '
                << std::max(auto_scroll_speed_min, std::min(auto_scroll_speed_max, settings.auto_scroll_speed)) << ' '
                << (settings.auto_scroll_auto_advance ? 1 : 0) << ' '
-               << std::max(0, std::min(highlight_color_count - 1, settings.highlight_default_color)) << '\n';
+               << std::max(0, std::min(highlight_color_count - 1, settings.highlight_default_color)) << ' '
+               << (settings.ui_sounds ? 1 : 0) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

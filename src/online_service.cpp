@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <iomanip>
 #include <mutex>
@@ -419,21 +420,29 @@ namespace reader
                 { return transport ? transport(target) : http(network, assets, request.source, target, canceled); };
                 return run_adapter(assets, request.source, operation, url, request.query, fetch, canceled);
             }
-            void load_chapters(const Request &request, Update &result)
+            void fetch_novel_chapters(const std::string &source, const std::string &novel_url, Novel &novel,
+                                      bool report_pages, std::size_t progress_done, std::size_t progress_total,
+                                      const std::string &status_prefix)
             {
-                Novel novel;
-                novel.source = request.source;
-                novel.url = request.url;
+                novel = {};
+                novel.source = source;
+                novel.url = novel_url;
+                Request req;
+                req.source = source;
                 std::set<std::string> pages, chapters;
-                auto url = request.url;
+                auto url = novel_url;
                 while (!url.empty())
                 {
                     if (canceled)
                         throw std::runtime_error("Canceled.");
                     if (pages.size() >= 400 || !pages.insert(url).second)
                         throw std::runtime_error("Chapter pagination is too large or repeats.");
-                    status(pages.size(), 0, "Loading chapter list, page " + std::to_string(pages.size()) + "...");
-                    auto page = adapt(request, "chapters", url);
+                    if (report_pages)
+                        status(pages.size(), 0, "Loading chapter list, page " + std::to_string(pages.size()) + "...");
+                    else
+                        status(progress_done, progress_total,
+                               status_prefix + (pages.size() > 1 ? (" (p." + std::to_string(pages.size()) + ")") : ""));
+                    auto page = adapt(req, "chapters", url);
                     if (novel.title.empty())
                     {
                         novel.title = page.title;
@@ -451,7 +460,33 @@ namespace reader
                 }
                 if (novel.title.empty() || novel.chapters.empty())
                     throw std::runtime_error("Novel details or chapters unavailable. Source layout may have changed.");
+            }
+            static std::size_t count_added_chapters(const Novel &existing, const Novel &fresh)
+            {
+                std::set<std::string> known;
+                for (const auto &c : existing.chapters)
+                    known.insert(c.url);
+                std::size_t added = 0;
+                for (const auto &c : fresh.chapters)
+                    if (!known.count(c.url))
+                        ++added;
+                return added;
+            }
+            void load_chapters(const Request &request, Update &result)
+            {
+                Novel novel;
+                fetch_novel_chapters(request.source, request.url, novel, true, 0, 0, {});
                 auto path = novel_path(directory, novel);
+                Novel existing;
+                std::string existing_err;
+                if (load_novel(path, existing, existing_err) && existing.source == novel.source && existing.url == novel.url)
+                {
+                    const auto added = count_added_chapters(existing, novel);
+                    novel.new_chapters = std::min<std::size_t>(20000, existing.new_chapters + added);
+                    if (novel.cover.empty())
+                        novel.cover = existing.cover;
+                }
+                novel.last_checked = static_cast<std::uint64_t>(std::time(nullptr));
                 directories(directory + '/' + novel.source);
                 if (!save_novel(path, novel))
                     throw std::runtime_error("Could not save novel index. Check free space.");
@@ -476,6 +511,65 @@ namespace reader
                 }
                 result.novel = std::move(novel);
                 result.manifest = path;
+            }
+            void batch_check_chapters(const Request &request, Update &result)
+            {
+                const auto total = request.manifests.size();
+                if (total == 0)
+                    throw std::runtime_error("No online novels in Library to check.");
+                status(0, total, "Checking 1 / " + std::to_string(total) + "...");
+                for (std::size_t i = 0; i < total; ++i)
+                {
+                    if (canceled)
+                    {
+                        result.error = "Canceled after checking " + std::to_string(i) + " / " + std::to_string(total) + " novels.";
+                        return;
+                    }
+                    const auto &manifest = request.manifests[i];
+                    Novel existing;
+                    std::string load_error;
+                    if (!load_novel(manifest, existing, load_error))
+                    {
+                        result.batch_results.push_back({manifest, manifest, 0, 0, 0, load_error});
+                        status(i + 1, total, "Checked " + std::to_string(i + 1) + " / " + std::to_string(total));
+                        continue;
+                    }
+                    const std::string prefix = "Checking " + existing.title + " (" + std::to_string(i + 1) + "/" + std::to_string(total) + ")";
+                    status(i, total, prefix + "...");
+                    if (!has_source(existing.source))
+                    {
+                        result.batch_results.push_back({manifest, existing.title, existing.chapters.size(), existing.chapters.size(), 0,
+                                                        "Source '" + existing.source + "' is not installed."});
+                        status(i + 1, total, "Checked " + std::to_string(i + 1) + " / " + std::to_string(total));
+                        continue;
+                    }
+                    try
+                    {
+                        Novel fresh;
+                        fetch_novel_chapters(existing.source, existing.url, fresh, false, i, total, prefix);
+                        const auto added = count_added_chapters(existing, fresh);
+                        fresh.new_chapters = std::min<std::size_t>(20000, existing.new_chapters + added);
+                        fresh.last_checked = static_cast<std::uint64_t>(std::time(nullptr));
+                        if (fresh.cover.empty())
+                            fresh.cover = existing.cover;
+                        if (!save_novel(manifest, fresh))
+                            throw std::runtime_error("Could not save updated novel index.");
+                        result.batch_results.push_back({manifest, fresh.title, existing.chapters.size(), fresh.chapters.size(), added, ""});
+                    }
+                    catch (const std::exception &e)
+                    {
+                        if (canceled)
+                        {
+                            result.error = "Canceled after checking " + std::to_string(i) + " / " + std::to_string(total) + " novels.";
+                            return;
+                        }
+                        result.batch_results.push_back({manifest, existing.title, existing.chapters.size(), existing.chapters.size(), 0, e.what()});
+                    }
+                    status(i + 1, total, "Checked " + std::to_string(i + 1) + " / " + std::to_string(total));
+                    if (i + 1 < total && !transport)
+                        for (int n = 0; n < 5 && !canceled; ++n)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
             }
             void download_chapters(const Request &request, Update &result)
             {
@@ -623,6 +717,8 @@ namespace reader
                     }
                     else if (request.action == Action::Chapters)
                         load_chapters(request, result);
+                    else if (request.action == Action::BatchCheckChapters)
+                        batch_check_chapters(request, result);
                     else
                         download_chapters(request, result);
                     result.message = "Complete.";

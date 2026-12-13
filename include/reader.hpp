@@ -77,6 +77,7 @@ namespace reader
         std::vector<Chapter> chapters; // OPF spine order (or detected TXT chapters); chapter contents load on demand.
         std::string cover_path;
         bool online = false;
+        std::size_t new_chapters = 0;
         std::vector<ContentsEntry> contents = {};
         std::shared_ptr<const EpubDirectory> epub_directory;
         std::shared_ptr<const std::string> txt_content;
@@ -234,6 +235,7 @@ namespace reader
         int auto_scroll_speed = 4;
         bool auto_scroll_auto_advance = true;
         int highlight_default_color = static_cast<int>(HighlightColor::Yellow);
+        bool ui_sounds = true;
     };
 
     struct BookmarkPosition
@@ -286,6 +288,9 @@ namespace reader
         bool guide = false;
         bool directory = false;
         bool missing = false;
+        bool online = false;
+        std::size_t new_chapters = 0;
+        std::size_t unread_chapters = 0;
     };
     constexpr std::size_t max_shelves = 32;
     constexpr std::size_t max_shelf_name_bytes = 32;

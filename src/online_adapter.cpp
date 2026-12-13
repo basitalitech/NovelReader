@@ -1,9 +1,12 @@
 #include "online.hpp"
 #include "online_html.hpp"
 #include "lua_cpp.hpp"
-#include <cstdlib>
-#include <stdexcept>
+#include <algorithm>
 #include <array>
+#include <cctype>
+#include <cstdlib>
+#include <dirent.h>
+#include <stdexcept>
 
 namespace reader
 {
@@ -17,6 +20,8 @@ namespace reader
                 const std::atomic<bool> &cancel;
                 std::string source;
                 std::size_t memory = 0, instructions = 0, requests = 0;
+                std::size_t memory_limit = 24 * 1024 * 1024;
+                std::size_t instruction_limit = 30000000;
             };
             void *allocate(void *ud, void *p, std::size_t old, std::size_t n)
             {
@@ -29,7 +34,7 @@ namespace reader
                     std::free(p);
                     return nullptr;
                 }
-                if (n > 24 * 1024 * 1024 - (c.memory - old))
+                if (n > c.memory_limit - (c.memory - old))
                     return nullptr;
                 auto *result = std::realloc(p, n);
                 if (result)
@@ -41,7 +46,7 @@ namespace reader
             {
                 auto &c = context(L);
                 c.instructions += 10000;
-                if (c.cancel || c.instructions > 30000000)
+                if (c.cancel || c.instructions > c.instruction_limit)
                     luaL_error(L, "Canceled or adapter execution limit reached.");
             }
             int fetch(lua_State *L)
@@ -134,6 +139,137 @@ namespace reader
                     throw std::runtime_error(e ? e : "Lua adapter failed.");
                 }
             }
+            bool valid_source_name(const std::string &name)
+            {
+                if (name.empty() || name.size() > 64 || !valid_utf8(name))
+                    return false;
+                for (unsigned char ch : name)
+                    if (ch < 0x20 || ch == 0x7f)
+                        return false;
+                return true;
+            }
+            Source probe_user_source(const std::string &assets, const std::string &id, const std::string &script_path)
+            {
+                const Fetch unused;
+                const std::atomic<bool> cancel{false};
+                Context c{unused, cancel, id, 0, 0, 0, 512 * 1024, 200000};
+                std::unique_ptr<lua_State, decltype(&lua_close)> state(lua_newstate(allocate, &c), lua_close);
+                if (!state)
+                    throw std::runtime_error("Not enough memory to inspect source.");
+                auto *L = state.get();
+                *static_cast<Context **>(lua_getextraspace(L)) = &c;
+                const struct
+                {
+                    const char *name;
+                    lua_CFunction fn;
+                } libraries[] = {{"_G", luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8}};
+                for (const auto &lib : libraries)
+                {
+                    luaL_requiref(L, lib.name, lib.fn, 1);
+                    lua_pop(L, 1);
+                }
+                for (const auto *name : {"dofile", "loadfile", "load", "collectgarbage"})
+                {
+                    lua_pushnil(L);
+                    lua_setglobal(L, name);
+                }
+                lua_sethook(L, hook, LUA_MASKCOUNT, 10000);
+                // Provide json and common helpers during metadata probe (no network access).
+                execute(L, read_file(assets + "/sources/json.lua", 128 * 1024), "json");
+                lua_setglobal(L, "json");
+                execute(L, read_file(assets + "/sources/common.lua", 128 * 1024), "common");
+                lua_setglobal(L, "common");
+                execute(L, read_file(script_path, 128 * 1024), id);
+                if (!lua_istable(L, -1))
+                    throw std::runtime_error("External source must return a table { name, home, run }.");
+                Source src;
+                src.id = id;
+                src.name = field(L, "name", 64);
+                src.home = field(L, "home", 2048);
+                src.script_path = script_path;
+                src.external = true;
+                if (!valid_source_name(src.name))
+                    throw std::runtime_error("Invalid or missing source 'name'.");
+                if (!allowed_source_home(src.home))
+                    throw std::runtime_error("Source 'home' must be a valid public HTTPS URL.");
+                lua_getfield(L, -1, "hosts");
+                if (!lua_isnil(L, -1))
+                {
+                    if (!lua_istable(L, -1))
+                        throw std::runtime_error("Source 'hosts' must be a list of HTTPS URLs.");
+                    const std::size_t count = lua_rawlen(L, -1);
+                    if (count > 8)
+                        throw std::runtime_error("Source 'hosts' exceeds maximum of 8 entries.");
+                    for (std::size_t i = 1; i <= count; ++i)
+                    {
+                        lua_rawgeti(L, -1, static_cast<lua_Integer>(i));
+                        std::size_t len = 0;
+                        const char *val = lua_tolstring(L, -1, &len);
+                        const std::string host = val ? std::string(val, len) : "";
+                        lua_pop(L, 1);
+                        if (!allowed_source_home(host))
+                            throw std::runtime_error("Invalid HTTPS URL in source 'hosts'.");
+                        src.extra_hosts.push_back(host);
+                    }
+                }
+                lua_pop(L, 1);
+                lua_getfield(L, -1, "run");
+                const bool has_run = lua_isfunction(L, -1);
+                lua_pop(L, 1);
+                if (!has_run)
+                    throw std::runtime_error("External source must provide a 'run' function.");
+                return src;
+            }
+        }
+        void load_user_sources(const std::string &assets, const std::string &user_sources_dir,
+                               std::vector<SourceIssue> *issues)
+        {
+            if (issues)
+                issues->clear();
+            const auto close_dir = [](DIR *d)
+            { closedir(d); };
+            std::unique_ptr<DIR, decltype(close_dir)> dir(opendir(user_sources_dir.c_str()), close_dir);
+            if (!dir)
+            {
+                reset_user_sources();
+                return;
+            }
+            std::vector<std::string> files;
+            while (const auto *entry = readdir(dir.get()))
+            {
+                const std::string name = entry->d_name;
+                if (name.empty() || name[0] == '.' || name.size() <= 4)
+                    continue;
+                if (name.compare(name.size() - 4, 4, ".lua") != 0)
+                    continue;
+                if (name == "common.lua" || name == "json.lua")
+                    continue;
+                files.push_back(name);
+                if (files.size() >= 64)
+                    break;
+            }
+            std::sort(files.begin(), files.end());
+            std::vector<Source> loaded;
+            for (const auto &file : files)
+            {
+                const std::string id = file.substr(0, file.size() - 4);
+                if (!valid_source_id(id))
+                {
+                    if (issues)
+                        issues->push_back({file, "Filename must use lowercase letters, digits, '-' or '_' (max 32 chars)."});
+                    continue;
+                }
+                try
+                {
+                    loaded.push_back(probe_user_source(assets, id, user_sources_dir + "/" + file));
+                }
+                catch (const std::exception &e)
+                {
+                    if (issues)
+                        issues->push_back({file, e.what()});
+                }
+            }
+            set_user_sources(std::move(loaded));
         }
         Result release_info(const std::string &assets, const std::string &json, const std::string &current, const std::atomic<bool> &cancel)
         {
@@ -246,11 +382,8 @@ namespace reader
         }
         Result run_adapter(const std::string &assets, const std::string &source, const std::string &operation, const std::string &url, const std::string &query, const Fetch &fetcher, const std::atomic<bool> &cancel)
         {
-            bool known = false;
-            for (const auto &s : sources())
-                if (s.id == source)
-                    known = true;
-            if (!known || query.size() > 256 || (!url.empty() && !allowed_url(source, url)))
+            Source src;
+            if (!find_source(source, src) || query.size() > 256 || (!url.empty() && !allowed_url(source, url)))
                 throw std::runtime_error("Unsupported source request.");
             Context c{fetcher, cancel, source};
             std::unique_ptr<lua_State, decltype(&lua_close)> state(lua_newstate(allocate, &c), lua_close);
@@ -284,7 +417,15 @@ namespace reader
             lua_setglobal(L, "json");
             execute(L, read_file(assets + "/sources/common.lua", 128 * 1024), "common");
             lua_setglobal(L, "common");
-            execute(L, read_file(assets + "/sources/" + source + ".lua", 128 * 1024), source);
+            const std::string script_path = (src.external && !src.script_path.empty()) ? src.script_path : (assets + "/sources/" + source + ".lua");
+            execute(L, read_file(script_path, 128 * 1024), source);
+            if (lua_istable(L, -1))
+            {
+                lua_getfield(L, -1, "run");
+                lua_remove(L, -2);
+            }
+            if (!lua_isfunction(L, -1))
+                throw std::runtime_error("Source adapter did not return a callable handler.");
             lua_pushstring(L, operation.c_str());
             lua_pushstring(L, url.c_str());
             lua_pushstring(L, query.c_str());

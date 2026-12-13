@@ -187,8 +187,82 @@ namespace novelreader
         else
             message_ = number ? "Could not open chapter keyboard. Use left/right to browse chapters." : "Could not open keyboard.";
     }
+    bool App::has_online_library_books() const
+    {
+        for (const auto &item : entries_)
+            if (!item.directory && !item.guide && !item.missing && reader::is_online_book(item.filename))
+                return true;
+        return false;
+    }
+    void App::start_batch_check_chapters()
+    {
+        std::vector<std::string> manifests;
+        for (const auto &item : entries_)
+            if (!item.directory && !item.guide && !item.missing && reader::is_online_book(item.filename))
+                manifests.push_back(item.path);
+        if (manifests.empty())
+        {
+            notify("No online novels in your Library to check.");
+            return;
+        }
+        reader::online::Request request;
+        request.action = reader::online::Action::BatchCheckChapters;
+        request.manifests = std::move(manifests);
+        start_online(request);
+    }
+    void App::reload_user_sources(bool show_toast)
+    {
+        reader::online::load_user_sources("app0:", user_sources_directory, &source_issues_);
+        const auto list = reader::online::sources();
+        if (online_selected_ >= list.size())
+            online_selected_ = list.empty() ? 0 : list.size() - 1;
+        if (source_selected_ >= list.size())
+            source_selected_ = 0;
+        std::size_t ext_count = 0;
+        for (const auto &s : list)
+            if (s.external)
+                ++ext_count;
+        redraw_ = true;
+        if (show_toast)
+        {
+            std::string msg = "Loaded " + std::to_string(list.size()) + " sources";
+            if (ext_count > 0)
+                msg += " (" + std::to_string(ext_count) + " external)";
+            if (!source_issues_.empty())
+                msg += " · " + std::to_string(source_issues_.size()) + " failed";
+            notify(msg + ".");
+        }
+    }
+    void App::show_source_issues()
+    {
+        if (source_issues_.empty())
+        {
+            notify("No custom source errors.");
+            return;
+        }
+        std::string report = "Custom source errors in ux0:data/NovelReader/sources/:\n";
+        for (const auto &issue : source_issues_)
+            report += "• " + issue.filename + ": " + issue.error + "\n";
+        message_ = report;
+        feedback_page_ = 0;
+        redraw_ = true;
+    }
+    void App::clear_online_new_chapters(const std::string &manifest)
+    {
+        if (manifest.empty())
+            return;
+        reader::online::clear_new_chapters(manifest);
+        online_novel_.new_chapters = 0;
+        for (auto &item : entries_)
+            if (item.path == manifest)
+            {
+                item.new_chapters = 0;
+                break;
+            }
+    }
     void App::open_online_reader(std::size_t chapter)
     {
+        clear_online_new_chapters(online_manifest_);
         if (online_read_in_place_)
         {
             online_read_in_place_ = false;
@@ -450,6 +524,68 @@ namespace novelreader
                 notify("Book, downloads and saved progress removed.");
             return;
         }
+        if (update.request.action == reader::online::Action::BatchCheckChapters)
+        {
+            std::size_t new_total = 0, updated_novels = 0, failed_novels = 0;
+            std::vector<std::string> updated_lines, failed_lines;
+            for (const auto &r : update.batch_results)
+            {
+                if (r.error.empty())
+                {
+                    refresh_online_library_item(r.manifest);
+                    if (r.added_chapters > 0)
+                    {
+                        ++updated_novels;
+                        new_total += r.added_chapters;
+                        if (updated_lines.size() < 8)
+                            updated_lines.push_back("• " + r.title + " (+" + std::to_string(r.added_chapters) + ")");
+                    }
+                }
+                else
+                {
+                    ++failed_novels;
+                    if (failed_lines.size() < 4)
+                        failed_lines.push_back("• " + r.title + ": " + r.error);
+                }
+            }
+            const std::size_t checked = update.batch_results.size();
+            retry_available_ = false;
+            if (!update.error.empty())
+            {
+                std::string msg = update.error;
+                if (new_total > 0)
+                    msg += "\nFound " + std::to_string(new_total) + " new chapters across " + std::to_string(updated_novels) + " novel(s).";
+                message_ = msg;
+                play_sound(reader::sound::Effect::Notify);
+                return;
+            }
+            if (new_total == 0 && failed_novels == 0)
+            {
+                notify("All " + std::to_string(checked) + (checked == 1 ? " online novel is" : " online novels are") + " up to date.");
+                return;
+            }
+            std::string summary = "Checked " + std::to_string(checked) + (checked == 1 ? " novel" : " novels") + ": ";
+            if (new_total > 0)
+                summary += std::to_string(new_total) + (new_total == 1 ? " new chapter" : " new chapters") +
+                           " in " + std::to_string(updated_novels) + (updated_novels == 1 ? " novel" : " novels");
+            else
+                summary += "no new chapters";
+            if (failed_novels > 0)
+                summary += ", " + std::to_string(failed_novels) + " failed";
+            summary += ".";
+            for (const auto &line : updated_lines)
+                summary += "\n" + line;
+            if (updated_novels > updated_lines.size())
+                summary += "\n• …and " + std::to_string(updated_novels - updated_lines.size()) + " more";
+            for (const auto &line : failed_lines)
+                summary += "\n" + line;
+            if (failed_novels > failed_lines.size())
+                summary += "\n• …and " + std::to_string(failed_novels - failed_lines.size()) + " more error(s)";
+            message_ = summary;
+            feedback_page_ = 0;
+            play_sound(new_total > 0 ? reader::sound::Effect::Notify : reader::sound::Effect::Error);
+            return;
+        }
         // A chapter refresh can reorder stable bookmark paths; a download can
         // replace chapter text. Refresh only the affected collection member.
         if (update.request.action != reader::online::Action::Browse)
@@ -483,6 +619,7 @@ namespace novelreader
             online_novel_ = std::move(update.novel);
             online_manifest_ = update.manifest;
             description_row_ = 0;
+            clear_online_new_chapters(online_manifest_);
             refresh_online_summary();
             online_selected_ = online_saved_chapter_;
             screen_ = Screen::Novel;
@@ -555,12 +692,17 @@ namespace novelreader
         }
         if (screen_ == Screen::Sources)
         {
-            if (pressed & SCE_CTRL_CROSS)
+            const auto source_list = reader::online::sources();
+            if ((pressed & SCE_CTRL_CROSS) && online_selected_ < source_list.size())
             {
                 source_selected_ = online_selected_;
-                online_source_ = reader::online::sources()[online_selected_].id;
+                online_source_ = source_list[online_selected_].id;
                 browse_online();
             }
+            else if (pressed & SCE_CTRL_SQUARE)
+                reload_user_sources(true);
+            else if (pressed & SCE_CTRL_TRIANGLE)
+                start_batch_check_chapters();
         }
         else if (screen_ == Screen::Catalog)
         {
@@ -653,12 +795,25 @@ namespace novelreader
             draw_chapters(true);
             return;
         }
+        const auto source_list = screen_ == Screen::Sources ? reader::online::sources() : std::vector<reader::online::Source>{};
         const auto title = screen_ == Screen::Sources ? "Online novels" : screen_ == Screen::Catalog ? "Browse / " + online_source_
                                                                                                      : online_novel_.title;
-        heading(title, screen_ == Screen::Novel ? online_novel_.author : screen_ == Screen::OnlineChapters                  ? std::to_string(offline_count_) + " chapters available offline"
-                                                                     : screen_ == Screen::Catalog && !online_query_.empty() ? "Search: " + online_query_
-                                                                                                                            : "Choose your next read");
-        const auto size = online_size(), first = reader::ui::page_first(online_selected_);
+        std::string subtitle;
+        if (screen_ == Screen::Sources)
+            subtitle = !source_issues_.empty()
+                           ? (std::to_string(source_issues_.size()) + (source_issues_.size() == 1 ? " custom source error — Start for details" : " custom source errors — Start for details"))
+                           : "Built-in & ux0:data/NovelReader/sources/";
+        else if (screen_ == Screen::Novel)
+            subtitle = online_novel_.author;
+        else if (screen_ == Screen::OnlineChapters)
+            subtitle = std::to_string(offline_count_) + " chapters available offline";
+        else if (screen_ == Screen::Catalog && !online_query_.empty())
+            subtitle = "Search: " + online_query_;
+        else
+            subtitle = "Choose your next read";
+        heading(title, subtitle);
+        const auto size = screen_ == Screen::Sources ? source_list.size() : online_size();
+        const auto first = reader::ui::page_first(online_selected_);
         for (auto i = first; i < size && i < first + list_page; ++i)
         {
             const auto y = reader::ui::library_top + static_cast<int>(i - first) * reader::ui::library_pitch;
@@ -666,8 +821,18 @@ namespace novelreader
             bool reading = false;
             if (screen_ == Screen::Sources)
             {
-                label = reader::online::sources()[i].name;
-                sub = "Browse public novels";
+                const auto &src = source_list[i];
+                label = src.name;
+                std::string host = src.home.size() > 8 ? src.home.substr(8) : src.home;
+                const auto slash = host.find('/');
+                if (slash != std::string::npos)
+                    host = host.substr(0, slash);
+                if (src.overrides_builtin)
+                    sub = "Custom override  ·  " + host;
+                else if (src.external)
+                    sub = "External source  ·  " + host;
+                else
+                    sub = "Browse public novels  ·  " + host;
             }
             else if (screen_ == Screen::Catalog)
             {

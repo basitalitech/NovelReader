@@ -698,6 +698,18 @@ int main()
                         check(ja.substr(jb.first, jb.second - jb.first) == "最初の文です。",
                               "CJK sentence_bounds_at mismatch");
                         check(reader::step_word_boundary(ja, 0, true) == 3, "CJK step_word_boundary forward failed");
+
+                        // v0.9.8: NRS4 ui_sounds persistence & backward compatibility
+                        reader::Settings s_sound;
+                        s_sound.ui_sounds = false;
+                        check(reader::save_settings(settings_path, s_sound), "save_settings with ui_sounds=false failed");
+                        check(!reader::load_settings(settings_path).ui_sounds, "ui_sounds=false did not round-trip");
+                        s_sound.ui_sounds = true;
+                        check(reader::save_settings(settings_path, s_sound), "save_settings with ui_sounds=true failed");
+                        check(reader::load_settings(settings_path).ui_sounds, "ui_sounds=true did not round-trip");
+                        // Legacy v0.9.7 NRS4 without ui_sounds defaults to true
+                        write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"\" 0 1 1 0 0 0 4 1 0\n");
+                        check(reader::load_settings(settings_path).ui_sounds, "Legacy NRS4 should default ui_sounds to true");
                   }
             }
             std::cout << "Reader tests passed\n";
