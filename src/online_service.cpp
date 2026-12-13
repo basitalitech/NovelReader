@@ -1,4 +1,5 @@
 #include "online.hpp"
+#include "dictionary.hpp"
 #include <curl/curl.h>
 #include <cerrno>
 #include <chrono>
@@ -163,7 +164,7 @@ namespace reader
                 return size * count;
             }
             int progress(void *ptr, curl_off_t, curl_off_t, curl_off_t, curl_off_t) { return static_cast<Transfer *>(ptr)->cancel ? 1 : 0; }
-            std::string http(Network &network, const std::string &assets, const std::string &source, std::string url, const std::atomic<bool> &cancel, bool artwork = false, bool updates = false)
+            std::string http(Network &network, const std::string &assets, const std::string &source, std::string url, const std::atomic<bool> &cancel, bool artwork = false, bool updates = false, bool dictionary = false)
             {
                 network.init();
 #ifdef __vita__
@@ -175,8 +176,10 @@ namespace reader
                 {
                     if (cancel)
                         throw std::runtime_error("Canceled.");
-                    if (!(updates ? url == latest_release_url : artwork ? allowed_cover_url(url)
-                                                                        : allowed_url(source, url)))
+                    if (!(dictionary ? reader::dictionary::allowed_api_url(url)
+                          : updates  ? url == latest_release_url
+                          : artwork  ? allowed_cover_url(url)
+                                     : allowed_url(source, url)))
                         throw std::runtime_error("Redirect left the allowed HTTPS hosts.");
                     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
                     if (!curl)
@@ -193,8 +196,8 @@ namespace reader
                     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
                     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
                     curl_easy_setopt(c, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
-                    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, artwork ? 5L : 15L);
-                    curl_easy_setopt(c, CURLOPT_TIMEOUT, artwork ? 10L : 40L);
+                    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, (artwork || dictionary) ? 8L : 15L);
+                    curl_easy_setopt(c, CURLOPT_TIMEOUT, artwork ? 10L : dictionary ? 15L : 40L);
                     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
                     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write);
                     curl_easy_setopt(c, CURLOPT_WRITEDATA, &transfer);
@@ -221,6 +224,8 @@ namespace reader
                         url = target;
                         continue;
                     }
+                    if (dictionary && status == 404)
+                        return std::move(transfer.bytes);
                     if (updates && status == 404)
                         throw std::runtime_error("No published release found, or the repository is unavailable.");
                     if (updates && (status == 403 || status == 429))
@@ -719,6 +724,17 @@ namespace reader
                         load_chapters(request, result);
                     else if (request.action == Action::BatchCheckChapters)
                         batch_check_chapters(request, result);
+                    else if (request.action == Action::LookupWord)
+                    {
+                        const std::string target_url = request.url;
+                        if (!reader::dictionary::allowed_api_url(target_url))
+                            throw std::runtime_error("Invalid dictionary request.");
+                        status(0, 0, "Looking up definition...");
+                        const auto bytes = transport ? transport(target_url) : http(network, assets, "", target_url, canceled, false, false, true);
+                        if (canceled)
+                            throw std::runtime_error("Lookup canceled.");
+                        result.result.text = bytes;
+                    }
                     else
                         download_chapters(request, result);
                     result.message = "Complete.";

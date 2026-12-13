@@ -1086,7 +1086,15 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 24, "System tab did not move to Sound effects");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 24, "Focus moved below Sound effects");
+            check(app.setting_row_ == 25, "System tab did not move to Read aloud (TTS)");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 26, "System tab did not move to TTS voice");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 27, "System tab did not move to TTS pitch");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 28, "System tab did not move to Online dictionary");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 28, "Focus moved below Online dictionary");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0 &&
                       reader::load_settings(settings_path).reading_font == 0,
@@ -2717,8 +2725,8 @@ struct FrontendTest
             check(app.menu_title_ == "Read aloud (TTS)" && app.menu_[0].label == "Start here", "Narration controls unavailable");
             verify_graph(app);
             const auto old_rate = app.settings_.speech_rate;
-            check(app.menu_[2].label == "Slower (" + std::to_string(old_rate - 25) + " wpm)" &&
-                      app.menu_[3].label == "Faster (" + std::to_string(old_rate + 25) + " wpm)",
+            check(app.menu_[4].label == "Slower (" + std::to_string(old_rate - 25) + " wpm)" &&
+                      app.menu_[5].label == "Faster (" + std::to_string(old_rate + 25) + " wpm)",
                   "Speech controls do not show their target speeds");
             app.perform({"Faster", 0, Command::SpeechFaster});
             check(app.settings_.speech_rate == old_rate + 25 && reader::load_settings(settings_path).speech_rate == old_rate + 25,
@@ -2726,10 +2734,10 @@ struct FrontendTest
             app.perform({"Slower", 0, Command::SpeechSlower});
             app.settings_.speech_rate = 100;
             app.show_speech();
-            check(!app.menu_[2].enabled && app.menu_[3].label == "Faster (125 wpm)", "Minimum speech speed actions are wrong");
+            check(!app.menu_[4].enabled && app.menu_[5].label == "Faster (125 wpm)", "Minimum speech speed actions are wrong");
             app.settings_.speech_rate = 350;
             app.show_speech();
-            check(!app.menu_[3].enabled && app.menu_[2].label == "Slower (325 wpm)", "Maximum speech speed actions are wrong");
+            check(!app.menu_[5].enabled && app.menu_[4].label == "Slower (325 wpm)", "Maximum speech speed actions are wrong");
             app.settings_.speech_rate = old_rate;
             app.close_menu();
             {
@@ -3706,6 +3714,106 @@ struct FrontendTest
                 reader::online::remove_downloads(manifest, rm_err);
                 std::remove(reader::progress_path(progress_directory, serial_id).c_str());
                 reader::online::reset_user_sources();
+            }
+
+            // ---- v0.9.9: TTS Disable Toggle, Mini-Player, Word Lookup & Hybrid Dictionary ----
+            {
+                bool fetched_dict_api = false;
+                auto dict_transport = [&](const std::string &url) -> std::string
+                {
+                    if (url.find("api.dictionaryapi.dev/api/v2/entries/en/novel") != std::string::npos)
+                    {
+                        fetched_dict_api = true;
+                        return "[{\"word\":\"novel\",\"phonetic\":\"/\\u02c8n\\u0252v.\\u0259l/\","
+                               "\"meanings\":[{\"partOfSpeech\":\"noun\",\"definitions\":["
+                               "{\"definition\":\"A fictitious prose narrative of book length.\"}]}]}]";
+                    }
+                    return {};
+                };
+                vita2d_pgf font{};
+                App v99(&font, reader::speech::platform_audio, dict_transport);
+                // Open a readable local book into Reader
+                v99.navigate(1);
+                v99.filter_ = reader::LibraryFilter::All;
+                v99.active_shelf_.clear();
+                v99.library_query_.clear();
+                v99.refresh_library("");
+                for (std::size_t i = 0; i < v99.order_.size(); ++i)
+                {
+                    const auto &e = v99.entries_[v99.order_[i]];
+                    if (!e.directory && !e.online && e.error.empty())
+                    {
+                        v99.selected_ = i;
+                        break;
+                    }
+                }
+                v99.open();
+                settle_reader_load(v99);
+                check(v99.screen_ == Screen::Reader && !v99.lines_.empty(), "v0.9.9 test could not open Reader");
+
+                // 1. Disabling TTS hides "Read aloud (TTS)" from Reading controls
+                v99.settings_.tts_enabled = false;
+                v99.show_more();
+                bool has_tts_item = false;
+                bool has_dict_item = false;
+                for (const auto &a : v99.menu_)
+                {
+                    if (a.command == Command::Speech)
+                        has_tts_item = true;
+                    if (a.command == Command::DictionaryLookup)
+                        has_dict_item = true;
+                }
+                check(!has_tts_item, "TTS menu item must be hidden when tts_enabled is false");
+                check(has_dict_item, "Dictionary lookup item missing from Reading controls");
+                v99.close_menu();
+                v99.settings_.tts_enabled = true;
+
+                // 2. Unified Word <-> Sentence selection + Auto-flip top/bottom + Hybrid Dictionary
+                v99.enter_passage_selection(0, true);
+                check(v99.selecting_passage_ && v99.selection_word_mode_, "Unified selection should start in word mode");
+                const std::size_t word_len = v99.selection_end_ - v99.selection_begin_;
+                v99.toggle_selection_unit();
+                check(!v99.selection_word_mode_ && (v99.selection_end_ - v99.selection_begin_) >= word_len,
+                      "Toggle to sentence mode should expand selection");
+                v99.toggle_selection_unit();
+                check(v99.selection_word_mode_, "Toggle back to word mode failed");
+                // Selecting a line near the bottom of the visible page must auto-flip overlay to top
+                const auto vis_end = v99.visible_end();
+                if (vis_end > v99.top_ + 4)
+                {
+                    const std::size_t lower_off = v99.lines_[vis_end - 1].offset;
+                    check(v99.dock_overlay_at_top(lower_off), "Lower-half selection must dock overlay at top");
+                    check(!v99.dock_overlay_at_top(v99.lines_[v99.top_].offset), "Upper-half selection must dock overlay at bottom");
+                }
+                v99.cancel_passage_selection();
+
+                v99.enter_word_lookup(0);
+                check(v99.word_lookup_mode_ && v99.word_lookup_end_ > v99.word_lookup_begin_, "Word lookup mode did not highlight a word");
+                v99.input(SCE_CTRL_RIGHT);
+                v99.cancel_word_lookup();
+                check(!v99.word_lookup_mode_, "Word lookup mode did not cancel");
+
+                v99.lookup_word("Novel");
+                check(v99.dict_open_, "Dictionary card did not open");
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+                while (v99.dict_lookup_pending_ && std::chrono::steady_clock::now() < deadline)
+                {
+                    v99.tick_online();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                check(!v99.dict_lookup_pending_ && fetched_dict_api, "Online dictionary lookup did not complete");
+                check(v99.dict_entry_.word == "novel" && !v99.dict_entry_.senses.empty(), "Dictionary entry not populated");
+                v99.draw();
+                v99.close_dictionary();
+                check(!v99.dict_open_, "Dictionary card did not close");
+
+                // Second lookup must hit local disk cache immediately without network
+                fetched_dict_api = false;
+                v99.lookup_word("novel");
+                check(v99.dict_open_ && !v99.dict_lookup_pending_ && !fetched_dict_api && v99.dict_entry_.from_cache,
+                      "Second dictionary lookup did not hit offline cache");
+                v99.close_dictionary();
+                std::remove((dicts_directory + "/cache.txt").c_str());
             }
         }
 };

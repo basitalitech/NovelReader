@@ -8,7 +8,7 @@ if(NOT NOVELREADER_HOST_TESTS AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "Vita toolchain")
 endif()
 
-project(NovelReader VERSION 0.9.8 LANGUAGES C CXX)
+project(NovelReader VERSION 0.9.9 LANGUAGES C CXX)
 option(NOVELREADER_PROFILE "Aggregate performance timings (Vita: performance.csv on clean exit)" OFF)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,7 +45,7 @@ else()
     target_link_libraries(epub_dependencies PUBLIC z)
 endif()
 
-add_library(reader_core src/reader.cpp src/epub.cpp src/library.cpp src/image_info.cpp src/layout.cpp src/controls.cpp src/online_store.cpp src/page_curl.cpp)
+add_library(reader_core src/reader.cpp src/epub.cpp src/library.cpp src/image_info.cpp src/layout.cpp src/controls.cpp src/online_store.cpp src/page_curl.cpp src/dictionary.cpp)
 target_compile_definitions(reader_core PUBLIC NOVELREADER_VERSION="${PROJECT_VERSION}")
 if(NOVELREADER_PROFILE)
     target_compile_definitions(reader_core PUBLIC NOVELREADER_PROFILE)
@@ -125,6 +125,10 @@ if(NOVELREADER_HOST_TESTS)
     target_link_libraries(reader_tests PRIVATE reader_core)
     target_compile_options(reader_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME reader_core COMMAND reader_tests)
+    add_executable(dictionary_tests tests/dictionary_tests.cpp)
+    target_link_libraries(dictionary_tests PRIVATE reader_core epub_dependencies)
+    target_compile_options(dictionary_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME hybrid_dictionary COMMAND dictionary_tests)
     add_executable(epub_tests tests/epub_tests.cpp)
     target_link_libraries(epub_tests PRIVATE reader_core epub_dependencies)
     target_compile_options(epub_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -189,7 +193,7 @@ else()
     vita_create_self(eboot.bin novelreader UNSAFE)
     include(cmake/CheckLiveAreaAssets.cmake)
     vita_create_vpk(NovelReader.vpk NVRD00001 eboot.bin
-        VERSION "00.98" NAME "NovelReader"
+        VERSION "00.99" NAME "NovelReader"
         FILE third_party/flite/COPYING licenses/flite-COPYING.txt
         FILE third_party/flite/ACKNOWLEDGEMENTS licenses/flite-ACKNOWLEDGEMENTS.txt
         FILE third_party/tinyxml2/LICENSE.txt licenses/tinyxml2-LICENSE.txt

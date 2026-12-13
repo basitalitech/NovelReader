@@ -176,6 +176,25 @@ int main()
         until([&]
               { return missing.status().state == State::Error; });
         check(!missing.status().error.empty(), "Unavailable audio needs a useful error");
+
+        // v0.9.9: Smart segmentation, normalization, sentence stepping, and voice discovery
+        {
+            Book smart;
+            smart.text = "Mr. Smith said, \"Wait!\" Then he paused...\n***\nDr. Jones smiled.";
+            const auto segs = segments(smart, 0);
+            check(segs.size() == 3, "Smart segmentation (abbreviations, quotes, scene break) failed");
+            check(segs[0].text == "Mr. Smith said, \"Wait!\"", "Quoted sentence / Mr. abbreviation split incorrectly");
+            check(segs[1].text == "Then he paused...", "Ellipsis segment mismatch");
+            check(segs[2].text == "Dr. Jones smiled.", "Scene break skip or Dr. abbreviation failed");
+            check(next_segment_offset(smart, segs[0].begin) == segs[1].begin, "next_segment_offset failed");
+            check(previous_segment_offset(smart, segs[2].begin) == segs[1].begin, "previous_segment_offset failed");
+
+            const std::string norm = normalize_speech_text("\xe2\x80\x9cHello\xe2\x80\x9d\xe2\x80\x94wait\xe2\x80\xa6!!!");
+            check(norm == "\"Hello\", wait...!", "normalize_speech_text failed");
+
+            const auto voices = discover_voices("/tmp/nonexistent_nr_voices_dir");
+            check(voices.size() == 1 && voices[0].builtin, "discover_voices must always include built-in SLT");
+        }
         std::cout << "Offline speech tests passed\n";
     }
     catch (const std::exception &e)

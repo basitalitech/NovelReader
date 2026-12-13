@@ -13,6 +13,8 @@ namespace novelreader
     const std::string ignored_path = root + "/ignored.txt";
     const std::string updates_directory = root + "/updates";
     const std::string user_sources_directory = root + "/sources";
+    const std::string voices_directory = root + "/voices";
+    const std::string dicts_directory = root + "/dicts";
 
     const Palette palettes[5] = {
         {rgb(23, 23, 25), rgb(41, 38, 46), rgb(239, 234, 225),
@@ -48,6 +50,8 @@ namespace novelreader
         immersive_ = settings_.immersive != 0;
         sound_.set_enabled(settings_.ui_sounds);
         reader::online::load_user_sources("app0:", user_sources_directory, &source_issues_);
+        refresh_speech_voices();
+        dictionary_.rescan();
         sync_custom_font();
         sync_ui_theme();
         previous_settings_ = settings_;
@@ -290,7 +294,7 @@ namespace novelreader
             fonts_.width(reader::FontRole::Heading, 23, entries_[order_[selected_]].title) > 452)
             redraw_ = true;
         // System dialogs require regular common-dialog updates even without input.
-        return redraw_ || ime_active_ || reader_busy_ || page_turn_until_ || scroll_until_ || bars_until_ ||
+        return redraw_ || ime_active_ || reader_busy_ || dict_lookup_pending_ || page_turn_until_ || scroll_until_ || bars_until_ ||
                focus_anim_until_ || toast_fading || (auto_scroll_active_ && !auto_scroll_paused_);
     }
     void App::step_frame()
@@ -423,6 +427,8 @@ namespace novelreader
         }
         if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_ && !reader_busy_)
             draw_quick_hud();
+        if (screen_ == Screen::Reader && dict_open_ && menu_.empty() && !feedback_active() && !reader_busy_)
+            draw_dictionary_card();
         draw_feedback();
         if (!menu_.empty())
             draw_menu();
@@ -646,6 +652,10 @@ namespace novelreader
             focus_input(pressed);
             return focus_result_;
         }
+        if (screen_ == Screen::Reader && dict_open_)
+            return input_dictionary(pressed);
+        if (screen_ == Screen::Reader && word_lookup_mode_)
+            return input_word_lookup(pressed);
         if (screen_ == Screen::Reader && quick_hud_open_)
             return input_quick_hud(pressed);
         if (screen_ == Screen::Reader && selecting_passage_)
@@ -898,10 +908,17 @@ namespace novelreader
                 end_inspection();
             return true;
         }
+        if (screen_ == Screen::Reader && dict_open_ && menu_.empty() && !feedback_active())
+            return gesture_dictionary(gesture);
+        if (screen_ == Screen::Reader && word_lookup_mode_ && menu_.empty() && !feedback_active() && !online_busy_)
+            return gesture_word_lookup(gesture);
         if (screen_ == Screen::Reader && quick_hud_open_ && menu_.empty() && !feedback_active() && !online_busy_)
             return gesture_quick_hud(gesture);
         if (screen_ == Screen::Reader && selecting_passage_ && menu_.empty() && !feedback_active() && !online_busy_)
             return gesture_passage_selection(gesture);
+        if (screen_ == Screen::Reader && menu_.empty() && !feedback_active() && !online_busy_ &&
+            gesture.kind == GestureKind::Tap && gesture_tts_mini_player(gesture))
+            return true;
         if (gesture.kind == GestureKind::Drag || gesture.kind == GestureKind::Release)
         {
             if (can_drag_library())
@@ -990,7 +1007,7 @@ namespace novelreader
                                 commit_settings_live(row == 1 || row == 2);
                             }
                         }
-                        else if (row == 14 || row == 17 || row == 22 || row == 24)
+                        else if (row == 14 || row == 17 || row == 22 || row == 24 || row == 25 || row == 28)
                         {
                             const auto sw = reader::ui::settings_toggle(slot, setting_first_);
                             if (x >= sw.x - 16)
@@ -1006,6 +1023,20 @@ namespace novelreader
                                     if (settings_.ui_sounds)
                                         play_sound(reader::sound::Effect::Confirm);
                                 }
+                                else if (row == 25)
+                                {
+                                    settings_.tts_enabled = !settings_.tts_enabled;
+                                    if (!settings_.tts_enabled)
+                                    {
+                                        speech_.stop();
+                                        speech_deadline_ = 0;
+                                        speech_seen_ = reader::speech::State::Idle;
+                                        speech_active_begin_ = speech_active_end_ = 0;
+                                        reader::speech::Player::release_external_voice();
+                                    }
+                                }
+                                else if (row == 28)
+                                    settings_.dictionary_online = !settings_.dictionary_online;
                                 else
                                     settings_.library_show_titles = !settings_.library_show_titles;
                                 commit_settings_live(false);
@@ -2120,6 +2151,11 @@ namespace novelreader
             break;
         case Command::SpeechToggle:
         {
+            if (!settings_.tts_enabled)
+            {
+                notify("Read aloud (TTS) is disabled in Settings → System.");
+                break;
+            }
             const auto state = speech_.status().state;
             if (state == reader::speech::State::Speaking)
                 speech_.pause(true);
@@ -2133,8 +2169,80 @@ namespace novelreader
         case Command::SpeechStop:
             speech_.stop();
             speech_deadline_ = 0;
+            speech_seen_ = reader::speech::State::Idle;
+            speech_active_begin_ = speech_active_end_ = 0;
             save();
             show_speech();
+            break;
+        case Command::SpeechPrevSentence:
+            skip_speech_sentence(false);
+            break;
+        case Command::SpeechNextSentence:
+            skip_speech_sentence(true);
+            break;
+        case Command::SpeechVoiceMenu:
+            show_speech_voices();
+            break;
+        case Command::SpeechSelectVoice:
+            if (action.index < speech_voices_.size())
+            {
+                settings_.speech_voice = speech_voices_[action.index].id;
+                previous_settings_.speech_voice = settings_.speech_voice;
+                reader::save_settings(settings_path, settings_);
+                notify("TTS voice: " + speech_voices_[action.index].name);
+                if (speech_seen_ == reader::speech::State::Speaking || speech_seen_ == reader::speech::State::Paused)
+                    start_narration_at(speech_active_begin_ ? speech_active_begin_ : speech_offset_);
+            }
+            show_speech();
+            break;
+        case Command::SpeechPitchDown:
+        case Command::SpeechPitchUp:
+            settings_.speech_pitch = std::max(reader::speech_pitch_min,
+                                              std::min(reader::speech_pitch_max,
+                                                       settings_.speech_pitch + (action.command == Command::SpeechPitchDown ? -1 : 1)));
+            previous_settings_.speech_pitch = settings_.speech_pitch;
+            speech_.pitch(settings_.speech_pitch);
+            reader::save_settings(settings_path, settings_);
+            show_speech();
+            break;
+        case Command::SpeechReadFromSelection:
+            if (settings_.tts_enabled && !lines_.empty())
+            {
+                if (const auto *ann = annotations_.find(active_annotation_id_))
+                    start_narration_at(ann->begin);
+                else if (selecting_passage_)
+                {
+                    const auto off = selection_begin_;
+                    cancel_passage_selection();
+                    start_narration_at(off);
+                }
+            }
+            break;
+        case Command::DictionaryLookup:
+            if (!lines_.empty())
+                enter_word_lookup(lines_[top_].offset);
+            break;
+        case Command::DictionaryDefineWord:
+            if (const auto *ann = annotations_.find(active_annotation_id_))
+            {
+                const auto wb = reader::dictionary::word_bounds_at(book_.text, ann->begin);
+                if (wb.second > wb.first)
+                    lookup_word(book_.text.substr(wb.first, wb.second - wb.first), wb.first, wb.second);
+                else
+                    lookup_word(ann->quote, ann->begin, ann->end);
+            }
+            break;
+        case Command::DictionarySearchWord:
+            open_keyboard(KeyboardPurpose::DictionarySearch, u"Look up word in dictionary", dict_query_);
+            break;
+        case Command::DictionaryPronounce:
+            if (settings_.tts_enabled && !dict_query_.empty())
+            {
+                const std::string word = !dict_entry_.word.empty() ? dict_entry_.word : dict_query_;
+                speech_.speak_word(word, std::min(settings_.speech_rate, 175), resolved_speech_voice_path(), settings_.speech_pitch);
+                speech_seen_ = reader::speech::State::Idle;
+                speech_active_begin_ = speech_active_end_ = 0;
+            }
             break;
         case Command::SpeechAutoAdvance:
             settings_.speech_auto_advance = !settings_.speech_auto_advance;

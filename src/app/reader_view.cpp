@@ -213,6 +213,14 @@ namespace novelreader
             {
                 if (auto_scroll_active_ && !auto_scroll_paused_)
                     adjust_auto_scroll_speed(-1);
+                else if (speech_seen_ == reader::speech::State::Speaking)
+                {
+                    settings_.speech_rate = std::max(100, settings_.speech_rate - 25);
+                    previous_settings_.speech_rate = settings_.speech_rate;
+                    speech_.rate(settings_.speech_rate);
+                    reader::save_settings(settings_path, settings_);
+                    notify("TTS speed: " + std::to_string(settings_.speech_rate) + " wpm");
+                }
                 else
                     step_reading(false);
             }
@@ -220,6 +228,14 @@ namespace novelreader
             {
                 if (auto_scroll_active_ && !auto_scroll_paused_)
                     adjust_auto_scroll_speed(1);
+                else if (speech_seen_ == reader::speech::State::Speaking)
+                {
+                    settings_.speech_rate = std::min(350, settings_.speech_rate + 25);
+                    previous_settings_.speech_rate = settings_.speech_rate;
+                    speech_.rate(settings_.speech_rate);
+                    reader::save_settings(settings_path, settings_);
+                    notify("TTS speed: " + std::to_string(settings_.speech_rate) + " wpm");
+                }
                 else
                     step_reading(true);
             }
@@ -379,8 +395,12 @@ namespace novelreader
         close_quick_hud(false);
         stop_auto_scroll(false);
         cancel_passage_selection();
+        cancel_word_lookup();
+        close_dictionary();
         end_inspection();
         speech_.stop();
+        speech_seen_ = reader::speech::State::Idle;
+        speech_active_begin_ = speech_active_end_ = 0;
         page_turn_until_ = 0;
         drag_axis_ = 0;
         scroll_until_ = 0;
@@ -413,19 +433,87 @@ namespace novelreader
         book_search_.cancel();
         book_search_.matches.clear();
     }
+    void App::refresh_speech_voices()
+    {
+        speech_voices_ = reader::speech::discover_voices(voices_directory);
+        if (speech_voices_.empty())
+            speech_voices_.push_back({"", "SLT (Built-in)", "eng", "", true});
+    }
+    int App::speech_voice_index() const
+    {
+        if (settings_.speech_voice.empty())
+            return 0;
+        for (std::size_t i = 0; i < speech_voices_.size(); ++i)
+            if (speech_voices_[i].id == settings_.speech_voice)
+                return static_cast<int>(i);
+        return 0;
+    }
+    std::string App::resolved_speech_voice_path() const
+    {
+        if (settings_.speech_voice.empty())
+            return {};
+        for (const auto &v : speech_voices_)
+            if (v.id == settings_.speech_voice)
+                return v.path;
+        return {};
+    }
+    void App::show_speech_voices()
+    {
+        refresh_speech_voices();
+        focus_memory_.erase(100);
+        menu_title_ = "TTS voice";
+        menu_.clear();
+        for (std::size_t i = 0; i < speech_voices_.size(); ++i)
+        {
+            const auto &v = speech_voices_[i];
+            std::string label = v.name;
+            if (!v.builtin && !v.language.empty())
+                label += " (" + v.language + ")";
+            menu_.push_back({label, 0, Command::SpeechSelectVoice, true, i});
+        }
+        menu_selected_ = static_cast<std::size_t>(std::max(0, speech_voice_index()));
+        ++folder_revision_;
+    }
+    void App::skip_speech_sentence(bool forward)
+    {
+        if (!settings_.tts_enabled || lines_.empty() || book_.text.empty())
+            return;
+        const std::size_t base = speech_active_begin_ ? speech_active_begin_ : speech_offset_;
+        const std::size_t target = forward ? reader::speech::next_segment_offset(book_, base)
+                                           : reader::speech::previous_segment_offset(book_, base);
+        start_narration_at(target);
+    }
     void App::show_speech()
     {
+        if (!settings_.tts_enabled)
+        {
+            notify("Read aloud (TTS) is disabled in Settings → System.");
+            return;
+        }
+        if (speech_voices_.empty())
+            refresh_speech_voices();
         focus_memory_.erase(100);
         menu_title_ = "Read aloud (TTS)";
         const auto state = speech_.status().state;
         const bool playing = state == reader::speech::State::Speaking;
         const bool paused = state == reader::speech::State::Paused;
+        const int v_idx = speech_voice_index();
+        const std::string v_name = (v_idx >= 0 && v_idx < static_cast<int>(speech_voices_.size()))
+                                       ? speech_voices_[static_cast<std::size_t>(v_idx)].name
+                                       : std::string("SLT (Built-in)");
+        const char *pitch_names[] = {"Very low", "Low", "Normal", "High", "Very high"};
+        const int p_idx = std::max(0, std::min(4, settings_.speech_pitch - reader::speech_pitch_min));
         menu_ = {{playing ? "Pause narration" : paused ? "Resume narration"
                                                        : "Start here",
                   0, Command::SpeechToggle, !lines_.empty()},
                  {"Stop narration", 0, Command::SpeechStop, playing || paused},
+                 {"Previous sentence", 0, Command::SpeechPrevSentence, playing || paused},
+                 {"Next sentence", 0, Command::SpeechNextSentence, playing || paused},
                  {"Slower (" + std::to_string(std::max(100, settings_.speech_rate - 25)) + " wpm)", 0, Command::SpeechSlower, settings_.speech_rate > 100},
                  {"Faster (" + std::to_string(std::min(350, settings_.speech_rate + 25)) + " wpm)", 0, Command::SpeechFaster, settings_.speech_rate < 350},
+                 {"Pitch: " + std::string(pitch_names[p_idx]) + " (+)", 0, Command::SpeechPitchUp, settings_.speech_pitch < reader::speech_pitch_max},
+                 {"Pitch: " + std::string(pitch_names[p_idx]) + " (-)", 0, Command::SpeechPitchDown, settings_.speech_pitch > reader::speech_pitch_min},
+                 {"Voice: " + v_name, 0, Command::SpeechVoiceMenu},
                  {settings_.speech_auto_advance ? "Next chapter: On" : "Next chapter: Off", 0, Command::SpeechAutoAdvance},
                  {speech_deadline_ ? "Sleep timer: On" : "Sleep timer", 0, Command::SpeechTimerMenu, playing || paused}};
         menu_selected_ = 0;
@@ -437,12 +525,16 @@ namespace novelreader
             return;
         using reader::speech::State;
         auto status = speech_.status();
+        // When dictionary pronunciation runs, speech_seen_ stays Idle so we don't hijack reader state.
+        if (dict_open_ && speech_seen_ == State::Idle)
+            return;
         if (screen_ != Screen::Reader)
         {
             if (status.state != State::Idle)
                 speech_.stop();
             speech_deadline_ = 0;
             speech_seen_ = State::Idle;
+            speech_active_begin_ = speech_active_end_ = 0;
             return;
         }
         if (speech_deadline_ && sceKernelGetProcessTimeWide() >= speech_deadline_ && !lines_.empty())
@@ -450,6 +542,7 @@ namespace novelreader
             speech_deadline_ = 0;
             speech_.stop();
             speech_seen_ = State::Idle;
+            speech_active_begin_ = speech_active_end_ = 0;
             end_inspection();
             top_ = reader::block_at_offset(lines_, status.playback_offset);
             if (save())
@@ -464,13 +557,35 @@ namespace novelreader
         }
         if ((status.state == State::Speaking || status.state == State::Paused || status.state == State::Finished) && !lines_.empty())
         {
-            // Follow the spoken sentence only when it advances, allowing manual page browsing.
-            if (status.offset != speech_offset_)
+            const std::size_t active_begin = status.playback_end > status.playback_begin ? status.playback_begin : status.offset;
+            const std::size_t active_end = status.playback_end > status.playback_begin ? status.playback_end : status.offset;
+            if (active_begin != speech_active_begin_ || active_end != speech_active_end_)
+            {
+                speech_active_begin_ = active_begin;
+                speech_active_end_ = active_end;
+                redraw_ = true;
+            }
+            // Follow the spoken sentence calmly: turn/snap page only when the active sentence leaves the visible page.
+            if (active_begin != speech_offset_)
             {
                 end_inspection();
                 redraw_ = true;
-                speech_offset_ = status.offset;
-                top_ = reader::block_at_offset(lines_, status.offset);
+                speech_offset_ = active_begin;
+                const std::size_t blk = reader::block_at_offset(lines_, active_begin);
+                if (blk < top_ || blk >= visible_end())
+                {
+                    // Snap to the page start containing blk for calm page-by-page reading.
+                    std::size_t page_start = blk;
+                    if (!pages_.empty())
+                    {
+                        auto it = std::upper_bound(pages_.begin(), pages_.end(), blk);
+                        if (it != pages_.begin())
+                            page_start = *(--it);
+                        else
+                            page_start = pages_.front();
+                    }
+                    top_ = page_start;
+                }
             }
         }
         if (status.state != speech_seen_)
@@ -479,10 +594,12 @@ namespace novelreader
             if (status.state == State::Error)
             {
                 speech_deadline_ = 0;
+                speech_active_begin_ = speech_active_end_ = 0;
                 notify(status.error);
             }
             if (status.state == State::Finished)
             {
+                speech_active_begin_ = speech_active_end_ = 0;
                 const auto next = chapter_ + 1;
                 const bool ready = next < publication_.chapters.size() &&
                                    (!publication_.online || (next < offline_chapters_.size() && offline_chapters_[next]));
@@ -1087,10 +1204,23 @@ namespace novelreader
     }
     void App::start_narration()
     {
+        if (lines_.empty())
+            return;
+        start_narration_at(lines_[top_].offset);
+    }
+    void App::start_narration_at(std::size_t offset)
+    {
+        if (!settings_.tts_enabled || lines_.empty())
+            return;
         stop_auto_scroll(false);
-        speech_offset_ = lines_[top_].offset;
+        if (speech_voices_.empty())
+            refresh_speech_voices();
+        speech_offset_ = offset;
+        speech_active_begin_ = offset;
+        speech_active_end_ = offset;
         speech_seen_ = reader::speech::State::Speaking;
-        speech_.start(book_, speech_offset_, settings_.speech_rate);
+        speech_.start(book_, offset, settings_.speech_rate, resolved_speech_voice_path(), settings_.speech_pitch);
+        redraw_ = true;
     }
     bool App::change_chapter(std::size_t index, std::size_t offset, bool at_end, const std::string &fragment, bool allow_fetch,
                         const reader::perf::ReaderLoad *book_load)
@@ -1827,8 +1957,13 @@ namespace novelreader
 
         if (auto_scroll_active_)
             draw_auto_scroll_bar();
+        if ((speech_seen_ == reader::speech::State::Speaking || speech_seen_ == reader::speech::State::Paused) &&
+            !quick_hud_open_ && !selecting_passage_ && !word_lookup_mode_ && !dict_open_ && menu_.empty())
+            draw_tts_mini_player();
         if (selecting_passage_)
             draw_passage_selection_bar();
+        if (word_lookup_mode_)
+            draw_word_lookup_bar();
 
         if (immersive_)
             return;
@@ -2027,6 +2162,47 @@ namespace novelreader
                         vita2d_draw_rectangle(x0 - 2, hl_top - 2, 3, hl_h + 4, selection_adjust_start_ ? palette().accent : accent);
                     if (selection_end_ > line_begin && selection_end_ <= line_end)
                         vita2d_draw_rectangle(x1, hl_top - 2, 3, hl_h + 4, !selection_adjust_start_ ? palette().accent : accent);
+                }
+            }
+            if ((speech_seen_ == reader::speech::State::Speaking || speech_seen_ == reader::speech::State::Paused) &&
+                speech_active_end_ > speech_active_begin_ &&
+                speech_active_end_ > line_begin && speech_active_begin_ < line_end)
+            {
+                const std::size_t lo = speech_active_begin_ > line_begin ? speech_active_begin_ - line_begin : 0;
+                const std::size_t hi = std::min(line.text.size(), speech_active_end_ - line_begin);
+                if (hi > lo)
+                {
+                    const int x0 = x_at_byte(lo);
+                    const int x1 = x_at_byte(hi);
+                    if (x1 > x0)
+                    {
+                        const unsigned fill = reader::visual::tts_highlight_fill_color(settings_.theme);
+                        const unsigned accent = reader::visual::tts_highlight_accent_color(settings_.theme);
+                        vita2d_draw_rectangle(x0 - 2, hl_top, (x1 - x0) + 4, hl_h, fill);
+                        vita2d_draw_rectangle(x0 - 2, hl_top + hl_h - 2, (x1 - x0) + 4, 2, accent);
+                    }
+                }
+            }
+            if ((word_lookup_mode_ && word_lookup_end_ > word_lookup_begin_ &&
+                 word_lookup_end_ > line_begin && word_lookup_begin_ < line_end) ||
+                (dict_open_ && dict_anchor_end_ > dict_anchor_begin_ &&
+                 dict_anchor_end_ > line_begin && dict_anchor_begin_ < line_end))
+            {
+                const std::size_t a_begin = word_lookup_mode_ ? word_lookup_begin_ : dict_anchor_begin_;
+                const std::size_t a_end = word_lookup_mode_ ? word_lookup_end_ : dict_anchor_end_;
+                const std::size_t lo = a_begin > line_begin ? a_begin - line_begin : 0;
+                const std::size_t hi = std::min(line.text.size(), a_end - line_begin);
+                if (hi > lo)
+                {
+                    const int x0 = x_at_byte(lo);
+                    const int x1 = x_at_byte(hi);
+                    if (x1 > x0)
+                    {
+                        const unsigned fill = reader::visual::tts_highlight_fill_color(settings_.theme);
+                        const unsigned accent = reader::visual::tts_highlight_accent_color(settings_.theme);
+                        vita2d_draw_rectangle(x0 - 2, hl_top, (x1 - x0) + 4, hl_h, fill);
+                        vita2d_draw_rectangle(x0 - 2, hl_top + hl_h - 2, (x1 - x0) + 4, 2, accent);
+                    }
                 }
             }
         }
@@ -2274,6 +2450,14 @@ namespace novelreader
     {
         if (index == 0)
         {
+            if (!settings_.tts_enabled)
+            {
+                close_quick_hud(true);
+                if (!lines_.empty())
+                    enter_word_lookup(lines_[top_].offset);
+                redraw_ = true;
+                return;
+            }
             const auto state = speech_.status().state;
             if (state == reader::speech::State::Speaking)
                 speech_.pause(true);
@@ -2683,13 +2867,14 @@ namespace novelreader
         // Row 3: Quick Action Pill Buttons (TTS, Bar, Auto-scroll, Highlight, Settings)
         {
             const auto speech_state = speech_.status().state;
-            const std::string tts_label = speech_state == reader::speech::State::Speaking ? "Pause TTS"
+            const std::string tts_label = !settings_.tts_enabled ? "Define"
+                                          : speech_state == reader::speech::State::Speaking ? "Pause TTS"
                                           : speech_state == reader::speech::State::Paused ? "Resume TTS"
                                                                                           : "TTS";
             const std::string bar_label = immersive_ ? "Show bar" : "Hide bar";
             const std::string scroll_label = auto_scroll_active_ ? (auto_scroll_paused_ ? "Resume" : "Pause") : "Auto-scroll";
             const std::string pill_labels[5] = {tts_label, bar_label, scroll_label, "Highlight", "Settings"};
-            const Icon pill_icons[5] = {Icon::Play, Icon::Moon, Icon::PlayCircle, Icon::BookmarkFilled, Icon::Settings};
+            const Icon pill_icons[5] = {settings_.tts_enabled ? Icon::Play : Icon::Search, Icon::Moon, Icon::PlayCircle, Icon::BookmarkFilled, Icon::Settings};
             for (int i = 0; i < QuickHud::action_count; ++i)
             {
                 auto action_box = QuickHud::action_pill(i, portrait);
@@ -3207,22 +3392,128 @@ namespace novelreader
         return reader::save_annotations(reader::annotations_path(progress_directory, active_filename_), annotations_);
     }
 
-    void App::enter_passage_selection(std::size_t initial_offset)
+    int App::selection_screen_y(std::size_t offset) const
+    {
+        if (lines_.empty())
+            return 0;
+        if (is_two_column())
+        {
+            const auto spread = reader::ui::book_spread_geometry(immersive_, settings_.margin);
+            const auto left_end = visible_end_single(top_);
+            int by = spread.left_text.y;
+            for (auto i = top_; i < left_end; ++i)
+            {
+                const std::size_t lend = lines_[i].offset + lines_[i].text.size();
+                if (offset >= lines_[i].offset && offset <= lend)
+                    return by + lines_[i].height / 2;
+                by += lines_[i].height;
+            }
+            if (left_end < lines_.size() && !lines_[top_].standalone && !lines_[left_end].standalone)
+            {
+                const auto right_end = visible_end_single(left_end);
+                by = spread.right_text.y;
+                for (auto i = left_end; i < right_end; ++i)
+                {
+                    const std::size_t lend = lines_[i].offset + lines_[i].text.size();
+                    if (offset >= lines_[i].offset && offset <= lend)
+                        return by + lines_[i].height / 2;
+                    by += lines_[i].height;
+                }
+            }
+            return spread.left_text.y;
+        }
+        const auto window = reading_window();
+        int by = window.y;
+        for (auto i = window.first; i < window.end; ++i)
+        {
+            const std::size_t lend = lines_[i].offset + lines_[i].text.size();
+            if (offset >= lines_[i].offset && offset <= lend)
+                return by + lines_[i].height / 2;
+            by += lines_[i].height;
+        }
+        return window.y;
+    }
+
+    bool App::dock_overlay_at_top(std::size_t offset) const
+    {
+        return selection_screen_y(offset) >= canvas_height() / 2;
+    }
+
+    int App::overlay_bar_y(std::size_t anchor_offset) const
+    {
+        const int bar_h = 60;
+        if (dock_overlay_at_top(anchor_offset))
+            return immersive_ ? 10 : 54;
+        const int bottom_pad = bottom_status_bar_visible() ? 40 : 8;
+        return canvas_height() - bar_h - bottom_pad;
+    }
+
+    void App::enter_passage_selection(std::size_t initial_offset, bool word_first)
     {
         if (screen_ != Screen::Reader || lines_.empty() || book_.text.empty())
             return;
         stop_auto_scroll(false);
-        const auto bounds = reader::sentence_bounds_at(book_.text, initial_offset);
+        cancel_word_lookup();
+        std::pair<std::size_t, std::size_t> bounds{0, 0};
+        bool in_word_mode = word_first;
+        if (word_first)
+        {
+            bounds = reader::dictionary::word_bounds_at(book_.text, initial_offset);
+            if (bounds.second <= bounds.first)
+            {
+                bounds = reader::sentence_bounds_at(book_.text, initial_offset);
+                in_word_mode = false;
+            }
+        }
+        else
+        {
+            bounds = reader::sentence_bounds_at(book_.text, initial_offset);
+        }
         if (bounds.second <= bounds.first)
         {
             notify("No selectable text on this page.");
             return;
         }
         selecting_passage_ = true;
+        selection_word_mode_ = in_word_mode;
         selection_adjust_start_ = false;
+        selection_tap_offset_ = initial_offset;
         selection_begin_ = bounds.first;
         selection_end_ = bounds.second;
         selection_color_ = std::max(0, std::min(reader::highlight_color_count - 1, settings_.highlight_default_color));
+        redraw_ = true;
+    }
+
+    void App::toggle_selection_unit()
+    {
+        if (!selecting_passage_ || book_.text.empty())
+            return;
+        const std::size_t anchor = (selection_tap_offset_ >= selection_begin_ && selection_tap_offset_ < selection_end_)
+                                       ? selection_tap_offset_
+                                       : selection_begin_;
+        if (selection_word_mode_)
+        {
+            const auto sb = reader::sentence_bounds_at(book_.text, anchor);
+            if (sb.second > sb.first)
+            {
+                selection_begin_ = sb.first;
+                selection_end_ = sb.second;
+            }
+            selection_word_mode_ = false;
+            selection_adjust_start_ = false;
+        }
+        else
+        {
+            const auto wb = reader::dictionary::word_bounds_at(book_.text, anchor);
+            if (wb.second > wb.first)
+            {
+                selection_begin_ = wb.first;
+                selection_end_ = wb.second;
+                selection_tap_offset_ = wb.first;
+                selection_word_mode_ = true;
+            }
+        }
+        play_sound(reader::sound::Effect::Focus);
         redraw_ = true;
     }
 
@@ -3301,22 +3592,70 @@ namespace novelreader
             redraw_ = true;
             return true;
         }
-        if (pressed & SCE_CTRL_LTRIGGER)
+        if (pressed & SCE_CTRL_SELECT)
         {
-            selection_adjust_start_ = true;
-            redraw_ = true;
+            const std::size_t off = (selection_tap_offset_ >= selection_begin_ && selection_tap_offset_ < selection_end_)
+                                        ? selection_tap_offset_
+                                        : selection_begin_;
+            const auto wb = reader::dictionary::word_bounds_at(book_.text, off);
+            cancel_passage_selection();
+            if (wb.second > wb.first)
+                lookup_word(book_.text.substr(wb.first, wb.second - wb.first), wb.first, wb.second);
+            else
+                notify("No word found to look up.");
             return true;
         }
-        if (pressed & SCE_CTRL_RTRIGGER)
+        if (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))
         {
-            selection_adjust_start_ = false;
+            if (selection_word_mode_)
+            {
+                toggle_selection_unit();
+                selection_adjust_start_ = (pressed & SCE_CTRL_LTRIGGER) != 0;
+            }
+            else
+            {
+                selection_adjust_start_ = (pressed & SCE_CTRL_LTRIGGER) != 0;
+            }
             redraw_ = true;
             return true;
         }
         if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))
         {
             const bool forward = (pressed & SCE_CTRL_RIGHT) != 0;
-            if (selection_adjust_start_)
+            if (selection_word_mode_)
+            {
+                std::size_t probe = forward ? selection_end_ : selection_begin_;
+                if (forward)
+                {
+                    while (probe < book_.text.size())
+                    {
+                        const auto wb = reader::dictionary::word_bounds_at(book_.text, probe);
+                        if (wb.second > wb.first && wb.first >= selection_end_)
+                        {
+                            selection_begin_ = wb.first;
+                            selection_end_ = wb.second;
+                            selection_tap_offset_ = wb.first;
+                            break;
+                        }
+                        const auto nxt = reader::step_word_boundary(book_.text, probe, true);
+                        if (nxt <= probe)
+                            break;
+                        probe = nxt;
+                    }
+                }
+                else if (probe > 0)
+                {
+                    const std::size_t prev = reader::step_word_boundary(book_.text, probe, false);
+                    const auto wb = reader::dictionary::word_bounds_at(book_.text, prev);
+                    if (wb.second > wb.first)
+                    {
+                        selection_begin_ = wb.first;
+                        selection_end_ = wb.second;
+                        selection_tap_offset_ = wb.first;
+                    }
+                }
+            }
+            else if (selection_adjust_start_)
             {
                 const auto next = reader::step_word_boundary(book_.text, selection_begin_, forward);
                 if (next < selection_end_)
@@ -3334,10 +3673,22 @@ namespace novelreader
         if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN))
         {
             const bool down = (pressed & SCE_CTRL_DOWN) != 0;
-            const std::size_t cur_off = selection_adjust_start_ ? selection_begin_ : (selection_end_ > 0 ? selection_end_ - 1 : 0);
+            const std::size_t cur_off = selection_word_mode_ ? selection_begin_
+                                        : selection_adjust_start_ ? selection_begin_
+                                                                  : (selection_end_ > 0 ? selection_end_ - 1 : 0);
             const std::size_t blk = reader::block_at_offset(lines_, cur_off);
             const std::size_t target = down ? std::min(lines_.size() - 1, blk + 1) : (blk > 0 ? blk - 1 : 0);
-            if (selection_adjust_start_)
+            if (selection_word_mode_)
+            {
+                const auto wb = reader::dictionary::word_bounds_at(book_.text, lines_[target].offset);
+                if (wb.second > wb.first)
+                {
+                    selection_begin_ = wb.first;
+                    selection_end_ = wb.second;
+                    selection_tap_offset_ = wb.first;
+                }
+            }
+            else if (selection_adjust_start_)
             {
                 const std::size_t cand = lines_[target].offset;
                 if (cand < selection_end_)
@@ -3361,38 +3712,72 @@ namespace novelreader
         if (gesture.kind != GestureKind::Tap && gesture.kind != GestureKind::Drag)
             return true;
         const int x = static_cast<int>(gesture.x), y = static_cast<int>(gesture.y);
-        const int ch = canvas_height();
-        const int bottom_pad = bottom_status_bar_visible() ? 40 : 4;
-        const int bar_top = ch - 58 - bottom_pad;
-        if (gesture.kind == GestureKind::Tap && y >= bar_top && y < bar_top + 58)
+        const int bar_h = 60;
+        const int bar_top = overlay_bar_y(selection_begin_);
+        const int bar_x = 16;
+        const int bar_w = canvas_width() - 32;
+        if (gesture.kind == GestureKind::Tap && y >= bar_top && y < bar_top + bar_h && x >= bar_x && x < bar_x + bar_w)
         {
-            const int cw = canvas_width();
-            if (x < cw / 4)
+            // Left color swatch (44 px) + 5 equal action pills: [Word/Sent] [Define] [Note] [Save] [Cancel]
+            if (x < bar_x + 44)
+            {
                 selection_color_ = (selection_color_ + 1) % reader::highlight_color_count;
-            else if (x < cw / 2)
-                commit_passage_selection(true);
-            else if (x < 3 * cw / 4)
-                commit_passage_selection(false);
+            }
             else
-                cancel_passage_selection();
+            {
+                const int pills_x = bar_x + 46;
+                const int pills_w = bar_w - 54;
+                const int idx = std::max(0, std::min(4, (x - pills_x) * 5 / std::max(1, pills_w)));
+                if (idx == 0)
+                    toggle_selection_unit();
+                else if (idx == 1)
+                {
+                    const std::size_t off = (selection_tap_offset_ >= selection_begin_ && selection_tap_offset_ < selection_end_)
+                                                ? selection_tap_offset_
+                                                : selection_begin_;
+                    const auto wb = reader::dictionary::word_bounds_at(book_.text, off);
+                    cancel_passage_selection();
+                    if (wb.second > wb.first)
+                        lookup_word(book_.text.substr(wb.first, wb.second - wb.first), wb.first, wb.second);
+                }
+                else if (idx == 2)
+                    commit_passage_selection(true);
+                else if (idx == 3)
+                    commit_passage_selection(false);
+                else
+                    cancel_passage_selection();
+            }
             redraw_ = true;
             return true;
         }
         const std::size_t off = offset_at_point(x, y);
         if (off < book_.text.size())
         {
-            const auto b = reader::sentence_bounds_at(book_.text, off);
-            if (selection_adjust_start_)
+            if (selection_word_mode_)
             {
-                if (b.first < selection_end_)
-                    selection_begin_ = b.first;
+                const auto wb = reader::dictionary::word_bounds_at(book_.text, off);
+                if (wb.second > wb.first)
+                {
+                    selection_begin_ = wb.first;
+                    selection_end_ = wb.second;
+                    selection_tap_offset_ = wb.first;
+                }
             }
             else
             {
-                if (b.second > selection_begin_)
-                    selection_end_ = b.second;
-                else if (b.first < selection_begin_)
-                    selection_begin_ = b.first;
+                const auto b = reader::sentence_bounds_at(book_.text, off);
+                if (selection_adjust_start_)
+                {
+                    if (b.first < selection_end_)
+                        selection_begin_ = b.first;
+                }
+                else
+                {
+                    if (b.second > selection_begin_)
+                        selection_end_ = b.second;
+                    else if (b.first < selection_begin_)
+                        selection_begin_ = b.first;
+                }
             }
             redraw_ = true;
         }
@@ -3402,26 +3787,39 @@ namespace novelreader
     void App::draw_passage_selection_bar() const
     {
         using namespace reader::visual;
-        const int cw = canvas_width(), ch = canvas_height();
+        const int cw = canvas_width();
         const auto &t = active_theme();
-        const int bar_h = 58;
-        const int bottom_pad = bottom_status_bar_visible() ? 40 : 4;
-        const int bar_y = ch - bar_h - bottom_pad + draw_y_offset_;
+        const int bar_h = 60;
+        const int bar_y = overlay_bar_y(selection_begin_) + draw_y_offset_;
         if (bar_y + bar_h < 0 || bar_y > 544)
             return;
         const int bar_x = 16;
         const int bar_w = cw - 32;
         card(bar_x, bar_y, bar_w, bar_h, CardStyle::Elevated, false, 10);
-        const char *color_names[] = {"Yellow", "Green", "Blue", "Pink"};
         const auto c = static_cast<reader::HighlightColor>(selection_color_);
-        color_swatch(bar_x + 22, bar_y + bar_h / 2, 8, highlight_accent_color(c), t.text, true);
-        const std::string handle = selection_adjust_start_ ? "Handle: Start (L/R)" : "Handle: End (L/R)";
-        const std::string line1 = std::string(color_names[selection_color_]) + "  ·  " + handle;
-        const std::string line2 = is_portrait()
-                                      ? "D-pad: adjust · □ Color · △ Note · Confirm"
-                                      : "D-pad: adjust  ·  Square: color  ·  Triangle: add note  ·  Confirm: save  ·  Cancel: exit";
-        fonts_.draw(reader::FontRole::Heading, 18, bar_x + 40, bar_y + 24, t.text, line1);
-        fonts_.draw(reader::FontRole::Interface, 16, bar_x + 40, bar_y + 46, t.muted, fit(line2, 0.65f, bar_w - 54, reader::FontRole::Interface));
+        color_swatch(bar_x + 22, bar_y + bar_h / 2, 9, highlight_accent_color(c), t.text, true);
+
+        const int pills_x = bar_x + 46;
+        const int pills_w = bar_w - 54;
+        const int gap = 6;
+        const int pw = (pills_w - gap * 4) / 5;
+        const std::string labels[5] = {
+            selection_word_mode_ ? "Sentence" : "Word",
+            "Define",
+            "Note",
+            "Highlight",
+            "Cancel"};
+        for (int i = 0; i < 5; ++i)
+        {
+            const int px = pills_x + i * (pw + gap);
+            const bool primary = (i == 1 && selection_word_mode_) || (i == 3 && !selection_word_mode_);
+            const unsigned fill = primary ? t.accent_soft : t.surface_raised;
+            const unsigned rim = primary ? t.accent : t.border;
+            pill(px, bar_y + 10, pw, 40, fill, rim, primary);
+            const std::string lbl = fit(labels[i], 0.72f, pw - 10, reader::FontRole::Heading);
+            const int tw = fonts_.width(reader::FontRole::Heading, 18, lbl);
+            fonts_.draw(reader::FontRole::Heading, 18, px + (pw - tw) / 2, bar_y + 36, primary ? t.text : t.muted, lbl);
+        }
     }
 
     std::size_t App::offset_at_point(int x, int y) const
@@ -3474,5 +3872,572 @@ namespace novelreader
                 return ann.id;
         }
         return 0;
+    }
+
+    // ---- Compact On-Screen TTS Mini-Player ----
+
+    void App::draw_tts_mini_player() const
+    {
+        using namespace reader::visual;
+        using reader::ui::TtsMiniPlayer;
+        const bool portrait = is_portrait();
+        const bool bot_status = bottom_status_bar_visible();
+        auto box = TtsMiniPlayer::box(portrait, immersive_, bot_status);
+        box.y += draw_y_offset_;
+        if (box.y + box.height < 0 || box.y > 544)
+            return;
+        const auto &t = active_theme();
+        const bool paused = speech_seen_ == reader::speech::State::Paused;
+        const unsigned bg = (t.surface & 0x00ffffffu) | 0xe6000000u;
+        pill(box.x, box.y, box.width, box.height, bg, paused ? t.warning : t.accent, true);
+
+        const auto draw_btn = [&](int idx, const std::string &lbl, bool primary = false)
+        {
+            auto r = TtsMiniPlayer::button(idx, portrait, immersive_, bot_status);
+            r.y += draw_y_offset_;
+            const unsigned fill = primary ? (paused ? mix(t.surface, t.warning, 0.35f) : t.accent_soft)
+                                          : (t.surface_raised & 0x00ffffffu) | 0xcc000000u;
+            rounded(r.x, r.y, r.width, r.height, fill, r.height / 2);
+            const int tw = fonts_.width(reader::FontRole::Heading, 18, lbl);
+            fonts_.draw(reader::FontRole::Heading, 18, r.x + (r.width - tw) / 2, r.y + r.height / 2 + 6,
+                        primary ? t.text : t.muted, lbl);
+        };
+
+        draw_btn(0, "<<");
+        draw_btn(1, paused ? "Play" : "||", true);
+        draw_btn(2, ">>");
+
+        std::string speed_lbl = std::to_string(settings_.speech_rate) + " wpm";
+        if (speech_deadline_)
+        {
+            const auto now = sceKernelGetProcessTimeWide();
+            const std::uint64_t rem_min = speech_deadline_ > now ? ((speech_deadline_ - now + 59999999ULL) / 60000000ULL) : 0;
+            speed_lbl += " · " + std::to_string(rem_min) + "m";
+        }
+        draw_btn(3, speed_lbl);
+        draw_btn(4, "X");
+    }
+
+    bool App::gesture_tts_mini_player(const reader::controls::Gesture &gesture)
+    {
+        if (speech_seen_ != reader::speech::State::Speaking && speech_seen_ != reader::speech::State::Paused)
+            return false;
+        const bool portrait = is_portrait();
+        const bool bot_status = bottom_status_bar_visible();
+        const int x = static_cast<int>(gesture.x), y = static_cast<int>(gesture.y);
+        const int sx = gesture.start_x < 0 ? x : static_cast<int>(gesture.start_x);
+        const int sy = gesture.start_y < 0 ? y : static_cast<int>(gesture.start_y);
+        const auto box = reader::ui::TtsMiniPlayer::box(portrait, immersive_, bot_status);
+        if (!box.contains(x, y) || !box.contains(sx, sy))
+            return false;
+        for (int i = 0; i < reader::ui::TtsMiniPlayer::button_count; ++i)
+        {
+            const auto r = reader::ui::TtsMiniPlayer::button(i, portrait, immersive_, bot_status);
+            if (!r.contains(x, y))
+                continue;
+            play_sound(reader::sound::Effect::Confirm);
+            if (i == 0)
+                skip_speech_sentence(false);
+            else if (i == 1)
+                speech_.pause(speech_seen_ == reader::speech::State::Speaking);
+            else if (i == 2)
+                skip_speech_sentence(true);
+            else if (i == 3)
+            {
+                static const int rates[] = {125, 150, 175, 200, 225, 250, 300};
+                int next_rate = rates[0];
+                for (int rval : rates)
+                {
+                    if (rval > settings_.speech_rate)
+                    {
+                        next_rate = rval;
+                        break;
+                    }
+                }
+                settings_.speech_rate = next_rate;
+                previous_settings_.speech_rate = next_rate;
+                speech_.rate(next_rate);
+                reader::save_settings(settings_path, settings_);
+                notify("TTS speed: " + std::to_string(next_rate) + " wpm");
+            }
+            else if (i == 4)
+            {
+                speech_.stop();
+                speech_deadline_ = 0;
+                speech_seen_ = reader::speech::State::Idle;
+                speech_active_begin_ = speech_active_end_ = 0;
+                save();
+                notify("Narration stopped.");
+            }
+            redraw_ = true;
+            return true;
+        }
+        return true;
+    }
+
+    // ---- Reader Word Lookup & Hybrid Dictionary Card ----
+
+    void App::enter_word_lookup(std::size_t initial_offset)
+    {
+        if (screen_ != Screen::Reader || lines_.empty() || book_.text.empty())
+            return;
+        stop_auto_scroll(false);
+        cancel_passage_selection();
+        close_quick_hud(true);
+        const auto wb = reader::dictionary::word_bounds_at(book_.text, initial_offset);
+        if (wb.second <= wb.first)
+        {
+            open_keyboard(KeyboardPurpose::DictionarySearch, u"Look up word in dictionary");
+            return;
+        }
+        word_lookup_mode_ = true;
+        word_lookup_begin_ = wb.first;
+        word_lookup_end_ = wb.second;
+        redraw_ = true;
+    }
+
+    void App::cancel_word_lookup()
+    {
+        if (!word_lookup_mode_)
+            return;
+        word_lookup_mode_ = false;
+        word_lookup_begin_ = word_lookup_end_ = 0;
+        redraw_ = true;
+    }
+
+    bool App::input_word_lookup(unsigned pressed)
+    {
+        if (!pressed)
+            return true;
+        if (pressed & SCE_CTRL_CIRCLE)
+        {
+            play_sound(reader::sound::Effect::Back);
+            cancel_word_lookup();
+            return true;
+        }
+        if (pressed & SCE_CTRL_CROSS)
+        {
+            if (word_lookup_end_ > word_lookup_begin_ && word_lookup_end_ <= book_.text.size())
+            {
+                const std::size_t ab = word_lookup_begin_, ae = word_lookup_end_;
+                const std::string word = book_.text.substr(ab, ae - ab);
+                cancel_word_lookup();
+                lookup_word(word, ab, ae);
+            }
+            return true;
+        }
+        if (pressed & SCE_CTRL_SQUARE)
+        {
+            const std::string seed = (word_lookup_end_ > word_lookup_begin_ && word_lookup_end_ <= book_.text.size())
+                                         ? book_.text.substr(word_lookup_begin_, word_lookup_end_ - word_lookup_begin_)
+                                         : std::string{};
+            cancel_word_lookup();
+            open_keyboard(KeyboardPurpose::DictionarySearch, u"Look up word in dictionary", seed);
+            return true;
+        }
+        if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))
+        {
+            const bool forward = (pressed & SCE_CTRL_RIGHT) != 0;
+            std::size_t probe = forward ? word_lookup_end_ : word_lookup_begin_;
+            if (forward)
+            {
+                while (probe < book_.text.size())
+                {
+                    const auto wb = reader::dictionary::word_bounds_at(book_.text, probe);
+                    if (wb.second > wb.first && wb.first >= word_lookup_end_)
+                    {
+                        word_lookup_begin_ = wb.first;
+                        word_lookup_end_ = wb.second;
+                        break;
+                    }
+                    probe = reader::step_word_boundary(book_.text, probe, true);
+                    if (probe <= word_lookup_end_)
+                        break;
+                }
+            }
+            else if (probe > 0)
+            {
+                const std::size_t prev = reader::step_word_boundary(book_.text, probe, false);
+                const auto wb = reader::dictionary::word_bounds_at(book_.text, prev);
+                if (wb.second > wb.first)
+                {
+                    word_lookup_begin_ = wb.first;
+                    word_lookup_end_ = wb.second;
+                }
+            }
+            play_sound(reader::sound::Effect::Focus);
+            redraw_ = true;
+            return true;
+        }
+        if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN))
+        {
+            const bool down = (pressed & SCE_CTRL_DOWN) != 0;
+            const std::size_t blk = reader::block_at_offset(lines_, word_lookup_begin_);
+            const std::size_t target = down ? std::min(lines_.size() - 1, blk + 1) : (blk > 0 ? blk - 1 : 0);
+            const auto wb = reader::dictionary::word_bounds_at(book_.text, lines_[target].offset);
+            if (wb.second > wb.first)
+            {
+                word_lookup_begin_ = wb.first;
+                word_lookup_end_ = wb.second;
+            }
+            play_sound(reader::sound::Effect::Focus);
+            redraw_ = true;
+            return true;
+        }
+        return true;
+    }
+
+    bool App::gesture_word_lookup(const reader::controls::Gesture &gesture)
+    {
+        using reader::controls::GestureKind;
+        if (gesture.kind != GestureKind::Tap)
+            return true;
+        const int x = static_cast<int>(gesture.x), y = static_cast<int>(gesture.y);
+        const int cw = canvas_width();
+        const int bar_h = 60;
+        const int bar_top = overlay_bar_y(word_lookup_begin_);
+        if (y >= bar_top && y < bar_top + bar_h)
+        {
+            if (x < cw / 3)
+            {
+                if (word_lookup_end_ > word_lookup_begin_)
+                {
+                    const std::size_t ab = word_lookup_begin_, ae = word_lookup_end_;
+                    const std::string word = book_.text.substr(ab, ae - ab);
+                    cancel_word_lookup();
+                    lookup_word(word, ab, ae);
+                }
+            }
+            else if (x < 2 * cw / 3)
+            {
+                cancel_word_lookup();
+                open_keyboard(KeyboardPurpose::DictionarySearch, u"Look up word in dictionary");
+            }
+            else
+                cancel_word_lookup();
+            redraw_ = true;
+            return true;
+        }
+        const std::size_t off = offset_at_point(x, y);
+        const auto wb = reader::dictionary::word_bounds_at(book_.text, off);
+        if (wb.second > wb.first)
+        {
+            const std::string word = book_.text.substr(wb.first, wb.second - wb.first);
+            cancel_word_lookup();
+            lookup_word(word, wb.first, wb.second);
+        }
+        return true;
+    }
+
+    void App::draw_word_lookup_bar() const
+    {
+        using namespace reader::visual;
+        const int cw = canvas_width();
+        const auto &t = active_theme();
+        const int bar_h = 60;
+        const int bar_y = overlay_bar_y(word_lookup_begin_) + draw_y_offset_;
+        if (bar_y + bar_h < 0 || bar_y > 544)
+            return;
+        const int bar_x = 16;
+        const int bar_w = cw - 32;
+        card(bar_x, bar_y, bar_w, bar_h, CardStyle::Elevated, false, 10);
+        const std::string word = (word_lookup_end_ > word_lookup_begin_ && word_lookup_end_ <= book_.text.size())
+                                     ? book_.text.substr(word_lookup_begin_, word_lookup_end_ - word_lookup_begin_)
+                                     : std::string{};
+        const std::string line1 = "Dictionary: " + (word.empty() ? "(select word)" : word);
+        const std::string line2 = is_portrait()
+                                      ? "D-pad/Tap word · Confirm: Define · □ Type · Cancel"
+                                      : "D-pad or tap word  ·  Confirm: define  ·  Square: type word  ·  Cancel: exit";
+        icon(Icon::Search, bar_x + 22, bar_y + bar_h / 2, t.accent, 0.95f);
+        fonts_.draw(reader::FontRole::Heading, 18, bar_x + 42, bar_y + 24, t.text, fit(line1, 0.72f, bar_w - 56, reader::FontRole::Heading));
+        fonts_.draw(reader::FontRole::Interface, 16, bar_x + 42, bar_y + 46, t.muted, fit(line2, 0.65f, bar_w - 56, reader::FontRole::Interface));
+    }
+
+    void App::lookup_word(const std::string &raw_word, std::size_t anchor_begin, std::size_t anchor_end)
+    {
+        const std::string norm = reader::dictionary::normalize_word(raw_word);
+        if (norm.empty())
+        {
+            notify("Select a valid word to look up.");
+            return;
+        }
+        dict_open_ = true;
+        dict_lookup_pending_ = false;
+        dict_anchor_begin_ = anchor_begin;
+        dict_anchor_end_ = anchor_end;
+        dict_dock_top_ = (anchor_end > anchor_begin) ? dock_overlay_at_top(anchor_begin) : false;
+        dict_query_ = norm;
+        dict_entry_ = {};
+        dict_error_.clear();
+        dict_scroll_ = 0;
+
+        // 1. Offline StarDict lookup (instant, highest priority)
+        if (dictionary_.lookup_offline(norm, dict_entry_))
+        {
+            redraw_ = true;
+            return;
+        }
+        // 2. Local disk cache from previous online lookups (instant, offline)
+        if (dictionary_.lookup_cache(norm, dict_entry_))
+        {
+            redraw_ = true;
+            return;
+        }
+        // 3. Online Free Dictionary API fallback (if enabled)
+        if (!settings_.dictionary_online)
+        {
+            dict_error_ = dictionary_.dictionaries().empty()
+                              ? "No offline dictionary found in ux0:data/NovelReader/dicts/ and online lookup is off."
+                              : ("\"" + norm + "\" not found in offline dictionaries.");
+            redraw_ = true;
+            return;
+        }
+        reader::online::Request req;
+        req.action = reader::online::Action::LookupWord;
+        req.url = reader::dictionary::api_url(norm, "en");
+        req.query = norm;
+        if (online_.start(req))
+        {
+            dict_lookup_pending_ = true;
+        }
+        else
+        {
+            dict_error_ = "Another network request is currently busy. Try again shortly.";
+        }
+        redraw_ = true;
+    }
+
+    void App::close_dictionary()
+    {
+        if (!dict_open_)
+            return;
+        if (dict_lookup_pending_)
+        {
+            online_.cancel();
+            dict_lookup_pending_ = false;
+        }
+        dict_open_ = false;
+        dict_dock_top_ = false;
+        dict_anchor_begin_ = dict_anchor_end_ = 0;
+        dict_error_.clear();
+        dict_scroll_ = 0;
+        redraw_ = true;
+    }
+
+    bool App::input_dictionary(unsigned pressed)
+    {
+        if (!pressed)
+            return true;
+        if (pressed & SCE_CTRL_CIRCLE)
+        {
+            play_sound(reader::sound::Effect::Back);
+            close_dictionary();
+            return true;
+        }
+        if (pressed & SCE_CTRL_UP)
+        {
+            if (dict_scroll_ > 0)
+            {
+                --dict_scroll_;
+                redraw_ = true;
+            }
+            return true;
+        }
+        if (pressed & SCE_CTRL_DOWN)
+        {
+            ++dict_scroll_;
+            redraw_ = true;
+            return true;
+        }
+        if (pressed & SCE_CTRL_SQUARE)
+        {
+            if (settings_.tts_enabled && !dict_lookup_pending_)
+                perform({"Pronounce", 0, Command::DictionaryPronounce});
+            return true;
+        }
+        if (pressed & SCE_CTRL_TRIANGLE)
+        {
+            perform({"Search word", 0, Command::DictionarySearchWord});
+            return true;
+        }
+        return true;
+    }
+
+    bool App::gesture_dictionary(const reader::controls::Gesture &gesture)
+    {
+        using reader::controls::GestureKind;
+        const bool portrait = is_portrait();
+        const auto box = reader::ui::DictionaryCard::box(portrait, dict_dock_top_);
+        const int x = static_cast<int>(gesture.x), y = static_cast<int>(gesture.y);
+        if (gesture.kind == GestureKind::Swipe)
+        {
+            if (std::abs(gesture.dy) > std::abs(gesture.dx))
+            {
+                if (gesture.dy < 0)
+                    ++dict_scroll_;
+                else if (dict_scroll_ > 0)
+                    --dict_scroll_;
+                redraw_ = true;
+            }
+            return true;
+        }
+        if (gesture.kind != GestureKind::Tap)
+            return true;
+        if (!box.contains(x, y))
+        {
+            play_sound(reader::sound::Effect::Back);
+            close_dictionary();
+            return true;
+        }
+        for (int i = 0; i < reader::ui::DictionaryCard::action_count; ++i)
+        {
+            if (reader::ui::DictionaryCard::action(i, portrait, dict_dock_top_).contains(x, y))
+            {
+                if (i == 0 && settings_.tts_enabled && !dict_lookup_pending_)
+                    perform({"Pronounce", 0, Command::DictionaryPronounce});
+                else if (i == 1)
+                    perform({"Search word", 0, Command::DictionarySearchWord});
+                else if (i == 2)
+                {
+                    play_sound(reader::sound::Effect::Back);
+                    close_dictionary();
+                }
+                redraw_ = true;
+                return true;
+            }
+        }
+        return true;
+    }
+
+    void App::draw_dictionary_card() const
+    {
+        using namespace reader::visual;
+        using reader::ui::DictionaryCard;
+        const bool portrait = is_portrait();
+        const int cw = canvas_width(), ch = canvas_height();
+        const int y_off = draw_y_offset_;
+        const auto &t = active_theme();
+
+        // Subtle dim keeps the opposite half of the book page crisp and readable in context.
+        vita2d_draw_rectangle(0, y_off, cw, ch, 0x28000000u);
+        auto box = DictionaryCard::box(portrait, dict_dock_top_);
+        box.y += y_off;
+        if (box.y + box.height < 0 || box.y > 544)
+            return;
+        popup(box);
+
+        // Compact Header: Headword + inline Phonetic + Source Badge
+        const std::string headword = !dict_entry_.word.empty() ? dict_entry_.word : dict_query_;
+        const std::string title_line = dict_entry_.phonetic.empty() ? headword : (headword + "  " + dict_entry_.phonetic);
+        text(box.x + 18, box.y + 34, t.text, 0.98f, title_line, box.width - 190, reader::FontRole::Heading);
+        const std::string badge = dict_lookup_pending_ ? "Online..."
+                                  : dict_entry_.from_offline ? ("Offline · " + dict_entry_.source)
+                                  : dict_entry_.from_cache   ? "Cached"
+                                  : !dict_entry_.senses.empty() ? "Online"
+                                                                : "Dictionary";
+        const std::string badge_fit = fit(badge, 0.68f, 156, reader::FontRole::Heading);
+        const int bw = fonts_.width(reader::FontRole::Heading, 18, badge_fit) + 18;
+        pill(box.x + box.width - 18 - bw, box.y + 12, bw, 26, t.accent_soft, t.accent, true);
+        fonts_.draw(reader::FontRole::Heading, 18, box.x + box.width - 9 - bw, box.y + 30, t.text, badge_fit);
+        divider(box.x + 16, box.y + 48, box.width - 32, false, t.border);
+
+        // Body
+        auto body = DictionaryCard::body(portrait, dict_dock_top_);
+        body.y += y_off;
+        if (dict_lookup_pending_)
+        {
+            const float phase = static_cast<float>((sceKernelGetProcessTimeWide() / 16000) % 60) / 60.f;
+            spinner(body.x + body.width / 2, body.y + body.height / 2 - 14, 16, phase, t.accent);
+            const std::string msg = "Looking up \"" + dict_query_ + "\"...";
+            const int mw = fonts_.width(reader::FontRole::Interface, 21, msg);
+            fonts_.draw(reader::FontRole::Interface, 21, body.x + (body.width - mw) / 2, body.y + body.height / 2 + 24, t.muted, msg);
+        }
+        else if (!dict_error_.empty())
+        {
+            const auto wrapped = ui_wrap(dict_error_, body.width - 16, 22, reader::FontRole::Interface);
+            int y = body.y + 32;
+            for (std::size_t i = 0; i < wrapped.size() && y < body.y + body.height - 8; ++i, y += 28)
+                fonts_.draw(reader::FontRole::Interface, 22, body.x + 8, y, t.muted, wrapped[i].text);
+        }
+        else
+        {
+            struct RenderRow
+            {
+                std::string text;
+                unsigned color;
+                reader::FontRole role;
+                bool is_pos = false;
+            };
+            std::vector<RenderRow> rows;
+            std::string last_pos;
+            int idx = 1;
+            for (const auto &s : dict_entry_.senses)
+            {
+                if (!s.part_of_speech.empty() && s.part_of_speech != last_pos)
+                {
+                    last_pos = s.part_of_speech;
+                    rows.push_back({s.part_of_speech, t.accent, reader::FontRole::Heading, true});
+                }
+                const auto def_lines = ui_wrap(std::to_string(idx++) + ". " + s.definition, body.width - 12, 20, reader::FontRole::Interface);
+                for (const auto &dl : def_lines)
+                    rows.push_back({dl.text, t.text, reader::FontRole::Interface, false});
+                if (!s.example.empty())
+                {
+                    const auto ex_lines = ui_wrap("\"" + s.example + "\"", body.width - 28, 19, reader::FontRole::Interface);
+                    for (const auto &el : ex_lines)
+                        rows.push_back({"   " + el.text, t.muted, reader::FontRole::Interface, false});
+                }
+            }
+            const std::size_t line_pitch = 26;
+            const std::size_t visible_rows = std::max<std::size_t>(1, static_cast<std::size_t>(body.height) / line_pitch);
+            const std::size_t max_scroll = rows.size() > visible_rows ? rows.size() - visible_rows : 0;
+            const std::size_t first = std::min(dict_scroll_, max_scroll);
+            int y = body.y + 22;
+            for (std::size_t i = first; i < rows.size() && i < first + visible_rows; ++i)
+            {
+                const auto &r = rows[i];
+                if (r.is_pos)
+                {
+                    const int pw = fonts_.width(reader::FontRole::Heading, 17, r.text) + 14;
+                    pill(body.x, y - 16, pw, 22, t.accent_soft, t.accent, false);
+                    fonts_.draw(reader::FontRole::Heading, 17, body.x + 7, y, t.accent, r.text);
+                }
+                else
+                {
+                    fonts_.draw(r.role, 20, body.x + 4, y, r.color, r.text);
+                }
+                y += static_cast<int>(line_pitch);
+            }
+            if (max_scroll > 0)
+            {
+                const float frac = static_cast<float>(first) / static_cast<float>(max_scroll);
+                const int track_h = std::max(24, body.height - 12);
+                const int thumb_h = std::max(20, track_h * static_cast<int>(visible_rows) / static_cast<int>(rows.size()));
+                const int thumb_y = body.y + 6 + static_cast<int>(std::lround(frac * (track_h - thumb_h)));
+                rounded(body.x + body.width - 4, body.y + 6, 3, track_h, t.border, 1);
+                rounded(body.x + body.width - 4, thumb_y, 3, thumb_h, t.accent, 1);
+            }
+        }
+
+        // Footer action pills: Pronounce (Square), Search word (Triangle), Close (Circle)
+        const std::string action_labels[3] = {
+            settings_.tts_enabled ? "Pronounce" : "TTS Off",
+            "Search word",
+            "Close"};
+        const bool action_enabled[3] = {
+            settings_.tts_enabled && !dict_lookup_pending_,
+            true,
+            true};
+        for (int i = 0; i < DictionaryCard::action_count; ++i)
+        {
+            auto r = DictionaryCard::action(i, portrait, dict_dock_top_);
+            r.y += y_off;
+            reader::visual::button(r.x, r.y, r.width, r.height,
+                                   action_enabled[i] ? ButtonState::Normal : ButtonState::Disabled,
+                                   i == 2 ? ButtonStyle::Primary : ButtonStyle::Secondary);
+            const int tw = fonts_.width(reader::FontRole::Interface, 18, action_labels[i]);
+            fonts_.draw(reader::FontRole::Interface, 18, r.x + (r.width - tw) / 2, r.y + 23,
+                        action_enabled[i] ? t.text : t.muted, action_labels[i]);
+        }
     }
 } // namespace novelreader

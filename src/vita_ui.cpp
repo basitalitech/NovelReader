@@ -1272,5 +1272,18 @@ namespace reader
             vita2d_draw_rectangle(lx0, sheet_top, rx1 - lx0, 1, edge_dark);
             vita2d_draw_rectangle(lx0, sheet_top + sheet_h - 1, rx1 - lx0, 1, edge_dark);
         }
+
+        unsigned tts_highlight_fill_color(int page_theme)
+        {
+            const bool light = (page_theme == 1 || page_theme == 2);
+            const unsigned base = light ? color(120, 74, 214) : active_theme().accent;
+            return (base & 0x00ffffffu) | (light ? 0x38000000u : 0x44000000u);
+        }
+
+        unsigned tts_highlight_accent_color(int page_theme)
+        {
+            const bool light = (page_theme == 1 || page_theme == 2);
+            return light ? color(112, 64, 208) : active_theme().accent;
+        }
     }
 }

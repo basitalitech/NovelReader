@@ -446,6 +446,11 @@ namespace novelreader
                         message_ = "Could not save shelves. Check storage.";
                     }
                 }
+                else if (ime_purpose_ == KeyboardPurpose::DictionarySearch)
+                {
+                    if (!query.empty())
+                        lookup_word(query);
+                }
                 else
                     browse_online("", query);
             }
@@ -453,6 +458,11 @@ namespace novelreader
         auto update = online_.poll();
         if (update.busy)
         {
+            if (dict_lookup_pending_)
+            {
+                redraw_ = true;
+                return;
+            }
             if (!online_busy_ || message_ != update.message || download_completed_ != update.completed || download_total_ != update.total)
                 redraw_ = true;
             online_busy_ = true;
@@ -464,6 +474,37 @@ namespace novelreader
         if (!update.done)
             return;
         redraw_ = true;
+        if (update.request.action == reader::online::Action::LookupWord)
+        {
+            dict_lookup_pending_ = false;
+            if (!dict_open_)
+                return;
+            if (!update.error.empty())
+            {
+                dict_error_ = update.error;
+                dict_entry_ = {};
+            }
+            else
+            {
+                reader::dictionary::Entry parsed;
+                std::string parse_err;
+                if (reader::dictionary::parse_free_dictionary_json(update.result.text, parsed, parse_err))
+                {
+                    if (parsed.word.empty())
+                        parsed.word = dict_query_;
+                    dictionary_.save_cache(parsed);
+                    dict_entry_ = std::move(parsed);
+                    dict_error_.clear();
+                    dict_scroll_ = 0;
+                }
+                else
+                {
+                    dict_entry_ = {};
+                    dict_error_ = parse_err.empty() ? ("No definition found for \"" + dict_query_ + "\".") : parse_err;
+                }
+            }
+            return;
+        }
         online_busy_ = false;
         removal_busy_ = false;
         if (update.request.action == reader::online::Action::CheckUpdates)

@@ -311,7 +311,8 @@ namespace novelreader
         }
         if (screen_ == Screen::Settings && menu_.empty() && !feedback_active() && !online_busy_ && (pressed & SCE_CTRL_CROSS))
         {
-            if (setting_row_ == 14 || setting_row_ == 17 || setting_row_ == 22 || setting_row_ == 24)
+            if (setting_row_ == 14 || setting_row_ == 17 || setting_row_ == 22 || setting_row_ == 24 ||
+                setting_row_ == 25 || setting_row_ == 28)
             {
                 if (setting_row_ == 14)
                     settings_.auto_scan_books = !settings_.auto_scan_books;
@@ -324,6 +325,20 @@ namespace novelreader
                     if (settings_.ui_sounds)
                         play_sound(reader::sound::Effect::Confirm);
                 }
+                else if (setting_row_ == 25)
+                {
+                    settings_.tts_enabled = !settings_.tts_enabled;
+                    if (!settings_.tts_enabled)
+                    {
+                        speech_.stop();
+                        speech_deadline_ = 0;
+                        speech_seen_ = reader::speech::State::Idle;
+                        speech_active_begin_ = speech_active_end_ = 0;
+                        reader::speech::Player::release_external_voice();
+                    }
+                }
+                else if (setting_row_ == 28)
+                    settings_.dictionary_online = !settings_.dictionary_online;
                 else
                     settings_.library_show_titles = !settings_.library_show_titles;
                 if (setting_row_ != 24)
@@ -725,15 +740,19 @@ namespace novelreader
         }
         else if (screen_ == Screen::Reader)
         {
-            menu_ = {{"Read aloud (TTS)", 0, Command::Speech},
-                     {"Chapters", SCE_CTRL_CROSS},
-                     {"Illustrations", 0, Command::Illustrations},
-                     {"Reader Settings", 0, Command::Appearance},
-                     {"Bookmarks", 0, Command::BookmarkActions},
-                     {"Highlights & Notes", 0, Command::HighlightsMenu},
-                     {"Auto-scroll", 0, Command::AutoScrollMenu},
-                     {"Reading layout", 0, Command::ReadingLayoutMenu},
-                     {publication_.online ? "Back to chapters" : "Back to library", SCE_CTRL_CIRCLE}};
+            menu_.clear();
+            if (settings_.tts_enabled)
+                menu_.push_back({"Read aloud (TTS)", 0, Command::Speech});
+            else
+                menu_.push_back({"Dictionary lookup", 0, Command::DictionaryLookup, !lines_.empty()});
+            menu_.push_back({"Chapters", SCE_CTRL_CROSS});
+            menu_.push_back({"Illustrations", 0, Command::Illustrations});
+            menu_.push_back({"Reader Settings", 0, Command::Appearance});
+            menu_.push_back({"Bookmarks", 0, Command::BookmarkActions});
+            menu_.push_back({"Highlights & Dictionary", 0, Command::HighlightsMenu});
+            menu_.push_back({"Auto-scroll", 0, Command::AutoScrollMenu});
+            menu_.push_back({"Reading layout", 0, Command::ReadingLayoutMenu});
+            menu_.push_back({publication_.online ? "Back to chapters" : "Back to library", SCE_CTRL_CIRCLE});
         }
         else if (screen_ == Screen::Catalog)
         {
@@ -842,7 +861,7 @@ namespace novelreader
             return {{"Select", SCE_CTRL_CROSS}};
         if (screen_ == Screen::WifiUpload)
             return {{"Stop & Back", SCE_CTRL_CIRCLE}};
-        if (screen_ == Screen::Reader && selecting_passage_)
+        if (screen_ == Screen::Reader && (selecting_passage_ || word_lookup_mode_ || dict_open_))
             return {};
         if (screen_ == Screen::Reader && quick_hud_open_)
         {
@@ -1068,7 +1087,7 @@ namespace novelreader
     }
     bool App::menu_opens_submenu(Command command)
     {
-        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf || command == Command::LibraryLayoutMenu || command == Command::ReadingLayoutMenu || command == Command::AutoScrollMenu || command == Command::HighlightsMenu || command == Command::ViewBookHighlights || command == Command::HighlightDelete;
+        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::SpeechVoiceMenu || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf || command == Command::LibraryLayoutMenu || command == Command::ReadingLayoutMenu || command == Command::AutoScrollMenu || command == Command::HighlightsMenu || command == Command::ViewBookHighlights || command == Command::HighlightDelete;
     }
     void App::show_reading_layout_menu()
     {
@@ -1102,8 +1121,9 @@ namespace novelreader
     {
         add_book_menu_ = false;
         focus_memory_.erase(100);
-        menu_title_ = "Highlights & Notes";
-        menu_ = {{"Highlight passage", 0, Command::StartHighlightSelection, !lines_.empty()},
+        menu_title_ = "Highlights & Dictionary";
+        menu_ = {{"Dictionary lookup", 0, Command::DictionaryLookup, !lines_.empty()},
+                 {"Highlight passage", 0, Command::StartHighlightSelection, !lines_.empty()},
                  {"Book highlights (" + std::to_string(annotations_.items.size()) + ")", 0, Command::ViewBookHighlights, !annotations_.items.empty(), 0}};
         menu_selected_ = 0;
         ++folder_revision_;
@@ -1138,9 +1158,12 @@ namespace novelreader
         focus_memory_.erase(100);
         const char *color_names[] = {"Yellow", "Green", "Blue", "Pink"};
         menu_title_ = ann->note.empty() ? "Highlight" : ("Note: " + ann->note);
-        menu_ = {{ann->note.empty() ? "Add note..." : "Edit note...", 0, Command::HighlightEditNote},
-                 {"Color: " + std::string(color_names[std::max(0, std::min(3, ann->color))]), 0, Command::HighlightCycleColor},
-                 {"Delete highlight", 0, Command::HighlightDelete}};
+        menu_ = {{"Look up word", 0, Command::DictionaryDefineWord},
+                 {ann->note.empty() ? "Add note..." : "Edit note...", 0, Command::HighlightEditNote},
+                 {"Color: " + std::string(color_names[std::max(0, std::min(3, ann->color))]), 0, Command::HighlightCycleColor}};
+        if (settings_.tts_enabled)
+            menu_.push_back({"Read from here", 0, Command::SpeechReadFromSelection});
+        menu_.push_back({"Delete highlight", 0, Command::HighlightDelete});
         menu_selected_ = 0;
         ++folder_revision_;
     }

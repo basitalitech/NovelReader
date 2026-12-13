@@ -318,6 +318,47 @@ int main()
                           pill.y >= qbox.y && pill.y + pill.height <= qbox.y + qbox.height,
                       "QuickHud action pill escapes QuickHud box");
             }
+            // v0.9.9: TtsMiniPlayer & DictionaryCard geometry + TTS highlight colors
+            for (bool imm : {false, true})
+                for (bool bot : {false, true})
+                {
+                    const auto mbox = reader::ui::TtsMiniPlayer::box(portrait, imm, bot);
+                    check(mbox.x >= 0 && mbox.x + mbox.width <= cw && mbox.y >= 0 && mbox.y + mbox.height <= ch,
+                          "TtsMiniPlayer box exceeds canvas bounds");
+                    for (int b = 0; b < reader::ui::TtsMiniPlayer::button_count; ++b)
+                    {
+                        const auto br = reader::ui::TtsMiniPlayer::button(b, portrait, imm, bot);
+                        check(br.x >= mbox.x && br.x + br.width <= mbox.x + mbox.width &&
+                                  br.y >= mbox.y && br.y + br.height <= mbox.y + mbox.height,
+                              "TtsMiniPlayer button escapes box");
+                        if (b > 0)
+                            check(!overlaps(br, reader::ui::TtsMiniPlayer::button(b - 1, portrait, imm, bot)),
+                                  "Adjacent TtsMiniPlayer buttons overlap");
+                    }
+                }
+            for (bool dock_top : {false, true})
+            {
+                const auto dbox = reader::ui::DictionaryCard::box(portrait, dock_top);
+                check(dbox.x >= 0 && dbox.x + dbox.width <= cw && dbox.y >= 0 && dbox.y + dbox.height <= ch,
+                      "DictionaryCard box exceeds canvas bounds");
+                if (dock_top)
+                    check(dbox.y + dbox.height <= ch / 2, "Top-docked DictionaryCard encroaches on lower half");
+                else
+                    check(dbox.y >= ch / 2, "Bottom-docked DictionaryCard encroaches on upper half");
+                for (int a = 0; a < reader::ui::DictionaryCard::action_count; ++a)
+                {
+                    const auto ar = reader::ui::DictionaryCard::action(a, portrait, dock_top);
+                    check(ar.x >= dbox.x && ar.x + ar.width <= dbox.x + dbox.width &&
+                              ar.y >= dbox.y && ar.y + ar.height <= dbox.y + dbox.height,
+                          "DictionaryCard action button escapes box");
+                }
+            }
+        }
+        for (int pt = 0; pt < reader::page_theme_count; ++pt)
+        {
+            const auto tf = tts_highlight_fill_color(pt);
+            check((tf >> 24) > 0 && (tf >> 24) < 200, "TTS highlight fill alpha out of translucent range");
+            check((tts_highlight_accent_color(pt) >> 24) == 0xff, "TTS highlight accent must be opaque");
         }
 
         std::cout << "Button geometry passed\n";

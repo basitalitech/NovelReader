@@ -709,7 +709,22 @@ int main()
                         check(reader::load_settings(settings_path).ui_sounds, "ui_sounds=true did not round-trip");
                         // Legacy v0.9.7 NRS4 without ui_sounds defaults to true
                         write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"\" 0 1 1 0 0 0 4 1 0\n");
-                        check(reader::load_settings(settings_path).ui_sounds, "Legacy NRS4 should default ui_sounds to true");
+                        const auto legacy = reader::load_settings(settings_path);
+                        check(legacy.ui_sounds && legacy.tts_enabled && legacy.speech_voice.empty() &&
+                                  legacy.speech_pitch == 0 && legacy.dictionary_online,
+                              "Legacy NRS4 should default v0.9.8/v0.9.9 fields cleanly");
+
+                        // v0.9.9: NRS4 TTS & Dictionary fields round-trip
+                        reader::Settings s99;
+                        s99.tts_enabled = false;
+                        s99.speech_voice = "cmu_us_rms.flitevox";
+                        s99.speech_pitch = -2;
+                        s99.dictionary_online = false;
+                        check(reader::save_settings(settings_path, s99), "save_settings v0.9.9 failed");
+                        const auto loaded99 = reader::load_settings(settings_path);
+                        check(!loaded99.tts_enabled && loaded99.speech_voice == "cmu_us_rms.flitevox" &&
+                                  loaded99.speech_pitch == -2 && !loaded99.dictionary_online,
+                              "v0.9.9 settings did not round-trip");
                   }
             }
             std::cout << "Reader tests passed\n";

@@ -140,5 +140,7 @@ namespace reader
         void draw_book_spread_bg(int page_theme, float book_progress, bool immersive);
         unsigned highlight_fill_color(HighlightColor color, int page_theme);
         unsigned highlight_accent_color(HighlightColor color);
+        unsigned tts_highlight_fill_color(int page_theme);
+        unsigned tts_highlight_accent_color(int page_theme);
     }
 }

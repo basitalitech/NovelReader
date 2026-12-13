@@ -5,12 +5,18 @@
 
 NovelReader is a native PS Vita homebrew app for reading Unicode text, DRM-free EPUBs,
 and downloaded web novels. It supports offline reading, illustrations, saved
-progress, bookmarks, and English text-to-speech. The current source version is
-**0.9.8**.
+progress, bookmarks, word dictionary lookups, and offline text-to-speech. The current source version is
+**0.9.9**.
 
 [Installation](#installation) · [Usage](#usage) · [Controls](#controls) ·
 [Formats](#supported-formats) · [Building](#building-from-source) ·
 [Documentation](#documentation) · [Credits](#credits)
+
+## What's new in 0.9.9
+
+- **TTS active sentence highlighting & compact on-screen mini-player**: Follow along effortlessly as the currently spoken sentence highlights smoothly in sync with audio playback (across Single-Page, Two-Column 3D Book, and Portrait modes) with calm page-boundary turns. A sleek floating **TTS Mini-Player** lets you jump to the Previous/Next sentence, Pause/Resume, cycle WPM speed, see remaining sleep timer, or Stop with a single tap—plus `Up`/`Down` adjusts WPM live while speaking.
+- **External `.flitevox` voices, multilingual grapheme support & complete TTS disable toggle**: Drop any CMU English or multilingual CMU Wilderness `.flitevox` voice into `ux0:data/NovelReader/voices/` to select it in **Settings → System → TTS voice** or **Read aloud (TTS) → Voice**, alongside new voice pitch control, smart punctuation/abbreviation phrasing, and natural inter-sentence/paragraph pauses. Prefer a distraction-free reader without TTS? Toggle **Settings → System → Read aloud (TTS)** off to completely disable TTS menus and free external voice memory.
+- **Hybrid Word Dictionary (Offline StarDict + Online Free Dictionary API)**: Look up any word's meaning directly from **Reading controls → Dictionary lookup** (step word-by-word with D-pad or type via Vita IME), from **Passage Selection** (`Select` / **Define**), or from any saved Highlight popup. Supports instant 100% offline **StarDict** dictionaries (`.ifo`/`.idx`/`.dict` and `.dict.dz`) in `ux0:data/NovelReader/dicts/` with automatic online lookup fallback (Free Dictionary API) and a persistent local cache (`ux0:data/NovelReader/dicts/cache.txt`), complete with phonetics, part-of-speech badges, examples, and one-press TTS word pronunciation.
 
 ## What's new in 0.9.8
 

@@ -718,7 +718,27 @@ namespace reader
                                                                                                 result.highlight_default_color = std::max(0, std::min(highlight_color_count - 1, hl_color));
                                                                                                 int ui_sounds = 1;
                                                                                                 if (input >> ui_sounds)
+                                                                                                {
                                                                                                     result.ui_sounds = ui_sounds != 0;
+                                                                                                    int tts_enabled = 1;
+                                                                                                    if (input >> tts_enabled)
+                                                                                                    {
+                                                                                                        result.tts_enabled = tts_enabled != 0;
+                                                                                                        std::string voice;
+                                                                                                        if (input >> std::quoted(voice) && voice.size() <= 128)
+                                                                                                        {
+                                                                                                            result.speech_voice = std::move(voice);
+                                                                                                            int pitch = 0;
+                                                                                                            if (input >> pitch)
+                                                                                                            {
+                                                                                                                result.speech_pitch = std::max(speech_pitch_min, std::min(speech_pitch_max, pitch));
+                                                                                                                int dict_online = 1;
+                                                                                                                if (input >> dict_online)
+                                                                                                                    result.dictionary_online = dict_online != 0;
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
                                                                                             }
                                                                                         }
                                                                                     }
@@ -763,6 +783,7 @@ namespace reader
         result.reading_layout = std::max(0, std::min(reading_layout_count - 1, result.reading_layout));
         result.auto_scroll_speed = std::max(auto_scroll_speed_min, std::min(auto_scroll_speed_max, result.auto_scroll_speed));
         result.highlight_default_color = std::max(0, std::min(highlight_color_count - 1, result.highlight_default_color));
+        result.speech_pitch = std::max(speech_pitch_min, std::min(speech_pitch_max, result.speech_pitch));
         return result;
     }
 
@@ -772,6 +793,7 @@ namespace reader
         std::ostringstream output;
         const std::string safe_custom = settings.custom_font.size() > 128 ? settings.custom_font.substr(0, 128) : settings.custom_font;
         const std::string safe_shelf = valid_shelf_name(settings.library_shelf) ? settings.library_shelf : std::string{};
+        const std::string safe_voice = settings.speech_voice.size() > 128 ? settings.speech_voice.substr(0, 128) : settings.speech_voice;
         output << "NRS4\n"
                << bounded(settings.font) << ' ' << bounded(settings.spacing) << ' '
                << std::max(0, std::min(page_theme_count - 1, settings.theme)) << ' ' << bounded(settings.library_sort) << ' '
@@ -800,7 +822,11 @@ namespace reader
                << std::max(auto_scroll_speed_min, std::min(auto_scroll_speed_max, settings.auto_scroll_speed)) << ' '
                << (settings.auto_scroll_auto_advance ? 1 : 0) << ' '
                << std::max(0, std::min(highlight_color_count - 1, settings.highlight_default_color)) << ' '
-               << (settings.ui_sounds ? 1 : 0) << '\n';
+               << (settings.ui_sounds ? 1 : 0) << ' '
+               << (settings.tts_enabled ? 1 : 0) << ' '
+               << std::quoted(safe_voice) << ' '
+               << std::max(speech_pitch_min, std::min(speech_pitch_max, settings.speech_pitch)) << ' '
+               << (settings.dictionary_online ? 1 : 0) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

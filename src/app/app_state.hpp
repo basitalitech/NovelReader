@@ -11,6 +11,7 @@
 #include "vita_hints.hpp"
 #include "speech.hpp"
 #include "sound.hpp"
+#include "dictionary.hpp"
 #include "performance.hpp"
 #include "page_curl.hpp"
 
@@ -71,6 +72,8 @@ namespace novelreader
     extern const std::string ignored_path;
     extern const std::string updates_directory;
     extern const std::string user_sources_directory;
+    extern const std::string voices_directory;
+    extern const std::string dicts_directory;
 
     struct Palette
     {
@@ -217,7 +220,18 @@ namespace novelreader
         JumpToHighlight,
         CheckNewChapters,
         ReloadSources,
-        ViewSourceIssues
+        ViewSourceIssues,
+        SpeechPrevSentence,
+        SpeechNextSentence,
+        SpeechVoiceMenu,
+        SpeechSelectVoice,
+        SpeechPitchDown,
+        SpeechPitchUp,
+        SpeechReadFromSelection,
+        DictionaryLookup,
+        DictionaryDefineWord,
+        DictionarySearchWord,
+        DictionaryPronounce
     };
     enum class KeyboardPurpose
     {
@@ -227,7 +241,8 @@ namespace novelreader
         ChapterJump,
         NewShelf,
         RenameShelf,
-        HighlightNote
+        HighlightNote,
+        DictionarySearch
     };
     struct Action
     {
@@ -458,7 +473,26 @@ namespace novelreader
         void show_manage_shelves();
         void show_book_shelves(const std::string &book_id);
         void show_speech();
+        void show_speech_voices();
+        void refresh_speech_voices();
+        std::string resolved_speech_voice_path() const;
+        int speech_voice_index() const;
+        void skip_speech_sentence(bool forward);
+        void start_narration_at(std::size_t offset);
+        void draw_tts_mini_player() const;
+        bool gesture_tts_mini_player(const reader::controls::Gesture &gesture);
         void tick_speech();
+
+        void enter_word_lookup(std::size_t initial_offset);
+        void cancel_word_lookup();
+        bool input_word_lookup(unsigned pressed);
+        bool gesture_word_lookup(const reader::controls::Gesture &gesture);
+        void draw_word_lookup_bar() const;
+        void lookup_word(const std::string &raw_word, std::size_t anchor_begin = 0, std::size_t anchor_end = 0);
+        void close_dictionary();
+        bool input_dictionary(unsigned pressed);
+        bool gesture_dictionary(const reader::controls::Gesture &gesture);
+        void draw_dictionary_card() const;
         void show_more();
         void start_wifi_upload();
         void stop_wifi_upload(bool return_to_library = true);
@@ -589,7 +623,11 @@ namespace novelreader
         void load_book_annotations();
         bool save_book_annotations();
         const std::vector<GlobalHighlightRow> &global_highlights() const;
-        void enter_passage_selection(std::size_t initial_offset);
+        void enter_passage_selection(std::size_t initial_offset, bool word_first = true);
+        void toggle_selection_unit();
+        int selection_screen_y(std::size_t offset) const;
+        bool dock_overlay_at_top(std::size_t offset) const;
+        int overlay_bar_y(std::size_t anchor_offset) const;
         void cancel_passage_selection();
         bool input_passage_selection(unsigned pressed);
         bool gesture_passage_selection(const reader::controls::Gesture &gesture);
@@ -807,10 +845,18 @@ namespace novelreader
         std::uint64_t auto_scroll_last_us_ = 0, auto_scroll_save_us_ = 0;
         std::uint64_t auto_scroll_turn_accum_us_ = 0, auto_scroll_pill_until_ = 0;
         reader::AnnotationStore annotations_;
-        bool selecting_passage_ = false, selection_adjust_start_ = false;
-        std::size_t selection_begin_ = 0, selection_end_ = 0;
+        bool selecting_passage_ = false, selection_adjust_start_ = false, selection_word_mode_ = true;
+        std::size_t selection_begin_ = 0, selection_end_ = 0, selection_tap_offset_ = 0;
         int selection_color_ = 0;
         std::uint64_t active_annotation_id_ = 0, pending_delete_annotation_id_ = 0;
+        bool word_lookup_mode_ = false;
+        std::size_t word_lookup_begin_ = 0, word_lookup_end_ = 0;
+        bool dict_open_ = false, dict_lookup_pending_ = false, dict_dock_top_ = false;
+        std::size_t dict_anchor_begin_ = 0, dict_anchor_end_ = 0;
+        std::string dict_query_, dict_error_;
+        reader::dictionary::Entry dict_entry_;
+        std::size_t dict_scroll_ = 0;
+        reader::dictionary::Store dictionary_{dicts_directory};
         int bookmarks_tab_ = 0;
         std::size_t highlight_selected_ = 0;
         mutable std::vector<GlobalHighlightRow> global_highlights_;
@@ -841,7 +887,9 @@ namespace novelreader
         std::vector<reader::online::SourceIssue> source_issues_;
         reader::speech::State speech_seen_ = reader::speech::State::Idle;
         std::size_t speech_offset_ = 0;
+        std::size_t speech_active_begin_ = 0, speech_active_end_ = 0;
         std::uint64_t speech_deadline_ = 0;
+        std::vector<reader::speech::VoiceInfo> speech_voices_;
         reader::online::Service online_{"app0:", books_directory + "/Online"};
         reader::wifi::Server wifi_server_;
         reader::wifi::Status wifi_status_;

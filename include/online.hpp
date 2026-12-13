@@ -97,7 +97,8 @@ namespace reader
             ClearCache,
             CheckUpdates,
             DownloadUpdate,
-            BatchCheckChapters
+            BatchCheckChapters,
+            LookupWord
         };
         struct BatchNovelResult
         {

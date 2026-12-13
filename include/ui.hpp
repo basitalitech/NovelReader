@@ -80,6 +80,59 @@ namespace reader
         {
             return portrait ? Rect{20, 834, 504, 62} : Rect{32, 418, 896, 62};
         }
+        struct TtsMiniPlayer
+        {
+            static constexpr int button_count = 5; // 0: Prev, 1: Play/Pause, 2: Next, 3: Speed, 4: Stop
+            static Rect box(bool portrait, bool immersive, bool bottom_status)
+            {
+                if (portrait)
+                {
+                    const int w = 468, h = 44;
+                    const int y = immersive ? (bottom_status ? 868 : 904) : 776;
+                    return {(544 - w) / 2, y, w, h};
+                }
+                const int w = 436, h = 42;
+                const int y = immersive ? (bottom_status ? 462 : 490) : 368;
+                return {(960 - w) / 2, y, w, h};
+            }
+            static Rect button(int index, bool portrait, bool immersive, bool bottom_status)
+            {
+                const auto b = box(portrait, immersive, bottom_status);
+                const int bh = b.height - 8;
+                const int by = b.y + 4;
+                if (index == 0) return {b.x + 8, by, 48, bh};
+                if (index == 1) return {b.x + 62, by, 54, bh};
+                if (index == 2) return {b.x + 122, by, 48, bh};
+                if (index == 3) return {b.x + 178, by, b.width - 238, bh};
+                if (index == 4) return {b.x + b.width - 54, by, 46, bh};
+                return {0, 0, 0, 0};
+            }
+        };
+        struct DictionaryCard
+        {
+            static constexpr int action_count = 3; // 0: Pronounce, 1: Search word, 2: Close
+            static Rect box(bool portrait, bool dock_top = false)
+            {
+                if (portrait)
+                    return dock_top ? Rect{20, 16, 504, 420} : Rect{20, 524, 504, 420};
+                return dock_top ? Rect{40, 12, 880, 248} : Rect{40, 284, 880, 248};
+            }
+            static Rect body(bool portrait, bool dock_top = false)
+            {
+                const auto b = box(portrait, dock_top);
+                return {b.x + 18, b.y + 56, b.width - 36, b.height - 108};
+            }
+            static Rect action(int index, bool portrait, bool dock_top = false)
+            {
+                if (index < 0 || index >= action_count)
+                    return {0, 0, 0, 0};
+                const auto b = box(portrait, dock_top);
+                const int gap = 10;
+                const int total_w = b.width - 36;
+                const int w = (total_w - gap * (action_count - 1)) / action_count;
+                return {b.x + 18 + index * (w + gap), b.y + b.height - 44, w, 34};
+            }
+        };
         struct QuickHud
         {
             static constexpr int row_count = 4;    // 0: Scrubber, 1: Dimmer, 2: Warmth, 3: Actions
@@ -311,7 +364,7 @@ namespace reader
             System = 3
         };
         constexpr int settings_tab_count = 4;
-        constexpr int settings_count = 25; // 0..19 legacy + 20 Reading layout + 21 Auto-scroll speed + 22 Auto-scroll next ch + 23 Highlight color + 24 Sound effects
+        constexpr int settings_count = 29; // 0..24 + 25 TTS enabled + 26 TTS voice + 27 TTS pitch + 28 Online dictionary
         constexpr int settings_visible = 5;
         constexpr int settings_pitch = 62;
         inline Rect settings_tab_rect(int tab) { return {224 + tab * 100, 65, 96, 30}; }
@@ -326,7 +379,7 @@ namespace reader
             case SettingsTab::Library:
                 return {15, 16, 17, 14};
             case SettingsTab::System:
-                return {6, 19, 7, 8, 24};
+                return {6, 19, 7, 8, 24, 25, 26, 27, 28};
             }
             return {0, 1, 2, 5, 11, 12, 13, 20, 21, 22};
         }

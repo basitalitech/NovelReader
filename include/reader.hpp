@@ -200,6 +200,8 @@ namespace reader
     constexpr int highlight_color_count = 4;
     constexpr int auto_scroll_speed_min = 1;
     constexpr int auto_scroll_speed_max = 10;
+    constexpr int speech_pitch_min = -2;
+    constexpr int speech_pitch_max = 2;
 
     struct Settings
     {
@@ -236,6 +238,10 @@ namespace reader
         bool auto_scroll_auto_advance = true;
         int highlight_default_color = static_cast<int>(HighlightColor::Yellow);
         bool ui_sounds = true;
+        bool tts_enabled = true;
+        std::string speech_voice = {}; // Empty = built-in SLT; otherwise .flitevox filename.
+        int speech_pitch = 0;          // -2..+2 pitch offset.
+        bool dictionary_online = true; // Allow online Free Dictionary API fallback.
     };
 
     struct BookmarkPosition

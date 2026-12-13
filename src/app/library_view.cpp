@@ -434,6 +434,48 @@ namespace novelreader
             commit_settings_live(false);
             return;
         }
+        if (row == 25)
+        {
+            const bool next = delta > 0 ? true : delta < 0 ? false : settings_.tts_enabled;
+            settings_.tts_enabled = next;
+            if (!settings_.tts_enabled)
+            {
+                speech_.stop();
+                speech_deadline_ = 0;
+                speech_seen_ = reader::speech::State::Idle;
+                speech_active_begin_ = speech_active_end_ = 0;
+                reader::speech::Player::release_external_voice();
+            }
+            commit_settings_live(false);
+            return;
+        }
+        if (row == 26)
+        {
+            if (speech_voices_.empty())
+                refresh_speech_voices();
+            const int count = static_cast<int>(speech_voices_.size());
+            if (count > 0)
+            {
+                const int next = std::max(0, std::min(count - 1, speech_voice_index() + delta));
+                settings_.speech_voice = speech_voices_[static_cast<std::size_t>(next)].id;
+                commit_settings_live(false);
+            }
+            return;
+        }
+        if (row == 27)
+        {
+            settings_.speech_pitch = std::max(reader::speech_pitch_min,
+                                              std::min(reader::speech_pitch_max, settings_.speech_pitch + delta));
+            speech_.pitch(settings_.speech_pitch);
+            commit_settings_live(false);
+            return;
+        }
+        if (row == 28)
+        {
+            settings_.dictionary_online = delta > 0 ? true : delta < 0 ? false : settings_.dictionary_online;
+            commit_settings_live(false);
+            return;
+        }
         int *value = row == 2 ? &settings_.spacing
                      : row == 3 ? &settings_.theme
                      : row == 4 ? &settings_.page_effect
@@ -2177,12 +2219,13 @@ namespace novelreader
         const char *lib_titles_labels[] = {"Off", "On"};
         const char *layout_labels[] = {"Single page", "2-Col 3D book", "Portrait CCW", "Portrait CW", "Follow orient."};
         const char *hl_color_labels[] = {"Yellow", "Green", "Blue", "Pink"};
+        const char *pitch_labels[] = {"Very low", "Low", "Normal", "High", "Very high"};
         const char *labels[] = {"Typeface", "Font size", "Line spacing", "Page theme", "Page effect", "Margins",
                                 "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
                                 "Text alignment", "Paragraph indent", "Paragraph spacing", "Auto-scan books",
                                 "Library view", "Library grid size", "Cover titles", "App theme", "Status position",
                                 "Reading layout", "Auto-scroll speed", "Auto-scroll next ch.", "Highlight color",
-                                "Sound effects"};
+                                "Sound effects", "Read aloud (TTS)", "TTS voice", "TTS pitch", "Online dictionary"};
         const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                               "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                               "Change the page-turn animation.", "Adjust the space on either side of the page.",
@@ -2204,10 +2247,19 @@ namespace novelreader
                               "Adjust hands-free auto-scroll speed (1 = slow, 10 = fast).",
                               "Automatically advance to the next chapter when auto-scroll reaches the end.",
                               "Default highlighter color for new passage highlights.",
-                              "Play subtle sound cues for navigation, page turns, and actions."};
+                              "Play subtle sound cues for navigation, page turns, and actions.",
+                              "Enable or completely disable offline Read aloud (TTS) narration.",
+                              "Select built-in SLT or a .flitevox voice in ux0:data/NovelReader/voices/.",
+                              "Adjust narration voice pitch (applies to the next spoken sentence).",
+                              "Look up definitions online when a word is not in local StarDict or cache."};
         const int tf_idx = typeface_index();
         const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
                                                      : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
+        const int v_idx = speech_voice_index();
+        const std::string voice_name = (!speech_voices_.empty() && v_idx >= 0 && v_idx < static_cast<int>(speech_voices_.size()))
+                                           ? speech_voices_[static_cast<std::size_t>(v_idx)].name
+                                           : std::string("SLT (Built-in)");
+        const int pitch_idx = std::max(0, std::min(4, settings_.speech_pitch - reader::speech_pitch_min));
         const std::string values[] = {typeface_name, std::to_string(reading_pixels()) + " px", spacing[settings_.spacing],
                                       themes[settings_.theme], effects[settings_.page_effect], margins[settings_.margin],
                                       status_bars[settings_.status_bar], confirms[settings_.confirm_button], rear_touches[settings_.rear_touch],
@@ -2226,7 +2278,11 @@ namespace novelreader
                                       std::to_string(std::max(reader::auto_scroll_speed_min, std::min(reader::auto_scroll_speed_max, settings_.auto_scroll_speed))) + " / 10",
                                       auto_scan_labels[settings_.auto_scroll_auto_advance ? 1 : 0],
                                       hl_color_labels[std::max(0, std::min(reader::highlight_color_count - 1, settings_.highlight_default_color))],
-                                      auto_scan_labels[settings_.ui_sounds ? 1 : 0]};
+                                      auto_scan_labels[settings_.ui_sounds ? 1 : 0],
+                                      auto_scan_labels[settings_.tts_enabled ? 1 : 0],
+                                      voice_name,
+                                      pitch_labels[pitch_idx],
+                                      auto_scan_labels[settings_.dictionary_online ? 1 : 0]};
 
         card(220, 106, 408, 324, CardStyle::Standard, false, 8);
         const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
@@ -2264,10 +2320,12 @@ namespace novelreader
                 vita2d_draw_fill_circle(knob, cy, 7, t.accent);
                 text(534, box.y + 50, t.text, 0.86f, values[i], 78, reader::FontRole::Heading);
             }
-            else if (i == 14 || i == 17 || i == 22 || i == 24)
+            else if (i == 14 || i == 17 || i == 22 || i == 24 || i == 25 || i == 28)
             {
                 const bool on = i == 14 ? settings_.auto_scan_books : i == 22 ? settings_.auto_scroll_auto_advance
                                                                    : i == 24  ? settings_.ui_sounds
+                                                                   : i == 25  ? settings_.tts_enabled
+                                                                   : i == 28  ? settings_.dictionary_online
                                                                               : settings_.library_show_titles;
                 const auto sw = reader::ui::settings_toggle(slot, setting_first_);
                 toggle_switch(sw.x, sw.y, on, focused);
@@ -2292,12 +2350,16 @@ namespace novelreader
                                                 : i == 18  ? std::max(0, std::min(reader::ui_theme_count - 1, settings_.ui_theme))
                                                 : i == 19  ? std::max(0, std::min(reader::status_bar_position_count - 1, settings_.status_bar_position))
                                                 : i == 20  ? std::max(0, std::min(reader::reading_layout_count - 1, settings_.reading_layout))
+                                                : i == 26  ? v_idx
+                                                : i == 27  ? pitch_idx
                                                            : std::max(0, std::min(reader::highlight_color_count - 1, settings_.highlight_default_color));
                 const int max_value = i == 0 ? typeface_count() - 1 : i == 3 ? reader::page_theme_count - 1
                                                                   : i == 18  ? reader::ui_theme_count - 1
                                                                   : i == 19  ? reader::status_bar_position_count - 1
                                                                   : i == 20  ? reader::reading_layout_count - 1
                                                                   : i == 23  ? reader::highlight_color_count - 1
+                                                                  : i == 26  ? std::max(0, static_cast<int>(speech_voices_.size()) - 1)
+                                                                  : i == 27  ? 4
                                                                   : i == 10  ? reader::blue_light_warmth_max
                                                                   : (i == 11 || i == 15) ? 1
                                                                                          : 2;
