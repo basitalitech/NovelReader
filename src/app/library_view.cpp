@@ -476,6 +476,12 @@ namespace novelreader
             commit_settings_live(false);
             return;
         }
+        if (row == 29)
+        {
+            settings_.select_action = std::max(0, std::min(reader::select_action_count - 1, settings_.select_action + delta));
+            commit_settings_live(false);
+            return;
+        }
         int *value = row == 2 ? &settings_.spacing
                      : row == 3 ? &settings_.theme
                      : row == 4 ? &settings_.page_effect
@@ -1041,6 +1047,60 @@ namespace novelreader
                   });
         highlights_dirty_ = false;
         return global_highlights_;
+    }
+    void App::delete_global_highlight()
+    {
+        const auto &hls = global_highlights();
+        if (highlight_selected_ >= hls.size())
+            return;
+        const auto row = hls[highlight_selected_];
+        if (row.entry >= entries_.size())
+            return;
+        const auto &item = entries_[row.entry];
+        const auto path = reader::annotations_path(progress_directory, item.filename);
+        auto store = (item.filename == active_filename_) ? annotations_ : reader::load_annotations(path);
+        if (!store.remove(row.annotation.id) || !reader::save_annotations(path, store))
+        {
+            message_ = "Could not delete highlight. Check storage.";
+            return;
+        }
+        if (item.filename == active_filename_)
+        {
+            annotations_ = std::move(store);
+            if (active_annotation_id_ == row.annotation.id)
+                active_annotation_id_ = 0;
+            if (pending_delete_annotation_id_ == row.annotation.id)
+                pending_delete_annotation_id_ = 0;
+        }
+        highlights_dirty_ = true;
+        if (highlight_selected_ && highlight_selected_ + 1 == hls.size())
+            --highlight_selected_;
+        notify("Highlight deleted.");
+    }
+    void App::clear_global_highlight_note()
+    {
+        const auto &hls = global_highlights();
+        if (highlight_selected_ >= hls.size())
+            return;
+        const auto row = hls[highlight_selected_];
+        if (row.entry >= entries_.size())
+            return;
+        const auto &item = entries_[row.entry];
+        const auto path = reader::annotations_path(progress_directory, item.filename);
+        auto store = (item.filename == active_filename_) ? annotations_ : reader::load_annotations(path);
+        auto *ann = store.find(row.annotation.id);
+        if (!ann)
+            return;
+        ann->note.clear();
+        if (!reader::save_annotations(path, store))
+        {
+            message_ = "Could not update note. Check storage.";
+            return;
+        }
+        if (item.filename == active_filename_)
+            annotations_ = std::move(store);
+        highlights_dirty_ = true;
+        notify("Note deleted.");
     }
     void App::draw_bookmarks() const
     {
@@ -2220,12 +2280,14 @@ namespace novelreader
         const char *layout_labels[] = {"Single page", "2-Col 3D book", "Portrait CCW", "Portrait CW", "Follow orient."};
         const char *hl_color_labels[] = {"Yellow", "Green", "Blue", "Pink"};
         const char *pitch_labels[] = {"Very low", "Low", "Normal", "High", "Very high"};
+        const char *select_action_labels[] = {"Word selection", "Dictionary", "Go to bookmark"};
         const char *labels[] = {"Typeface", "Font size", "Line spacing", "Page theme", "Page effect", "Margins",
                                 "Status bar", "Confirm button", "Rear touch", "Night dimmer", "Blue-light filter",
                                 "Text alignment", "Paragraph indent", "Paragraph spacing", "Auto-scan books",
                                 "Library view", "Library grid size", "Cover titles", "App theme", "Status position",
                                 "Reading layout", "Auto-scroll speed", "Auto-scroll next ch.", "Highlight color",
-                                "Sound effects", "Read aloud (TTS)", "TTS voice", "TTS pitch", "Online dictionary"};
+                                "Sound effects", "Read aloud (TTS)", "TTS voice", "TTS pitch", "Online dictionary",
+                                "Select button"};
         const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                               "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                               "Change the page-turn animation.", "Adjust the space on either side of the page.",
@@ -2251,7 +2313,8 @@ namespace novelreader
                               "Enable or completely disable offline Read aloud (TTS) narration.",
                               "Select built-in SLT or a .flitevox voice in ux0:data/NovelReader/voices/.",
                               "Adjust narration voice pitch (applies to the next spoken sentence).",
-                              "Look up definitions online when a word is not in local StarDict or cache."};
+                              "Look up definitions online when a word is not in local StarDict or cache.",
+                              "Choose what the Select button does while reading."};
         const int tf_idx = typeface_index();
         const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
                                                      : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
@@ -2282,7 +2345,8 @@ namespace novelreader
                                       auto_scan_labels[settings_.tts_enabled ? 1 : 0],
                                       voice_name,
                                       pitch_labels[pitch_idx],
-                                      auto_scan_labels[settings_.dictionary_online ? 1 : 0]};
+                                      auto_scan_labels[settings_.dictionary_online ? 1 : 0],
+                                      select_action_labels[std::max(0, std::min(reader::select_action_count - 1, settings_.select_action))]};
 
         card(220, 106, 408, 324, CardStyle::Standard, false, 8);
         const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
@@ -2352,6 +2416,7 @@ namespace novelreader
                                                 : i == 20  ? std::max(0, std::min(reader::reading_layout_count - 1, settings_.reading_layout))
                                                 : i == 26  ? v_idx
                                                 : i == 27  ? pitch_idx
+                                                : i == 29  ? std::max(0, std::min(reader::select_action_count - 1, settings_.select_action))
                                                            : std::max(0, std::min(reader::highlight_color_count - 1, settings_.highlight_default_color));
                 const int max_value = i == 0 ? typeface_count() - 1 : i == 3 ? reader::page_theme_count - 1
                                                                   : i == 18  ? reader::ui_theme_count - 1
@@ -2360,6 +2425,7 @@ namespace novelreader
                                                                   : i == 23  ? reader::highlight_color_count - 1
                                                                   : i == 26  ? std::max(0, static_cast<int>(speech_voices_.size()) - 1)
                                                                   : i == 27  ? 4
+                                                                  : i == 29  ? reader::select_action_count - 1
                                                                   : i == 10  ? reader::blue_light_warmth_max
                                                                   : (i == 11 || i == 15) ? 1
                                                                                          : 2;

@@ -132,6 +132,7 @@ namespace novelreader
         Library,
         Bookmarks,
         Import,
+        JumpToBookmark,
         DeleteBookmark,
         Credits,
         License,
@@ -214,9 +215,13 @@ namespace novelreader
         StartHighlightSelection,
         ViewBookHighlights,
         HighlightEditNote,
+        HighlightClearNote,
         HighlightCycleColor,
         HighlightDelete,
         ConfirmDeleteHighlight,
+        DeleteGlobalHighlight,
+        ConfirmDeleteGlobalHighlight,
+        ClearGlobalHighlightNote,
         JumpToHighlight,
         CheckNewChapters,
         ReloadSources,
@@ -623,16 +628,34 @@ namespace novelreader
         void load_book_annotations();
         bool save_book_annotations();
         const std::vector<GlobalHighlightRow> &global_highlights() const;
+        void delete_global_highlight();
+        void clear_global_highlight_note();
         void enter_passage_selection(std::size_t initial_offset, bool word_first = true);
         void toggle_selection_unit();
         int selection_screen_y(std::size_t offset) const;
         bool dock_overlay_at_top(std::size_t offset) const;
-        int overlay_bar_y(std::size_t anchor_offset) const;
+        int overlay_bar_y(std::size_t anchor_offset, int bar_h = 60) const;
         void cancel_passage_selection();
         bool input_passage_selection(unsigned pressed);
         bool gesture_passage_selection(const reader::controls::Gesture &gesture);
         void commit_passage_selection(bool open_note_ime);
+        struct SelectionBarLayout
+        {
+            reader::ui::Rect box{};
+            reader::ui::Rect unit_word{};
+            reader::ui::Rect unit_sentence{};
+            reader::ui::Rect handle_toggle{};
+            reader::ui::Rect swatches[reader::highlight_color_count]{};
+            int action_count = 0;
+            reader::ui::Rect actions[5]{};
+            int action_ids[5]{}; // 0: Define, 1: Note, 2: Highlight, 3: Delete, 4: Cancel
+            std::uint64_t overlap_id = 0;
+        };
+        SelectionBarLayout passage_selection_bar_layout() const;
         void draw_passage_selection_bar() const;
+        std::uint64_t overlapping_annotation_id() const;
+        int line_x_at_byte(const reader::LayoutBlock &line, int left_x, int max_width, std::size_t byte_in_line) const;
+        std::size_t line_byte_at_x(const reader::LayoutBlock &line, int left_x, int max_width, int x) const;
         std::uint64_t annotation_at_point(int x, int y) const;
         std::size_t offset_at_point(int x, int y) const;
         void show_highlights_menu();

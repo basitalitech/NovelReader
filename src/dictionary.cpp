@@ -156,6 +156,62 @@ namespace reader
                         if (raw.compare(i, 6, "&quot;") == 0) { out.push_back('"'); i += 5; continue; }
                         if (raw.compare(i, 6, "&apos;") == 0) { out.push_back('\''); i += 5; continue; }
                         if (raw.compare(i, 6, "&nbsp;") == 0) { out.push_back(' '); i += 5; continue; }
+                        if (i + 3 < raw.size() && raw[i + 1] == '#')
+                        {
+                            const auto semi = raw.find(';', i + 2);
+                            if (semi != std::string::npos && semi - i <= 8)
+                            {
+                                unsigned cp = 0;
+                                bool valid = false;
+                                if (raw[i + 2] == 'x' || raw[i + 2] == 'X')
+                                {
+                                    valid = (semi > i + 3);
+                                    for (std::size_t k = i + 3; k < semi && valid; ++k)
+                                    {
+                                        const char ch = raw[k];
+                                        if (ch >= '0' && ch <= '9') cp = cp * 16 + static_cast<unsigned>(ch - '0');
+                                        else if (ch >= 'a' && ch <= 'f') cp = cp * 16 + static_cast<unsigned>(10 + ch - 'a');
+                                        else if (ch >= 'A' && ch <= 'F') cp = cp * 16 + static_cast<unsigned>(10 + ch - 'A');
+                                        else valid = false;
+                                    }
+                                }
+                                else
+                                {
+                                    valid = (semi > i + 2);
+                                    for (std::size_t k = i + 2; k < semi && valid; ++k)
+                                    {
+                                        const char ch = raw[k];
+                                        if (ch >= '0' && ch <= '9') cp = cp * 10 + static_cast<unsigned>(ch - '0');
+                                        else valid = false;
+                                    }
+                                }
+                                if (valid && cp > 0 && cp <= 0x10ffffu)
+                                {
+                                    if (cp < 0x80u)
+                                        out.push_back(static_cast<char>(cp));
+                                    else if (cp < 0x800u)
+                                    {
+                                        out.push_back(static_cast<char>(0xc0u | (cp >> 6)));
+                                        out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+                                    }
+                                    else if (cp < 0x10000u)
+                                    {
+                                        out.push_back(static_cast<char>(0xe0u | (cp >> 12)));
+                                        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+                                        out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+                                    }
+                                    else
+                                    {
+                                        out.push_back(static_cast<char>(0xf0u | (cp >> 18)));
+                                        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3fu)));
+                                        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+                                        out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+                                    }
+                                    i = semi;
+                                    continue;
+                                }
+                            }
+                        }
                     }
                     if (c == '\r')
                         continue;

@@ -1094,7 +1094,9 @@ struct FrontendTest
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 28, "System tab did not move to Online dictionary");
             app.input(SCE_CTRL_DOWN);
-            check(app.setting_row_ == 28, "Focus moved below Online dictionary");
+            check(app.setting_row_ == 29, "System tab did not move to Select button");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 29, "Focus moved below Select button");
             footer(SCE_CTRL_SELECT);
             check(app.settings_.reading_font == 0 && app.settings_.page_effect == 0 &&
                       reader::load_settings(settings_path).reading_font == 0,
@@ -1338,6 +1340,7 @@ struct FrontendTest
             const auto bookmark_count = app.bookmarks().size();
             app.input(SCE_CTRL_SQUARE);
             check(app.bookmarks().size() == bookmark_count, "Square still deletes bookmarks");
+            app.bookmarks_tab_ = 0; // Square toggled to Highlights & Notes tab; return to Bookmarks tab
             app.show_more();
             check(app.menu_.size() == 2 && app.menu_[0].label == "Open" && app.menu_[1].label == "Remove", "Bookmarks Options contains unrelated actions");
             app.input(SCE_CTRL_DOWN);
@@ -3814,6 +3817,151 @@ struct FrontendTest
                       "Second dictionary lookup did not hit offline cache");
                 v99.close_dictionary();
                 std::remove((dicts_directory + "/cache.txt").c_str());
+
+                // 3. Refined Unified Word <-> Sentence selection bar & deleting highlighted words/notes
+                {
+                    v99.annotations_ = {};
+                    v99.save_book_annotations();
+                    v99.enter_passage_selection(0, true);
+                    const auto lay_word = v99.passage_selection_bar_layout();
+                    check(lay_word.overlap_id == 0 && lay_word.action_count == 4,
+                          "New selection bar should show 4 actions without Delete");
+                    // Tap color swatch #2 (Blue) directly
+                    const auto &sw2 = lay_word.swatches[2];
+                    v99.gesture({reader::controls::GestureKind::Tap,
+                                 static_cast<float>(sw2.x + sw2.width / 2),
+                                 static_cast<float>(sw2.y + sw2.height / 2), 0, 0, 1,
+                                 static_cast<float>(sw2.x + sw2.width / 2),
+                                 static_cast<float>(sw2.y + sw2.height / 2)});
+                    check(v99.selection_color_ == 2, "Tapping inline color swatch did not select Blue");
+                    // Tap Sentence segment on top toggle
+                    v99.gesture({reader::controls::GestureKind::Tap,
+                                 static_cast<float>(lay_word.unit_sentence.x + lay_word.unit_sentence.width / 2),
+                                 static_cast<float>(lay_word.unit_sentence.y + lay_word.unit_sentence.height / 2), 0, 0, 1,
+                                 static_cast<float>(lay_word.unit_sentence.x + lay_word.unit_sentence.width / 2),
+                                 static_cast<float>(lay_word.unit_sentence.y + lay_word.unit_sentence.height / 2)});
+                    check(!v99.selection_word_mode_, "Tapping Sentence segment did not switch to sentence mode");
+                    const auto lay_sent = v99.passage_selection_bar_layout();
+                    check(lay_sent.handle_toggle.width > 0 && !v99.selection_adjust_start_,
+                          "Sentence mode should expose active handle toggle starting on End");
+                    v99.gesture({reader::controls::GestureKind::Tap,
+                                 static_cast<float>(lay_sent.handle_toggle.x + lay_sent.handle_toggle.width / 2),
+                                 static_cast<float>(lay_sent.handle_toggle.y + lay_sent.handle_toggle.height / 2), 0, 0, 1,
+                                 static_cast<float>(lay_sent.handle_toggle.x + lay_sent.handle_toggle.width / 2),
+                                 static_cast<float>(lay_sent.handle_toggle.y + lay_sent.handle_toggle.height / 2)});
+                    check(v99.selection_adjust_start_, "Tapping handle toggle did not switch to Start handle");
+                    // Start button toggles back to Word mode
+                    v99.input(SCE_CTRL_START);
+                    check(v99.selection_word_mode_, "Start button did not toggle back to Word mode");
+                    v99.draw_frame();
+                    // Save a single-word highlight with a note
+                    v99.input(SCE_CTRL_CROSS);
+                    check(!v99.selecting_passage_ && v99.annotations_.items.size() == 1,
+                          "Cross did not save highlighted word");
+                    v99.annotations_.items[0].note = "Important term";
+                    v99.save_book_annotations();
+
+                    // Pixel-accurate tap hit-testing on the highlighted word must open the highlight popup
+                    const auto &ann = v99.annotations_.items[0];
+                    const auto win = v99.reading_window();
+                    const int word_x0 = v99.line_x_at_byte(v99.lines_[win.first], v99.reading_left(), v99.reading_width(),
+                                                           ann.begin - v99.lines_[win.first].offset);
+                    const int word_x1 = v99.line_x_at_byte(v99.lines_[win.first], v99.reading_left(), v99.reading_width(),
+                                                           ann.end - v99.lines_[win.first].offset);
+                    const int tap_x = (word_x0 + word_x1) / 2;
+                    const int tap_y = win.y + v99.lines_[win.first].height / 2;
+                    check(v99.annotation_at_point(tap_x, tap_y) == ann.id,
+                          "Pixel-accurate annotation_at_point did not hit highlighted word");
+                    // Tapping empty space far to the right of a short word must not falsely hit it
+                    check(v99.annotation_at_point(v99.reading_left() + v99.reading_width() - 8, tap_y) != ann.id,
+                          "annotation_at_point falsely matched far-right empty space");
+                    v99.gesture({reader::controls::GestureKind::Tap,
+                                 static_cast<float>(tap_x), static_cast<float>(tap_y), 0, 0, 1,
+                                 static_cast<float>(tap_x), static_cast<float>(tap_y)});
+                    check(!v99.menu_.empty() && v99.active_annotation_id_ == ann.id,
+                          "Tapping highlighted word did not open highlight popup");
+                    // Popup should expose Delete note when a note is present
+                    bool has_delete_note = false;
+                    for (const auto &a : v99.menu_)
+                        if (a.command == Command::HighlightClearNote)
+                            has_delete_note = true;
+                    check(has_delete_note, "Highlight popup missing Delete note action");
+                    v99.close_menu();
+                    v99.perform({"Delete note", 0, Command::HighlightClearNote});
+                    check(v99.annotations_.items.size() == 1 && v99.annotations_.items[0].note.empty(),
+                          "HighlightClearNote did not clear note while keeping highlight");
+
+                    // Long-pressing an existing highlighted word exposes Delete directly on the selection bar
+                    v99.enter_passage_selection(ann.begin, true);
+                    const auto lay_overlap = v99.passage_selection_bar_layout();
+                    check(lay_overlap.overlap_id == ann.id && lay_overlap.action_count == 5 && lay_overlap.action_ids[3] == 3,
+                          "Overlapping selection bar did not expose Delete action");
+                    v99.draw_frame();
+                    const auto &del_btn = lay_overlap.actions[3];
+                    v99.gesture({reader::controls::GestureKind::Tap,
+                                 static_cast<float>(del_btn.x + del_btn.width / 2),
+                                 static_cast<float>(del_btn.y + del_btn.height / 2), 0, 0, 1,
+                                 static_cast<float>(del_btn.x + del_btn.width / 2),
+                                 static_cast<float>(del_btn.y + del_btn.height / 2)});
+                    check(!v99.selecting_passage_ && v99.annotations_.items.empty(),
+                          "Delete button on selection bar did not delete highlighted word");
+
+                    // Bookmarks -> Highlights & Notes tab must delete notes and highlights
+                    v99.enter_passage_selection(0, true);
+                    v99.input(SCE_CTRL_CROSS);
+                    check(v99.annotations_.items.size() == 1, "Could not recreate highlight for Bookmarks hub test");
+                    v99.annotations_.items[0].note = "Hub note";
+                    v99.save_book_annotations();
+                    v99.navigate(2);
+                    v99.bookmarks_tab_ = 1;
+                    v99.highlight_selected_ = 0;
+                    check(!v99.global_highlights().empty(), "Bookmarks Highlights & Notes tab did not list highlight");
+                    v99.show_more();
+                    bool hub_has_del_note = false, hub_has_del_hl = false;
+                    for (const auto &a : v99.menu_)
+                    {
+                        if (a.command == Command::ClearGlobalHighlightNote)
+                            hub_has_del_note = true;
+                        if (a.command == Command::DeleteGlobalHighlight)
+                            hub_has_del_hl = true;
+                    }
+                    check(hub_has_del_note && hub_has_del_hl,
+                          "Bookmarks Highlights & Notes Options missing Delete note / Delete highlight");
+                    v99.close_menu();
+                    v99.perform({"Delete note", 0, Command::ClearGlobalHighlightNote});
+                    check(!v99.global_highlights().empty() && v99.global_highlights()[0].annotation.note.empty(),
+                          "ClearGlobalHighlightNote did not clear note in Bookmarks hub");
+                    v99.perform({"Delete highlight", 0, Command::DeleteGlobalHighlight});
+                    check(v99.menu_.size() == 2 && v99.menu_[0].command == Command::ConfirmDeleteGlobalHighlight,
+                          "DeleteGlobalHighlight did not prompt for confirmation");
+                    v99.close_menu();
+                    v99.perform({"Yes, delete", 0, Command::ConfirmDeleteGlobalHighlight});
+                    check(v99.global_highlights().empty() && v99.annotations_.items.empty(),
+                          "ConfirmDeleteGlobalHighlight did not delete highlight and sync active book");
+
+                    // 4. Configurable Reader Select button (Word selection / Dictionary / Go to bookmark)
+                    v99.resume_recent();
+                    settle_reader_load(v99);
+                    check(v99.screen_ == Screen::Reader, "resume_recent did not return to Reader");
+                    v99.settings_.select_action = static_cast<int>(reader::SelectAction::WordSelection);
+                    v99.input(SCE_CTRL_SELECT);
+                    check(v99.selecting_passage_ && v99.selection_word_mode_,
+                          "Select button (WordSelection) did not open unified word selection");
+                    v99.cancel_passage_selection();
+
+                    v99.settings_.select_action = static_cast<int>(reader::SelectAction::DictionaryLookup);
+                    v99.input(SCE_CTRL_SELECT);
+                    check(v99.word_lookup_mode_, "Select button (DictionaryLookup) did not open word lookup");
+                    v99.cancel_word_lookup();
+
+                    v99.settings_.select_action = static_cast<int>(reader::SelectAction::JumpToBookmark);
+                    v99.progress_.has_bookmark = true;
+                    v99.progress_.bookmark_chapter = v99.chapter_;
+                    v99.progress_.bookmark = 0;
+                    v99.input(SCE_CTRL_SELECT);
+                    check(!v99.selecting_passage_ && !v99.word_lookup_mode_ && v99.top_ == 0,
+                          "Select button (JumpToBookmark) did not jump to bookmark");
+                }
             }
         }
 };

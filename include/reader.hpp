@@ -198,6 +198,14 @@ namespace reader
         Pink = 3
     };
     constexpr int highlight_color_count = 4;
+
+    enum class SelectAction
+    {
+        WordSelection = 0,
+        DictionaryLookup = 1,
+        JumpToBookmark = 2
+    };
+    constexpr int select_action_count = 3;
     constexpr int auto_scroll_speed_min = 1;
     constexpr int auto_scroll_speed_max = 10;
     constexpr int speech_pitch_min = -2;
@@ -242,6 +250,7 @@ namespace reader
         std::string speech_voice = {}; // Empty = built-in SLT; otherwise .flitevox filename.
         int speech_pitch = 0;          // -2..+2 pitch offset.
         bool dictionary_online = true; // Allow online Free Dictionary API fallback.
+        int select_action = static_cast<int>(SelectAction::WordSelection);
     };
 
     struct BookmarkPosition

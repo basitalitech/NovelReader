@@ -714,16 +714,18 @@ int main()
                                   legacy.speech_pitch == 0 && legacy.dictionary_online,
                               "Legacy NRS4 should default v0.9.8/v0.9.9 fields cleanly");
 
-                        // v0.9.9: NRS4 TTS & Dictionary fields round-trip
+                        // v0.9.9: NRS4 TTS, Dictionary & Select button fields round-trip
                         reader::Settings s99;
                         s99.tts_enabled = false;
                         s99.speech_voice = "cmu_us_rms.flitevox";
                         s99.speech_pitch = -2;
                         s99.dictionary_online = false;
+                        s99.select_action = static_cast<int>(reader::SelectAction::DictionaryLookup);
                         check(reader::save_settings(settings_path, s99), "save_settings v0.9.9 failed");
                         const auto loaded99 = reader::load_settings(settings_path);
                         check(!loaded99.tts_enabled && loaded99.speech_voice == "cmu_us_rms.flitevox" &&
-                                  loaded99.speech_pitch == -2 && !loaded99.dictionary_online,
+                                  loaded99.speech_pitch == -2 && !loaded99.dictionary_online &&
+                                  loaded99.select_action == static_cast<int>(reader::SelectAction::DictionaryLookup),
                               "v0.9.9 settings did not round-trip");
                   }
             }

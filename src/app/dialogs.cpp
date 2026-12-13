@@ -796,8 +796,20 @@ namespace novelreader
         }
         else if (screen_ == Screen::Bookmarks)
         {
-            menu_ = {{"Open", SCE_CTRL_CROSS, Command::Button, !bookmarks().empty()},
-                     {"Remove", 0, Command::DeleteBookmark, !bookmarks().empty()}};
+            if (bookmarks_tab_ == 1)
+            {
+                const auto &hls = global_highlights();
+                const bool has_hl = highlight_selected_ < hls.size();
+                menu_ = {{"Open", SCE_CTRL_CROSS, Command::Button, has_hl}};
+                if (has_hl && !hls[highlight_selected_].annotation.note.empty())
+                    menu_.push_back({"Delete note", 0, Command::ClearGlobalHighlightNote, true});
+                menu_.push_back({"Delete highlight", 0, Command::DeleteGlobalHighlight, has_hl});
+            }
+            else
+            {
+                menu_ = {{"Open", SCE_CTRL_CROSS, Command::Button, !bookmarks().empty()},
+                         {"Remove", 0, Command::DeleteBookmark, !bookmarks().empty()}};
+            }
         }
         else
         {
@@ -1087,7 +1099,7 @@ namespace novelreader
     }
     bool App::menu_opens_submenu(Command command)
     {
-        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::SpeechVoiceMenu || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf || command == Command::LibraryLayoutMenu || command == Command::ReadingLayoutMenu || command == Command::AutoScrollMenu || command == Command::HighlightsMenu || command == Command::ViewBookHighlights || command == Command::HighlightDelete;
+        return command == Command::Sort || command == Command::AddBook || command == Command::Speech || command == Command::SpeechVoiceMenu || command == Command::BookmarkActions || command == Command::RemoveBook || command == Command::DeleteBookmark || command == Command::DeleteGlobalHighlight || command == Command::ClearOnlineCache || command == Command::SpeechTimerMenu || command == Command::ShelvesMenu || command == Command::ManageShelves || command == Command::BookShelves || command == Command::DeleteShelf || command == Command::LibraryLayoutMenu || command == Command::ReadingLayoutMenu || command == Command::AutoScrollMenu || command == Command::HighlightsMenu || command == Command::ViewBookHighlights || command == Command::HighlightDelete;
     }
     void App::show_reading_layout_menu()
     {
@@ -1159,8 +1171,10 @@ namespace novelreader
         const char *color_names[] = {"Yellow", "Green", "Blue", "Pink"};
         menu_title_ = ann->note.empty() ? "Highlight" : ("Note: " + ann->note);
         menu_ = {{"Look up word", 0, Command::DictionaryDefineWord},
-                 {ann->note.empty() ? "Add note..." : "Edit note...", 0, Command::HighlightEditNote},
-                 {"Color: " + std::string(color_names[std::max(0, std::min(3, ann->color))]), 0, Command::HighlightCycleColor}};
+                 {ann->note.empty() ? "Add note..." : "Edit note...", 0, Command::HighlightEditNote}};
+        if (!ann->note.empty())
+            menu_.push_back({"Delete note", 0, Command::HighlightClearNote});
+        menu_.push_back({"Color: " + std::string(color_names[std::max(0, std::min(3, ann->color))]), 0, Command::HighlightCycleColor});
         if (settings_.tts_enabled)
             menu_.push_back({"Read from here", 0, Command::SpeechReadFromSelection});
         menu_.push_back({"Delete highlight", 0, Command::HighlightDelete});

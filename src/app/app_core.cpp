@@ -2144,10 +2144,25 @@ namespace novelreader
             focus_memory_.erase(100);
             menu_title_ = "Bookmarks";
             menu_ = {{"Save bookmark", 0, Command::SaveBookmark},
-                     {"Go to bookmark", SCE_CTRL_SELECT, Command::Button, progress_.has_bookmark},
+                     {"Go to bookmark", 0, Command::JumpToBookmark, progress_.has_bookmark},
                      {"All bookmarks", 0, Command::Bookmarks}};
             menu_selected_ = 0;
             ++folder_revision_;
+            break;
+        case Command::JumpToBookmark:
+            if (progress_.has_bookmark)
+            {
+                if (progress_.bookmark_chapter == chapter_)
+                {
+                    top_ = reader::block_at_offset(lines_, progress_.bookmark);
+                    message_.clear();
+                    save();
+                }
+                else
+                    start_chapter_load(progress_.bookmark_chapter, progress_.bookmark);
+            }
+            else
+                message_ = "Open Reading controls → Bookmarks to save a bookmark.";
             break;
         case Command::SpeechToggle:
         {
@@ -2381,6 +2396,16 @@ namespace novelreader
             if (const auto *ann = annotations_.find(active_annotation_id_))
                 open_keyboard(KeyboardPurpose::HighlightNote, u"Edit highlight note", ann->note);
             break;
+        case Command::HighlightClearNote:
+            if (auto *ann = annotations_.find(active_annotation_id_))
+            {
+                ann->note.clear();
+                if (save_book_annotations())
+                    notify("Note deleted.");
+                else
+                    message_ = "Could not update note. Check storage.";
+            }
+            break;
         case Command::HighlightCycleColor:
             if (auto *ann = annotations_.find(active_annotation_id_))
             {
@@ -2408,7 +2433,25 @@ namespace novelreader
                 active_annotation_id_ = 0;
                 if (annotations_.remove(id) && save_book_annotations())
                     notify("Highlight deleted.");
+                else
+                    message_ = "Could not delete highlight. Check storage.";
             }
+            break;
+        case Command::DeleteGlobalHighlight:
+            if (highlight_selected_ < global_highlights().size())
+            {
+                menu_title_ = "Delete this highlight?";
+                menu_ = {{"Yes, delete", 0, Command::ConfirmDeleteGlobalHighlight}, {"Keep highlight", 0}};
+                menu_selected_ = 1;
+                focus_memory_.erase(100);
+                ++folder_revision_;
+            }
+            break;
+        case Command::ConfirmDeleteGlobalHighlight:
+            delete_global_highlight();
+            break;
+        case Command::ClearGlobalHighlightNote:
+            clear_global_highlight_note();
             break;
         case Command::JumpToHighlight:
             if (const auto *ann = annotations_.find(action.index))

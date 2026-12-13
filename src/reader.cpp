@@ -734,7 +734,12 @@ namespace reader
                                                                                                                 result.speech_pitch = std::max(speech_pitch_min, std::min(speech_pitch_max, pitch));
                                                                                                                 int dict_online = 1;
                                                                                                                 if (input >> dict_online)
+                                                                                                                {
                                                                                                                     result.dictionary_online = dict_online != 0;
+                                                                                                                    int sel_act = static_cast<int>(SelectAction::WordSelection);
+                                                                                                                    if (input >> sel_act)
+                                                                                                                        result.select_action = std::max(0, std::min(select_action_count - 1, sel_act));
+                                                                                                                }
                                                                                                             }
                                                                                                         }
                                                                                                     }
@@ -784,6 +789,7 @@ namespace reader
         result.auto_scroll_speed = std::max(auto_scroll_speed_min, std::min(auto_scroll_speed_max, result.auto_scroll_speed));
         result.highlight_default_color = std::max(0, std::min(highlight_color_count - 1, result.highlight_default_color));
         result.speech_pitch = std::max(speech_pitch_min, std::min(speech_pitch_max, result.speech_pitch));
+        result.select_action = std::max(0, std::min(select_action_count - 1, result.select_action));
         return result;
     }
 
@@ -826,7 +832,8 @@ namespace reader
                << (settings.tts_enabled ? 1 : 0) << ' '
                << std::quoted(safe_voice) << ' '
                << std::max(speech_pitch_min, std::min(speech_pitch_max, settings.speech_pitch)) << ' '
-               << (settings.dictionary_online ? 1 : 0) << '\n';
+               << (settings.dictionary_online ? 1 : 0) << ' '
+               << std::max(0, std::min(select_action_count - 1, settings.select_action)) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

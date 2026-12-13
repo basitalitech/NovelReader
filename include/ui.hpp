@@ -364,7 +364,7 @@ namespace reader
             System = 3
         };
         constexpr int settings_tab_count = 4;
-        constexpr int settings_count = 29; // 0..24 + 25 TTS enabled + 26 TTS voice + 27 TTS pitch + 28 Online dictionary
+        constexpr int settings_count = 30; // 0..28 + 29 Reader Select button action
         constexpr int settings_visible = 5;
         constexpr int settings_pitch = 62;
         inline Rect settings_tab_rect(int tab) { return {224 + tab * 100, 65, 96, 30}; }
@@ -379,7 +379,7 @@ namespace reader
             case SettingsTab::Library:
                 return {15, 16, 17, 14};
             case SettingsTab::System:
-                return {6, 19, 7, 8, 24, 25, 26, 27, 28};
+                return {6, 19, 7, 8, 24, 25, 26, 27, 28, 29};
             }
             return {0, 1, 2, 5, 11, 12, 13, 20, 21, 22};
         }
