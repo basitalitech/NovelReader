@@ -738,7 +738,12 @@ namespace reader
                                                                                                                     result.dictionary_online = dict_online != 0;
                                                                                                                     int sel_act = static_cast<int>(SelectAction::WordSelection);
                                                                                                                     if (input >> sel_act)
+                                                                                                                    {
                                                                                                                         result.select_action = std::max(0, std::min(select_action_count - 1, sel_act));
+                                                                                                                        int show_guide = 1;
+                                                                                                                        if (input >> show_guide)
+                                                                                                                            result.show_welcome_guide = show_guide != 0;
+                                                                                                                    }
                                                                                                                 }
                                                                                                             }
                                                                                                         }
@@ -833,7 +838,8 @@ namespace reader
                << std::quoted(safe_voice) << ' '
                << std::max(speech_pitch_min, std::min(speech_pitch_max, settings.speech_pitch)) << ' '
                << (settings.dictionary_online ? 1 : 0) << ' '
-               << std::max(0, std::min(select_action_count - 1, settings.select_action)) << '\n';
+               << std::max(0, std::min(select_action_count - 1, settings.select_action)) << ' '
+               << (settings.show_welcome_guide ? 1 : 0) << '\n';
         return detail::atomic_write(path, output.str());
     }
 

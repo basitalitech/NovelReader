@@ -41,7 +41,7 @@ excerpts continue loading when their screens become visible.
 | Chapters | Frameless cover with progress bar, five flat rows with active accent bar and status pills (`Reading`, `Done`, offline/lock icons), numeric Jump, and an EPUB Sections view for nested table-of-contents entries |
 | Illustrations and viewer | Four-entry illustration lists; separate fit/zoom/pan viewer, plus inspection of images directly from Reader |
 | Bookmarks | Segmented **Bookmarks** / **Highlights & Notes** hub showing three flat cards per page with miniature cover thumbnails, accent or highlight-color stripes, note previews, chapter pills, and jump-to-passage actions |
-| Settings | Twenty-four preferences organized into a flat segmented 4-tab bar (**Reading**, **Display**, **Library**, **System** — switch with `Triangle`/`Square` or touch) that auto-apply immediately, with flat toggles, 6 UI theme swatches, 4 highlight color swatches, flat sliders, and contextual right-pane live previews (Typography + layout mode, mini Library layout, Vita hardware), plus Back and Reset |
+| Settings | Thirty-one preferences organized into a flat segmented 4-tab bar (**Reading**, **Display**, **Library**, **System** — switch with `Triangle`/`Square` or touch) that save and apply immediately, with flat toggles, 6 UI theme swatches, 4 highlight color swatches, flat sliders, and contextual right-pane live previews (Typography + layout mode, mini Library layout, Vita hardware), plus Back and Reset |
 | About | Open centered logo, version pill, author credit, and a single row of pill Check for Updates, Credits, and pageable License actions |
 
 Missing covers use a title-card fallback. Missing fonts fall back to the Vita
@@ -54,7 +54,7 @@ system font and produce a startup notice. The packaged
 | --- | --- |
 | App theme | Midnight Violet, True OLED Black, Slate Indigo, Warm Sepia Dark, Graphite, Forest Sage (live chrome preview) |
 | Typeface | Literata, Atkinson Hyperlegible Next, Vita system font, or custom `.ttf`/`.otf` families in `ux0:data/NovelReader/fonts/` |
-| Reading layout | Single page (Landscape), Two-column 3D book spread (with spine gutter and progress-weighted page stacks), Portrait 90° CCW (D-pad bottom), Portrait 90° CW (D-pad top) |
+| Reading layout | Single page (Landscape), Two-column 3D book spread (with spine gutter and progress-weighted page stacks), Portrait 90° CCW (D-pad bottom), Portrait 90° CW (D-pad top), Follow orientation (auto-rotates with Vita motion sensor) |
 | Auto-scroll speed | 1–10 (smooth 60 fps sub-pixel vertical scroll in Single/Portrait; timed auto-spread-turn in Two-Column Book) |
 | Auto-scroll next ch. | Off, On (advance automatically to next local/cached chapter at chapter end) |
 | Highlight color | Yellow, Green, Blue, Pink (4-color inline highlights with optional 256-char UTF-8 text notes stored in companion `.ann` files) |
@@ -64,6 +64,7 @@ system font and produce a startup notice. The packaged
 | Page effect | Page Curl, Slide and Fade, None |
 | Margins | Narrow, normal, and wide |
 | Status bar | Standard (top bar + Reader chrome), Always (also subtle pill in immersive mode), Off |
+| Status position | Top right, Top left, Bottom left, Bottom right, Bottom split (battery/Wi-Fi left, chapter % center, clock right) |
 | Confirm button | Auto (matches Vita system assignment), Cross, Circle |
 | Rear touch | Off, Page turns, Reversed |
 | Night dimmer | Off, 15%, 30%, 45%, 60%, 75% (software darkness overlay) |
@@ -75,6 +76,13 @@ system font and produce a startup notice. The packaged
 | Library view | Grid, List |
 | Library grid size | 3 columns, 4 columns, 5 columns |
 | Cover titles | Show, Hide (title and progress below artwork in Grid view) |
+| Welcome guide | On, Off (show or hide the built-in `Welcome to NovelReader` guide in Library) |
+| Sound effects | On, Off (subtle procedural 48 kHz UI sound cues on `SceAudioOut`, auto-silenced during active TTS) |
+| Read aloud (TTS) | On, Off (enable or completely disable offline TTS menus and free external voice memory) |
+| TTS voice | Built-in SLT (US English) or any `.flitevox` voice in `ux0:data/NovelReader/voices/` |
+| TTS pitch | Very low, Low, Normal, High, Very high (`-2..+2`) |
+| Online dictionary | On, Off (allow Free Dictionary API fallback when a word is not found in local StarDict or cache) |
+| Select button | Word selection (default), Dictionary, Go to bookmark (Reader `Select` shortcut) |
 
 **Find in book** searches local and downloaded text without contacting a source.
 Results include a passage preview and retain the first 256 matches. Latin ASCII
@@ -82,10 +90,11 @@ letters match regardless of case. Other characters match as typed. EPUB links
 can jump to sections and footnotes within readable spine documents.
 
 New settings default to Literata and Page Curl, with reading bars shown.
-Existing saved preferences are retained. Apply commits the preview; Cancel
-restores the last committed settings; Reset previews reading defaults until Apply.
-Settings opened from Reader returns to reading after Apply. Settings opened from
-the sidebar stays open after Apply.
+Existing saved preferences are retained. Every change in Settings saves and
+applies immediately; Reset restores all reading, display, library, and system
+defaults while preserving your current Library sort, filter, and shelf selection.
+Leaving Settings opened from Reader automatically reflows the current chapter if
+a layout-affecting setting changed.
 
 Page Curl folds the full screen from the bottom-right for forward turns and the
 bottom-left for backward turns. Horizontal drags preview a turn and settle forward

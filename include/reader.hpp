@@ -251,6 +251,7 @@ namespace reader
         int speech_pitch = 0;          // -2..+2 pitch offset.
         bool dictionary_online = true; // Allow online Free Dictionary API fallback.
         int select_action = static_cast<int>(SelectAction::WordSelection);
+        bool show_welcome_guide = true; // Show built-in welcome.txt guide in Library.
     };
 
     struct BookmarkPosition

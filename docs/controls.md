@@ -6,7 +6,7 @@ Button names use the Vita's labels. By default (**Confirm button: Auto**),
 NovelReader follows your Vita's system confirm assignment (`Cross` on Western
 consoles, `Circle` on Japanese/Asian consoles), and updates all on-screen button
 hints to match. You can override this to **Cross** or **Circle** in Settings
-(changes take effect when you press Apply). In this guide, **Cross** refers to
+(changes apply immediately). In this guide, **Cross** refers to
 Confirm and **Circle** refers to Back/Cancel. **Start** opens Options, or Reading
 controls in the reader. Home and About have no Options menu.
 
@@ -31,7 +31,7 @@ controls in the reader. Home and About have no Options menu.
 | Library | In Grid view, Left/Right moves across row boundaries and Up/Down moves one row. In List view, Up/Down moves one book and Left/Right jumps by page. Cross opens details or Add Book. Square searches titles, Triangle opens Sort, Filter & View, Start opens Options (including View and layout), and Circle clears an active search before returning Home |
 | Import browser | Cross opens a folder or toggles a book; Square imports the selection; Start → Import folder (recursive) imports a subfolder tree; Triangle refreshes; Circle goes to parent, storage list (`ux0:`, `uma0:`, `imc0:`, `grw0:`), then Library |
 | Wi-Fi upload | Displays the local `http://<vita-ip>:8080` upload address and live transfer progress; Circle stops the server and returns to Library |
-| Local book details | Cross opens the selected action. Square manages Shelves / Tags. Locate file appears when an imported TXT or EPUB is missing. Circle returns to Library |
+| Local book details | Cross opens the selected action. Square manages Shelves / Tags. Locate file appears when an imported TXT or EPUB is missing. For the built-in Welcome guide, Start → Hide welcome guide hides it from Library. Circle returns to Library |
 | Bookmarks | Triangle/Square or tap switches between **Bookmarks** and **Highlights & Notes**; Cross opens the saved passage or highlight; Start opens Options (Remove bookmark, or Delete note / Delete highlight with confirmation); Circle returns to the caller |
 | Reader | Left/Right turns pages (or spreads in Two-Column Book mode); Up/Down steps by line (or adjusts Auto-scroll speed when Auto-scroll is active); Cross opens Chapters; Square toggles a bookmark at the current position; Triangle opens the Quick-HUD; Select triggers your configured shortcut in **Settings → System → Select button** (**Word selection** default, **Dictionary**, or **Go to bookmark**); Start opens Reading controls (including Highlights & Dictionary, Bookmarks, Auto-scroll, and Reading layout); Circle saves and returns to Library or online chapters |
 | Reader Quick-HUD | Up/Down selects Scrubber, Night dimmer, Blue-light filter, or Quick actions (TTS, Reading bar, Auto-scroll, Highlight, Settings); Left/Right scrubs pages or adjusts sliders; L/R jumps chapters (or 10% in TXT); Cross confirms or activates; Select undoes a scrub jump; Circle or Triangle closes |
@@ -41,7 +41,7 @@ controls in the reader. Home and About have no Options menu.
 | Chapters | Up/Down selects across pages; Left/Right browses five entries; Cross opens; Square switches between Chapters and EPUB Sections when available; Triangle jumps by chapter number; Circle returns |
 | Illustrations | Up/Down selects; Left/Right browses four entries; Cross views; Circle returns to Chapters |
 | Image viewer | Cross zooms in; Square zooms out; Triangle fits; D-pad pans; L/R selects the previous/next illustration; Circle returns to the opening screen |
-| Settings | Up/Down selects a row; Left/Right adjusts (auto-applies immediately); Cross toggles On/Off switches; Triangle/Square switches category tabs (Reading, Display, Library, System); Circle returns (reflowing Reader if needed); Select resets defaults |
+| Settings | Up/Down selects a row; Left/Right adjusts (auto-applies immediately); Cross toggles On/Off switches; Triangle/Square switches category tabs (Reading, Display, Library, System); Start opens Options (Next category, Reset all settings, Back); Circle returns (reflowing Reader if needed); Select resets defaults |
 | Online sources | Up/Down selects; Cross opens the catalog; Circle returns to Library |
 | Online catalog | Directions select/page; Cross opens details; Square searches; Triangle loads next page or reloads; Select returns to the initial catalog; Circle returns to Sources |
 | Online details | Cross activates the focused reading/chapter/download/refresh action; Up/Down scrolls a focused description; Square adds to Library; Select starts/resumes reading; Triangle refreshes chapters; Circle returns |

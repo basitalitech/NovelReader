@@ -56,7 +56,9 @@ equally; TXT progress uses normalized text offsets. The bundled guide appears
 last under All books and is excluded from Reading/Finished.
 
 Each book has one reading position and up to 128 bookmarks. Existing single
-bookmarks carry over. The reader's Select shortcut opens the newest bookmark.
+bookmarks carry over. The reader's `Select` shortcut is configurable in
+**Settings → System → Select button** (**Word selection** default, **Dictionary**,
+or **Go to bookmark**).
 Layout changes reflow around the reading anchor. The Bookmarks screen shows a passage when its chapter is
 locally available and uses the normal download/retry flow for missing online
 chapters.
@@ -135,6 +137,17 @@ return {
 
 External scripts run in the same sandbox as built-in adapters (no `io`/`os`/`package`/`debug`/`load`, 24 MiB memory cap, 30M instruction cap, max 2 HTTPS requests per call, restricted strictly to declared `home` and `hosts`). If you later remove an external `.lua` file, previously downloaded chapters remain readable offline.
 
+## Supported formats and limits
+
+| Format | Support and limits |
+| --- | --- |
+| Unicode TXT | UTF-8 (optional BOM), UTF-16 LE/BE (BOM required); case-insensitive `.txt` extension; Unix, Windows, and classic Mac line endings; 8 MiB input and normalized UTF-8 limit; automatic English & CJK chapter detection |
+| DRM-free EPUB | Case-insensitive `.epub` extension; stored/deflated ZIP entries; up to 512 MiB per archive and 4,096 spine chapters; 2 MiB per chapter document and resulting text; headings, emphasis, paragraphs, footnotes, and inline PNG/JPEG illustrations |
+| Downloaded web novels | App-generated `.nvr` index plus its chapter cache; up to 20,000 chapter entries per novel |
+| Illustrations and covers | PNG and JPEG; image bytes and dimensions are bounded before decoding |
+
+PDF, encrypted EPUB chapter content, publisher-embedded EPUB fonts, full CSS layout, and complex-script/RTL shaping are not supported. See [language coverage and custom fallback fonts](../assets/fonts/README.md).
+
 ## Saved data and removal
 
 | Location | Contents |
@@ -142,10 +155,14 @@ External scripts run in the same sandbox as built-in adapters (no `io`/`os`/`pac
 | `ux0:data/NovelReader/library.txt` | Imported membership and online favorites |
 | `ux0:data/NovelReader/shelves.txt` | Custom shelves / tags and book assignments |
 | `ux0:data/NovelReader/ignored.txt` | Books removed from Library that should be skipped by `books/` auto-scan |
+| `ux0:data/NovelReader/stats.txt` | Active reading time (today/total) and pages-turned statistics |
+| `ux0:data/NovelReader/fonts/` | Optional custom `.ttf`/`.otf` reading fonts and `fallback.ttf`/`fallback.otf` |
+| `ux0:data/NovelReader/voices/` | Optional external English or multilingual `.flitevox` TTS voices |
+| `ux0:data/NovelReader/dicts/` | Optional offline StarDict dictionaries (`.ifo`/`.idx`/`.dict`/`.dict.dz`) and local lookup `cache.txt` |
 | `ux0:data/NovelReader/sources/` | Optional external user `.lua` online source adapters |
 | `ux0:data/NovelReader/updates/` | Verified release `.vpk` packages downloaded from GitHub Releases |
-| `ux0:data/NovelReader/settings.txt` | Reader and library preferences |
-| `ux0:data/NovelReader/progress/` | Per-book reading position and bookmark |
+| `ux0:data/NovelReader/settings.txt` | Reader, display, library, and system preferences (`NRS4`) |
+| `ux0:data/NovelReader/progress/` | Per-book reading position, bookmarks, and companion `.ann` highlights/notes |
 | `ux0:data/NovelReader/thumbnails/` | Reusable Library and Home cover thumbnails. Missing or stale thumbnails rebuild from the originals |
 | `ux0:data/NovelReader/books/Online/` | Online indexes, cached covers, and hidden chapter directories |
 
@@ -159,5 +176,6 @@ that bookmark.
 **Options → Remove from library** asks for confirmation. For a local book it
 removes membership, saved progress, and its bookmark, leaving the original file.
 For an online favorite it also deletes the downloaded index, artwork, and chapters.
-The bundled guide cannot be removed. A damaged library index is reported and is
-not silently overwritten by an add operation.
+The bundled guide cannot be deleted, but can be hidden or re-shown anytime via its
+**Book Details → Options (`Start`) → Hide welcome guide** menu or **Settings → Library → Welcome guide**.
+A damaged library index is reported and is not silently overwritten by an add operation.

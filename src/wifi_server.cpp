@@ -276,7 +276,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 </head>
 <body>
 <div class="wrap">
-<h1>NovelReader Wi-Fi Upload</h1>
+<h1>NovelReader - Wi-Fi Book Uploader</h1>
 <p class="sub">Drop <code>.epub</code> or <code>.txt</code> books here to send them directly to your PS Vita.</p>
 <div class="card">
 <div id="drop" class="drop">

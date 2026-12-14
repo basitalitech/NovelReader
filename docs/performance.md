@@ -16,7 +16,7 @@ replacement.
 | Font metrics and packaged artwork | Owned for the app lifetime; O(1) BMP route/metric tables for active faces/roles plus bounded secondary caches (8,192 metrics / 2,048 non-BMP routes / 16,384 PGF metrics) |
 | FreeType text (bundled, custom, and firmware PVF) | Shared multi-page 512 × 512 `U8_R111` GPU glyph atlas (up to 6 pages / 1.5 MiB VRAM); lazy PVF loading; evicted pages released after frame completion |
 | Firmware PGF backup textures | Up to four shared 512 × 512 atlas pages; fonts open by language on demand and layout reads metrics without rasterizing |
-| Library cover thumbnails | Up to 12 cached thumbnails, bounded to 144 × 200 pixels |
+| Library cover thumbnails | Up to 24 cached thumbnails, bounded to 144 × 200 pixels |
 | Bookmark previews | Up to 24 excerpts keyed by book/chapter/offset |
 | Clipped UI text | Up to 128 cached results for input strings of at most 1,024 bytes |
 | Wrapped UI text | Up to 32 cached results for input strings of at most 4,096 bytes |

@@ -1061,7 +1061,7 @@ struct FrontendTest
 
             // Switch to Library tab via Triangle, then System tab via Triangle.
             app.input(SCE_CTRL_TRIANGLE);
-            check(app.setting_tab_ == 2 && app.setting_row_ == 15 && app.widgets().size() == 4,
+            check(app.setting_tab_ == 2 && app.setting_row_ == 15 && app.widgets().size() == 5,
                   "Triangle did not switch Settings to Library tab");
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 16, "Library tab did not move to Library grid size");
@@ -1069,6 +1069,8 @@ struct FrontendTest
             check(app.setting_row_ == 17, "Library tab did not move to Cover titles");
             app.input(SCE_CTRL_DOWN);
             check(app.setting_row_ == 14, "Library tab did not move to Auto-scan books");
+            app.input(SCE_CTRL_DOWN);
+            check(app.setting_row_ == 30, "Library tab did not move to Welcome guide");
             app.input(SCE_CTRL_TRIANGLE);
             check(app.setting_tab_ == 3 && app.setting_row_ == 6 && app.widgets().size() == 5,
                   "Triangle did not switch Settings to System tab");
@@ -2294,6 +2296,7 @@ struct FrontendTest
             app.input(SCE_CTRL_CROSS);
             check(!app.message_.empty(), "About License no longer opens");
             check(app.feedback_pages() > 1 && app.message_.find("Apache License 2.0") != std::string::npos &&
+                      app.message_.find("MIT License") != std::string::npos &&
                       app.message_.find("flite-ACKNOWLEDGEMENTS.txt") != std::string::npos,
                   "License notices are incomplete");
             const auto page_count = app.feedback_pages();
@@ -2311,7 +2314,9 @@ struct FrontendTest
             app.input(SCE_CTRL_CROSS);
             check(!app.message_.empty(), "About Credits no longer opens");
             check(app.feedback_page_ == 0 && app.feedback_pages() > 1 &&
-                      app.message_.find("basitalitech") != std::string::npos && app.message_.find("CMU SLT") != std::string::npos,
+                      app.message_.find("basitalitech") != std::string::npos &&
+                      app.message_.find("CMU SLT") != std::string::npos &&
+                      app.message_.find("StarDict") != std::string::npos,
                   "Credits did not reset pagination or include current attribution");
             app.input(SCE_CTRL_CIRCLE);
             app.navigate(0);
@@ -3961,6 +3966,57 @@ struct FrontendTest
                     v99.input(SCE_CTRL_SELECT);
                     check(!v99.selecting_passage_ && !v99.word_lookup_mode_ && v99.top_ == 0,
                           "Select button (JumpToBookmark) did not jump to bookmark");
+
+                    // 5. v1.0.0: Hide/Show Welcome Guide & Settings Options menu polish
+                    v99.input(SCE_CTRL_CIRCLE); // Back to Library
+                    v99.navigate(1);
+                    v99.filter_ = reader::LibraryFilter::All;
+                    v99.library_query_.clear();
+                    v99.active_shelf_.clear();
+                    v99.settings_.show_welcome_guide = true;
+                    v99.sync_welcome_guide();
+                    const auto has_guide = [&]()
+                    {
+                        return std::any_of(v99.entries_.begin(), v99.entries_.end(),
+                                           [](const reader::LibraryItem &item) { return item.guide; });
+                    };
+                    check(has_guide(), "Welcome guide should be present when show_welcome_guide=true");
+                    v99.refresh_library("@welcome");
+                    check(v99.selected_filename() == "@welcome", "Could not focus @welcome in Library");
+                    v99.perform({"Details", 0, Command::Details});
+                    check(v99.screen_ == Screen::Book, "Could not open Welcome guide Book Details");
+                    v99.show_more();
+                    bool has_hide_guide = false;
+                    for (const auto &a : v99.menu_)
+                        if (a.command == Command::HideWelcomeGuide)
+                            has_hide_guide = true;
+                    check(has_hide_guide, "Welcome guide Book Details Options missing Hide welcome guide");
+                    v99.close_menu();
+                    v99.perform({"Hide welcome guide", 0, Command::HideWelcomeGuide});
+                    check(v99.screen_ == Screen::Library && !v99.settings_.show_welcome_guide && !has_guide(),
+                          "HideWelcomeGuide did not hide @welcome and return to Library");
+
+                    // Re-enable via Settings -> Library -> Welcome guide (row 30) and check Settings Start menu
+                    v99.navigate(3); // Settings
+                    check(v99.screen_ == Screen::Settings, "Could not open Settings");
+                    v99.show_more();
+                    bool has_legacy_apply = false, has_next_cat = false, has_reset_all = false;
+                    for (const auto &a : v99.menu_)
+                    {
+                        if (a.label == "Apply changes" || a.label == "Cancel changes")
+                            has_legacy_apply = true;
+                        if (a.command == Command::SettingsNextTab)
+                            has_next_cat = true;
+                        if (a.command == Command::ResetSettings)
+                            has_reset_all = true;
+                    }
+                    check(!has_legacy_apply && has_next_cat && has_reset_all,
+                          "Settings Options menu should expose Next category / Reset all settings / Back without legacy Apply/Cancel");
+                    v99.close_menu();
+                    v99.select_settings_tab(static_cast<int>(reader::ui::SettingsTab::Library));
+                    v99.adjust_setting(30, 1);
+                    check(v99.settings_.show_welcome_guide && has_guide(),
+                          "Settings -> Library -> Welcome guide did not re-show @welcome");
                 }
             }
         }

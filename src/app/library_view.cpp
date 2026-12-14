@@ -482,6 +482,13 @@ namespace novelreader
             commit_settings_live(false);
             return;
         }
+        if (row == 30)
+        {
+            settings_.show_welcome_guide = delta > 0 ? true : delta < 0 ? false : settings_.show_welcome_guide;
+            commit_settings_live(false);
+            sync_welcome_guide();
+            return;
+        }
         int *value = row == 2 ? &settings_.spacing
                      : row == 3 ? &settings_.theme
                      : row == 4 ? &settings_.page_effect
@@ -1637,17 +1644,29 @@ namespace novelreader
             if (!library_writable_)
                 message_ = "Library index is unreadable. Restore library.txt from backup.";
         }
-        // Bundled guide is always available without modifying the user's library.
-        if (!importing_ && std::none_of(entries_.begin(), entries_.end(), [](const reader::LibraryItem &item)
-                                        { return item.guide; }))
+        // Bundled guide is shown when enabled in Settings -> Library -> Welcome guide.
+        if (!importing_)
         {
-            reader::LibraryItem guide;
-            guide.filename = "@welcome";
-            guide.title = "Welcome to NovelReader";
-            guide.path = "app0:/welcome.txt";
-            guide.guide = true;
-            load_library_item(guide);
-            entries_.push_back(std::move(guide));
+            if (settings_.show_welcome_guide)
+            {
+                if (std::none_of(entries_.begin(), entries_.end(), [](const reader::LibraryItem &item)
+                                 { return item.guide; }))
+                {
+                    reader::LibraryItem guide;
+                    guide.filename = "@welcome";
+                    guide.title = "Welcome to NovelReader";
+                    guide.path = "app0:/welcome.txt";
+                    guide.guide = true;
+                    load_library_item(guide);
+                    entries_.push_back(std::move(guide));
+                }
+            }
+            else
+            {
+                entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [](const reader::LibraryItem &item)
+                                              { return item.guide; }),
+                               entries_.end());
+            }
         }
         if (!importing_)
             collection_dirty_ = false;
@@ -1660,6 +1679,44 @@ namespace novelreader
             library_initialized_ = true;
         }
         update_cover();
+    }
+    void App::sync_welcome_guide()
+    {
+        if (importing_)
+            return;
+        const auto keep = selected_filename();
+        bool changed = false;
+        if (settings_.show_welcome_guide)
+        {
+            if (std::none_of(entries_.begin(), entries_.end(), [](const reader::LibraryItem &item)
+                             { return item.guide; }))
+            {
+                reader::LibraryItem guide;
+                guide.filename = "@welcome";
+                guide.title = "Welcome to NovelReader";
+                guide.path = "app0:/welcome.txt";
+                guide.guide = true;
+                load_library_item(guide);
+                entries_.push_back(std::move(guide));
+                changed = true;
+            }
+        }
+        else
+        {
+            const auto before = entries_.size();
+            entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [](const reader::LibraryItem &item)
+                                          { return item.guide; }),
+                           entries_.end());
+            changed = entries_.size() != before;
+        }
+        if (changed)
+        {
+            bookmarks_dirty_ = true;
+            highlights_dirty_ = true;
+            ++folder_revision_;
+            refresh_library(keep);
+            update_cover();
+        }
     }
     void App::invalidate_book_assets(const reader::LibraryItem &item)
     {
@@ -2287,12 +2344,12 @@ namespace novelreader
                                 "Library view", "Library grid size", "Cover titles", "App theme", "Status position",
                                 "Reading layout", "Auto-scroll speed", "Auto-scroll next ch.", "Highlight color",
                                 "Sound effects", "Read aloud (TTS)", "TTS voice", "TTS pitch", "Online dictionary",
-                                "Select button"};
+                                "Select button", "Welcome guide"};
         const char *help[] = {"Choose a built-in or custom .ttf/.otf typeface.", "Adjust the reading text size.",
                               "Adjust the space between lines.", "Choose a page color for comfortable reading.",
                               "Change the page-turn animation.", "Adjust the space on either side of the page.",
                               "Show clock, battery, chapter progress, and Wi-Fi status.",
-                              "Match Vita system confirm button or override (applies on save).",
+                              "Match Vita system confirm button or override (applies immediately).",
                               "Tap left or right rear touchpad zones to turn pages.",
                               "Software screen dimmer for comfortable low-light reading.",
                               "Apply a warm amber tint to reduce blue light at night.",
@@ -2314,7 +2371,8 @@ namespace novelreader
                               "Select built-in SLT or a .flitevox voice in ux0:data/NovelReader/voices/.",
                               "Adjust narration voice pitch (applies to the next spoken sentence).",
                               "Look up definitions online when a word is not in local StarDict or cache.",
-                              "Choose what the Select button does while reading."};
+                              "Choose what the Select button does while reading.",
+                              "Show or hide the built-in Welcome to NovelReader guide in Library."};
         const int tf_idx = typeface_index();
         const std::string typeface_name = tf_idx < 3 ? std::string(names[tf_idx])
                                                      : fonts_.custom_fonts()[static_cast<std::size_t>(tf_idx - 3)].name;
@@ -2346,7 +2404,8 @@ namespace novelreader
                                       voice_name,
                                       pitch_labels[pitch_idx],
                                       auto_scan_labels[settings_.dictionary_online ? 1 : 0],
-                                      select_action_labels[std::max(0, std::min(reader::select_action_count - 1, settings_.select_action))]};
+                                      select_action_labels[std::max(0, std::min(reader::select_action_count - 1, settings_.select_action))],
+                                      auto_scan_labels[settings_.show_welcome_guide ? 1 : 0]};
 
         card(220, 106, 408, 324, CardStyle::Standard, false, 8);
         const auto items = reader::ui::settings_tab_items(static_cast<reader::ui::SettingsTab>(setting_tab_));
@@ -2384,12 +2443,13 @@ namespace novelreader
                 vita2d_draw_fill_circle(knob, cy, 7, t.accent);
                 text(534, box.y + 50, t.text, 0.86f, values[i], 78, reader::FontRole::Heading);
             }
-            else if (i == 14 || i == 17 || i == 22 || i == 24 || i == 25 || i == 28)
+            else if (i == 14 || i == 17 || i == 22 || i == 24 || i == 25 || i == 28 || i == 30)
             {
                 const bool on = i == 14 ? settings_.auto_scan_books : i == 22 ? settings_.auto_scroll_auto_advance
                                                                    : i == 24  ? settings_.ui_sounds
                                                                    : i == 25  ? settings_.tts_enabled
                                                                    : i == 28  ? settings_.dictionary_online
+                                                                   : i == 30  ? settings_.show_welcome_guide
                                                                               : settings_.library_show_titles;
                 const auto sw = reader::ui::settings_toggle(slot, setting_first_);
                 toggle_switch(sw.x, sw.y, on, focused);
@@ -2720,7 +2780,7 @@ namespace novelreader
         {
             pill(806, 164, 110, 24, mix(t.surface, t.success, 0.22f), t.success);
             vita2d_draw_fill_circle(820, 176, 4.f, t.success);
-            fonts_.draw(reader::FontRole::Heading, 15, 830, 181, t.success, "LIVE · LAN");
+            fonts_.draw(reader::FontRole::Heading, 15, 830, 181, t.success, "LIVE");
             text(104, 198, t.accent, 1.25f, wifi_status_.url, 686, reader::FontRole::Heading);
             text(104, 236, t.muted, 0.80f,
                  "Drag and drop .epub or .txt books in your browser. Vita stays awake while open.", 800);

@@ -30,9 +30,11 @@ downloaded chapter. The 15-, 30-, and 60-minute sleep timers stop playback and s
 the line containing the most recently played speech chunk. A subsequent Start
 here can replay part of that line.
 
-The voice is linked into the executable. Narration needs no network connection,
-account, voice download, or runtime speech-data directory. This is an English
-voice; pronunciation of other languages is not guaranteed.
+The default SLT voice is linked directly into the executable and needs no network
+connection, account, voice download, or runtime speech-data directory. It is a US
+English voice; for other languages, drop a compatible CMU Wilderness multilingual
+`.flitevox` voice into `ux0:data/NovelReader/voices/` (powered by the bundled
+`cmu_grapheme_lang` / `cmu_grapheme_lex` frontends).
 
 ## Implementation and resource lifetime
 

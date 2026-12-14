@@ -364,7 +364,7 @@ namespace reader
             System = 3
         };
         constexpr int settings_tab_count = 4;
-        constexpr int settings_count = 30; // 0..28 + 29 Reader Select button action
+        constexpr int settings_count = 31; // 0..29 + 30 Welcome guide visibility
         constexpr int settings_visible = 5;
         constexpr int settings_pitch = 62;
         inline Rect settings_tab_rect(int tab) { return {224 + tab * 100, 65, 96, 30}; }
@@ -377,7 +377,7 @@ namespace reader
             case SettingsTab::Display:
                 return {18, 3, 4, 9, 10, 23};
             case SettingsTab::Library:
-                return {15, 16, 17, 14};
+                return {15, 16, 17, 14, 30};
             case SettingsTab::System:
                 return {6, 19, 7, 8, 24, 25, 26, 27, 28, 29};
             }

@@ -236,7 +236,8 @@ namespace novelreader
         DictionaryLookup,
         DictionaryDefineWord,
         DictionarySearchWord,
-        DictionaryPronounce
+        DictionaryPronounce,
+        HideWelcomeGuide
     };
     enum class KeyboardPurpose
     {
@@ -667,6 +668,7 @@ namespace novelreader
         void release_image();
         std::string selected_filename() const;
         void refresh_library(const std::string &keep);
+        void sync_welcome_guide();
         void ensure_library_order(const std::string &keep);
         void restore_library_selection(const std::string &keep);
 

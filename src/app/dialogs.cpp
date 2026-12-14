@@ -312,7 +312,7 @@ namespace novelreader
         if (screen_ == Screen::Settings && menu_.empty() && !feedback_active() && !online_busy_ && (pressed & SCE_CTRL_CROSS))
         {
             if (setting_row_ == 14 || setting_row_ == 17 || setting_row_ == 22 || setting_row_ == 24 ||
-                setting_row_ == 25 || setting_row_ == 28)
+                setting_row_ == 25 || setting_row_ == 28 || setting_row_ == 30)
             {
                 if (setting_row_ == 14)
                     settings_.auto_scan_books = !settings_.auto_scan_books;
@@ -339,11 +339,15 @@ namespace novelreader
                 }
                 else if (setting_row_ == 28)
                     settings_.dictionary_online = !settings_.dictionary_online;
+                else if (setting_row_ == 30)
+                    settings_.show_welcome_guide = !settings_.show_welcome_guide;
                 else
                     settings_.library_show_titles = !settings_.library_show_titles;
                 if (setting_row_ != 24)
                     play_sound(reader::sound::Effect::Confirm);
                 commit_settings_live(false);
+                if (setting_row_ == 30)
+                    sync_welcome_guide();
             }
             return true;
         }
@@ -786,13 +790,20 @@ namespace novelreader
         }
         else if (screen_ == Screen::Book)
         {
-            menu_ = {{"Shelves / Tags", 0, Command::BookShelves, !order_.empty() && !entries_[order_[selected_]].guide},
-                     {"Remove from library", 0, Command::RemoveBook, !order_.empty() && !entries_[order_[selected_]].guide},
-                     {"Back to library", SCE_CTRL_CIRCLE}};
+            const bool is_guide = !order_.empty() && entries_[order_[selected_]].guide;
+            if (is_guide)
+                menu_ = {{"Hide welcome guide", 0, Command::HideWelcomeGuide},
+                         {"Back to library", SCE_CTRL_CIRCLE}};
+            else
+                menu_ = {{"Shelves / Tags", 0, Command::BookShelves, !order_.empty()},
+                         {"Remove from library", 0, Command::RemoveBook, !order_.empty()},
+                         {"Back to library", SCE_CTRL_CIRCLE}};
         }
         else if (screen_ == Screen::Settings)
         {
-            menu_ = {{"Apply changes", 0, Command::ApplySettings}, {"Cancel changes", 0, Command::CancelSettings}, {"Reset reader settings", 0, Command::ResetSettings}};
+            menu_ = {{"Next category", SCE_CTRL_TRIANGLE, Command::SettingsNextTab},
+                     {"Reset all settings", SCE_CTRL_SELECT, Command::ResetSettings},
+                     {"Back", SCE_CTRL_CIRCLE, Command::CancelSettings}};
         }
         else if (screen_ == Screen::Bookmarks)
         {

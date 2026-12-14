@@ -711,22 +711,27 @@ int main()
                         write(settings_path, "NRS4\n1 1 0 0 0 0 0 175 0 0 1 0 0 0 0 0 0 0 0 1 \"\" 1 \"\" 0 1 1 0 0 0 4 1 0\n");
                         const auto legacy = reader::load_settings(settings_path);
                         check(legacy.ui_sounds && legacy.tts_enabled && legacy.speech_voice.empty() &&
-                                  legacy.speech_pitch == 0 && legacy.dictionary_online,
-                              "Legacy NRS4 should default v0.9.8/v0.9.9 fields cleanly");
+                                  legacy.speech_pitch == 0 && legacy.dictionary_online && legacy.show_welcome_guide,
+                              "Legacy NRS4 should default v0.9.8/v0.9.9/v1.0.0 fields cleanly");
 
-                        // v0.9.9: NRS4 TTS, Dictionary & Select button fields round-trip
+                        // v0.9.9/v1.0.0: NRS4 TTS, Dictionary, Select button & Welcome guide fields round-trip
                         reader::Settings s99;
                         s99.tts_enabled = false;
                         s99.speech_voice = "cmu_us_rms.flitevox";
                         s99.speech_pitch = -2;
                         s99.dictionary_online = false;
                         s99.select_action = static_cast<int>(reader::SelectAction::DictionaryLookup);
-                        check(reader::save_settings(settings_path, s99), "save_settings v0.9.9 failed");
+                        s99.show_welcome_guide = false;
+                        check(reader::save_settings(settings_path, s99), "save_settings v1.0.0 failed");
                         const auto loaded99 = reader::load_settings(settings_path);
                         check(!loaded99.tts_enabled && loaded99.speech_voice == "cmu_us_rms.flitevox" &&
                                   loaded99.speech_pitch == -2 && !loaded99.dictionary_online &&
-                                  loaded99.select_action == static_cast<int>(reader::SelectAction::DictionaryLookup),
-                              "v0.9.9 settings did not round-trip");
+                                  loaded99.select_action == static_cast<int>(reader::SelectAction::DictionaryLookup) &&
+                                  !loaded99.show_welcome_guide,
+                              "v1.0.0 settings did not round-trip");
+                        s99.show_welcome_guide = true;
+                        check(reader::save_settings(settings_path, s99), "save_settings show_welcome_guide=true failed");
+                        check(reader::load_settings(settings_path).show_welcome_guide, "show_welcome_guide=true did not round-trip");
                   }
             }
             std::cout << "Reader tests passed\n";

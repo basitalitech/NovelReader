@@ -1007,7 +1007,7 @@ namespace novelreader
                                 commit_settings_live(row == 1 || row == 2);
                             }
                         }
-                        else if (row == 14 || row == 17 || row == 22 || row == 24 || row == 25 || row == 28)
+                        else if (row == 14 || row == 17 || row == 22 || row == 24 || row == 25 || row == 28 || row == 30)
                         {
                             const auto sw = reader::ui::settings_toggle(slot, setting_first_);
                             if (x >= sw.x - 16)
@@ -1037,9 +1037,13 @@ namespace novelreader
                                 }
                                 else if (row == 28)
                                     settings_.dictionary_online = !settings_.dictionary_online;
+                                else if (row == 30)
+                                    settings_.show_welcome_guide = !settings_.show_welcome_guide;
                                 else
                                     settings_.library_show_titles = !settings_.library_show_titles;
                                 commit_settings_live(false);
+                                if (row == 30)
+                                    sync_welcome_guide();
                             }
                         }
                         else if (x >= 412)
@@ -2343,7 +2347,18 @@ namespace novelreader
             settings_.library_filter = filter;
             settings_.library_shelf = shelf;
             commit_settings_live(true);
+            sync_welcome_guide();
             notify("Settings reset to defaults.");
+            break;
+        }
+        case Command::HideWelcomeGuide:
+        {
+            settings_.show_welcome_guide = false;
+            commit_settings_live(false);
+            sync_welcome_guide();
+            if (screen_ == Screen::Book)
+                screen_ = Screen::Library;
+            notify("Welcome guide hidden. Re-enable in Settings -> Library.");
             break;
         }
         case Command::SettingsNextTab:
@@ -2617,12 +2632,14 @@ namespace novelreader
                        "Interface: Inter by Rasmus Andersson. Reading: Literata and Atkinson Hyperlegible Next project authors.\n"
                        "EPUB: TinyXML-2 10.0.0, minizip from zlib 1.3.1, and zlib. Images: libpng, libjpeg-turbo and JPEG.\n"
                        "Online: Lua 5.4.8, curl 8.17.0, Mbed TLS 3.6.5 and Mozilla CA certificates.\n"
-                       "Offline narration: Flite 2.2 by Carnegie Mellon University and contributors, with the CMU SLT English voice.\n"
+                       "Offline narration: Flite 2.2 by Carnegie Mellon University and contributors, with the CMU SLT English voice and CMU grapheme frontends for external .flitevox voices.\n"
+                       "Dictionary: Offline StarDict support and optional online lookup via Free Dictionary API.\n"
                        "Thanks to the Vita homebrew community and all upstream contributors. Books belong to their authors and publishers.";
             break;
         case Command::License:
             retry_available_ = false;
-            message_ = "Licenses and notices\nThird-party licenses apply to their respective components. Books and artwork retain their original copyrights.\n"
+            message_ = "Licenses and notices\nNovelReader is open-source software released under the MIT License (Copyright basitalitech). You are free to fork, modify, and redistribute it with attribution.\n"
+                       "Third-party licenses apply to their respective components. Books, artwork, and user-supplied dictionaries retain their original copyrights.\n"
                        "Fonts: Inter, Literata and Atkinson Hyperlegible Next use SIL Open Font License 1.1. Full notices are in app0:/fonts/.\n"
                        "TinyXML-2: zlib license. minizip and zlib: zlib-style permissive licenses. Lua: MIT license. curl: curl permission notice.\n"
                        "Mbed TLS: distributed using its Apache License 2.0 option. Mozilla CA bundle: provenance and license link are in app0:/cacert.pem.\n"
