@@ -34,10 +34,12 @@ image, audio, thread, and compression libraries listed in the build guide.
   clock through [vita_entropy.c](../src/vita_entropy.c); curl owns the sockets.
   Certificate and hostname verification are enabled with the packaged CA bundle.
 - **Narration:** [FliteDependencies.cmake](../cmake/FliteDependencies.cmake) retains
-  the shared core, US English support, CMU lexicon, and SLT model. Other voices,
-  tools, tests, and platform audio drivers are omitted. Networking, mmap, and
-  desktop audio are disabled; NovelReader supplies buffered Vita playback. No
-  separate voice download or runtime data directory is required.
+  the shared core, US English support, CMU lexicon, SLT model, and multilingual
+  grapheme frontends (`cmu_grapheme_lang` / `cmu_grapheme_lex`) for optional
+  external `.flitevox` voices. Other built-in voices, tools, tests, and platform
+  audio drivers are omitted. Networking, mmap, and desktop audio are disabled;
+  NovelReader supplies buffered Vita playback. No separate voice download or
+  runtime data directory is required for the built-in English voice.
 
 The vendored TinyXML-2, minizip, Lua, and Mbed TLS sources are unmodified; upstream
 files not required by this build may be omitted. The Flite integration includes

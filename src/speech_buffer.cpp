@@ -20,6 +20,7 @@ namespace reader
                     std::array<short, frames> pcm{};
                     std::size_t count = 0;
                     std::size_t offset = unknown_playback_offset;
+                    std::size_t end = unknown_playback_offset;
                 };
                 std::unique_ptr<Audio> device_;
                 std::array<Block, capacity> queue_;
@@ -27,7 +28,8 @@ namespace reader
                 mutable std::mutex mutex_;
                 std::condition_variable changed_;
                 std::size_t read_ = 0, count_ = 0;
-                std::size_t segment_ = unknown_playback_offset, played_ = unknown_playback_offset;
+                std::size_t segment_ = unknown_playback_offset, segment_end_ = unknown_playback_offset;
+                std::size_t played_ = unknown_playback_offset, played_end_ = unknown_playback_offset;
                 bool paused_ = false, canceled_ = false, ending_ = false, failed_ = false;
                 bool worker_started_ = false;
                 pthread_t worker_{};
@@ -58,6 +60,7 @@ namespace reader
                     {
                         bool primed = false;
                         std::size_t previous_offset = unknown_playback_offset;
+                        std::size_t previous_end = unknown_playback_offset;
                         for (;;)
                         {
                             Block block;
@@ -87,9 +90,18 @@ namespace reader
                                 // The Vita output waits for the previous buffer before submitting this one.
                                 std::lock_guard<std::mutex> lock(mutex_);
                                 if (previous_offset != unknown_playback_offset)
+                                {
                                     played_ = previous_offset;
+                                    played_end_ = previous_end;
+                                }
+                                else if (block.offset != unknown_playback_offset)
+                                {
+                                    played_ = block.offset;
+                                    played_end_ = block.end;
+                                }
                             }
                             previous_offset = block.offset;
+                            previous_end = block.end;
                         }
                     }
                     catch (...)
@@ -115,7 +127,7 @@ namespace reader
                         std::lock_guard<std::mutex> lock(mutex_);
                         paused_ = canceled_ = ending_ = failed_ = false;
                         read_ = count_ = 0;
-                        segment_ = played_ = unknown_playback_offset;
+                        segment_ = segment_end_ = played_ = played_end_ = unknown_playback_offset;
                     }
                     pending_.count = 0;
                     if (!device_->open(sample_rate))
@@ -148,6 +160,7 @@ namespace reader
                         std::copy(samples, samples + take, pending_.pcm.begin() + pending_.count);
                         pending_.count += take;
                         pending_.offset = segment_;
+                        pending_.end = segment_end_;
                         samples += take;
                         count -= take;
                         if (pending_.count == frames && !enqueue())
@@ -189,11 +202,25 @@ namespace reader
                     std::lock_guard<std::mutex> lock(mutex_);
                     return !failed_ && !canceled_;
                 }
-                void begin_segment(std::size_t offset) override { segment_ = offset; }
+                void begin_segment(std::size_t offset) override
+                {
+                    segment_ = offset;
+                    segment_end_ = offset;
+                }
+                void begin_segment(std::size_t begin, std::size_t end) override
+                {
+                    segment_ = begin;
+                    segment_end_ = end;
+                }
                 std::size_t playback_offset() const override
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
                     return played_;
+                }
+                std::pair<std::size_t, std::size_t> playback_range() const override
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    return {played_, played_end_};
                 }
             };
         }

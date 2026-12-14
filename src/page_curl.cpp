@@ -21,8 +21,8 @@ namespace reader
             };
             struct Fold
             {
-                float nx, ny, travel, radius;
-                float distance(Point p) const { return nx * (p.x - width) + ny * (p.y - height) + travel / 2; }
+                float nx, ny, travel, radius, sheet_w, sheet_h;
+                float distance(Point p) const { return nx * (p.x - sheet_w) + ny * (p.y - sheet_h) + travel / 2; }
             };
             Polygon clip(const Polygon &input, const Fold &fold, float boundary, bool above)
             {
@@ -79,9 +79,11 @@ namespace reader
                     float x = p.x + fold.nx * (q - d), y = p.y + fold.ny * (q - d);
                     // Mild perspective makes the lifted sheet swell naturally; the flat
                     // face stays pixel-aligned and retains the reader's original type.
-                    x += (x - width / 2) * (z / 1800);
-                    y += (y - height / 2) * (z / 1800);
-                    transformed[i] = {forward ? x : width - x, y, forward ? p.x / width : 1 - p.x / width, p.y / height, z, normal};
+                    x += (x - fold.sheet_w / 2) * (z / 1800);
+                    y += (y - fold.sheet_h / 2) * (z / 1800);
+                    transformed[i] = {forward ? x : fold.sheet_w - x, y,
+                                      forward ? p.x / fold.sheet_w : 1 - p.x / fold.sheet_w,
+                                      p.y / fold.sheet_h, z, normal};
                 }
                 auto &count = back ? mesh.back_count : mesh.front_count;
                 auto &vertices = back ? mesh.back : mesh.front;
@@ -104,10 +106,15 @@ namespace reader
                 }
             }
         }
-        void build(Mesh &mesh, float progress, bool forward, float finger_height)
+        void build(Mesh &mesh, float progress, bool forward, float finger_height,
+                   float sheet_width, float sheet_height)
         {
             mesh.front_count = mesh.back_count = 0;
             mesh.complete = true;
+            if (!std::isfinite(sheet_width) || sheet_width <= 0.f)
+                sheet_width = width;
+            if (!std::isfinite(sheet_height) || sheet_height <= 0.f)
+                sheet_height = height;
             if (!std::isfinite(progress))
                 progress = 0;
             progress = std::max(0.f, std::min(1.f, progress));
@@ -119,13 +126,13 @@ namespace reader
             Polygon page;
             page.size = 4;
             page.points[0] = {0, 0};
-            page.points[1] = {width, 0};
-            page.points[2] = {width, height};
-            page.points[3] = {0, height};
+            page.points[1] = {sheet_width, 0};
+            page.points[2] = {sheet_width, sheet_height};
+            page.points[3] = {0, sheet_height};
             const float bend = std::sin(pi * progress);
-            const float dx = 2 * width * progress, dy = height * (0.55f + 0.25f * (1 - finger_height)) * bend;
+            const float dx = 2 * sheet_width * progress, dy = sheet_height * (0.55f + 0.25f * (1 - finger_height)) * bend;
             const float travel = std::sqrt(dx * dx + dy * dy);
-            const Fold fold{travel > 0 ? dx / travel : 1, travel > 0 ? dy / travel : 0, travel, std::max(0.001f, 40 * bend)};
+            const Fold fold{travel > 0 ? dx / travel : 1, travel > 0 ? dy / travel : 0, travel, std::max(0.001f, 40 * bend), sheet_width, sheet_height};
             emit(mesh, clip(page, fold, 0, false), fold, forward, false, 0, 0, 0, 0, 1, 1, 0);
             if (progress <= 0)
                 return;

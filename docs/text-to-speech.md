@@ -5,8 +5,18 @@
 ## Use read aloud
 
 In Reader, open **Start → Read aloud (TTS) → Start here**. The bundled Flite SLT
-US English voice reads from the visible text position. The same menu offers
-Pause/Resume, Stop narration, Slower/Faster, **Next chapter**, and **Sleep timer**.
+US English voice reads from the visible text position, highlighting the currently
+spoken sentence in sync with audio playback and displaying a compact floating
+**TTS Mini-Player** (Previous/Next sentence, Pause/Resume, live WPM speed, sleep
+timer badge, and Stop). While speaking, `Up`/`Down` adjusts speed live. The TTS
+menu also offers **Pitch** (`-2..+2`), **Voice** selection, **Next chapter**, and
+**Sleep timer**.
+
+To add extra English or multilingual voices (Spanish, French, German, Hindi, etc.),
+copy Flite 2.2 ClusterGen `.flitevox` files into `ux0:data/NovelReader/voices/`
+and select them in **Settings → System → TTS voice** or **Read aloud (TTS) → Voice**.
+To hide TTS menus and disable narration completely, toggle **Settings → System →
+Read aloud (TTS)** off.
 
 Speed is saved, defaults to **175 words per minute**, and changes in 25 WPM steps
 between **100 and 350 WPM**. It is approximate: Flite scales voice duration and
@@ -20,9 +30,11 @@ downloaded chapter. The 15-, 30-, and 60-minute sleep timers stop playback and s
 the line containing the most recently played speech chunk. A subsequent Start
 here can replay part of that line.
 
-The voice is linked into the executable. Narration needs no network connection,
-account, voice download, or runtime speech-data directory. This is an English
-voice; pronunciation of other languages is not guaranteed.
+The default SLT voice is linked directly into the executable and needs no network
+connection, account, voice download, or runtime speech-data directory. It is a US
+English voice; for other languages, drop a compatible CMU Wilderness multilingual
+`.flitevox` voice into `ux0:data/NovelReader/voices/` (powered by the bundled
+`cmu_grapheme_lang` / `cmu_grapheme_lex` frontends).
 
 ## Implementation and resource lifetime
 

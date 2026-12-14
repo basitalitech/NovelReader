@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-namespace
+namespace novelreader
 {
     struct LibraryAsset
     {

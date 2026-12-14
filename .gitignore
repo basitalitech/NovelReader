@@ -1,4 +1,5 @@
 /build/
+/build-tests/
 *.vpk
 *.velf
 *.self

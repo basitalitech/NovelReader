@@ -188,3 +188,67 @@ inline bool &test_battery_charging()
 }
 inline int scePowerGetBatteryLifePercent() { return test_battery_percent(); }
 inline int scePowerIsBatteryCharging() { return test_battery_charging() ? 1 : 0; }
+
+constexpr int SCE_KERNEL_POWER_TICK_DEFAULT = 0;
+constexpr int SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND = 1;
+constexpr unsigned SCE_POWER_CB_AFTER_SYSTEM_RESUME = 0x00000080u;
+constexpr unsigned SCE_POWER_CB_THERMAL_SUSPEND = 0x00000200u;
+constexpr unsigned SCE_POWER_CB_LOW_BATTERY_SUSPEND = 0x00000400u;
+constexpr unsigned SCE_POWER_CB_SYSTEM_SUSPEND = 0x00010000u;
+constexpr unsigned SCE_POWER_CB_SYSTEM_RESUME = 0x00040000u;
+constexpr unsigned SCE_POWER_CB_APP_RESUME = 0x00200000u;
+constexpr unsigned SCE_POWER_CB_APP_SUSPEND = 0x00400000u;
+
+inline unsigned &test_power_tick_count()
+{
+    static unsigned value = 0;
+    return value;
+}
+inline int &test_last_power_tick_type()
+{
+    static int value = -1;
+    return value;
+}
+inline int sceKernelPowerTick(int type)
+{
+    ++test_power_tick_count();
+    test_last_power_tick_type() = type;
+    return 0;
+}
+
+struct SceFVector3
+{
+    float x, y, z;
+};
+struct SceMotionState
+{
+    SceFVector3 acceleration;
+    SceFVector3 basicOrientation;
+};
+inline SceMotionState &test_motion_state()
+{
+    static SceMotionState value{{0.f, -1.f, 0.f}, {0.f, -1.f, 0.f}};
+    return value;
+}
+inline bool &test_motion_sampling()
+{
+    static bool value = false;
+    return value;
+}
+inline int sceMotionStartSampling()
+{
+    test_motion_sampling() = true;
+    return 0;
+}
+inline int sceMotionStopSampling()
+{
+    test_motion_sampling() = false;
+    return 0;
+}
+inline int sceMotionGetState(SceMotionState *state)
+{
+    if (!state || !test_motion_sampling())
+        return -1;
+    *state = test_motion_state();
+    return 0;
+}

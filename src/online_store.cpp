@@ -2,12 +2,15 @@
 #include "performance.hpp"
 #include "file_io.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <mbedtls/sha256.h>
+#include "unzip.h"
 #include <dirent.h>
 #include <unistd.h>
 #include <cerrno>
@@ -16,19 +19,149 @@ namespace reader
 {
     namespace online
     {
-        const std::vector<Source> &sources()
+        namespace
         {
-            static const std::vector<Source> value = {{"novgo", "Novgo", "https://novgo.net"}, {"asura", "Asura Novels", "https://asurascans.com"}, {"beast", "Beast Novels", "https://beastnovels.com"}};
-            return value;
+            std::vector<Source> builtin_sources()
+            {
+                return {
+                    {"novgo", "Novgo", "https://novgo.net", {}, {}, false, false},
+                    {"asura", "Asura Novels", "https://asurascans.com", {"https://api.asurascans.com/api"}, {}, false, false},
+                    {"beast", "Beast Novels", "https://beastnovels.com", {}, {}, false, false}};
+            }
+            struct SourceRegistry
+            {
+                std::mutex mutex;
+                std::vector<Source> list = builtin_sources();
+            };
+            SourceRegistry &registry()
+            {
+                static SourceRegistry instance;
+                return instance;
+            }
+            std::string trim_trailing_slash(std::string url)
+            {
+                while (url.size() > 8 && url.back() == '/')
+                    url.pop_back();
+                return url;
+            }
+            bool url_matches_prefix(const std::string &url, const std::string &prefix)
+            {
+                if (prefix.empty())
+                    return false;
+                if (url == prefix)
+                    return true;
+                if (url.size() > prefix.size() && url.compare(0, prefix.size(), prefix) == 0 &&
+                    (url[prefix.size()] == '/' || url[prefix.size()] == '?'))
+                    return true;
+                return false;
+            }
+            bool valid_manifest_url(const std::string &source, const std::string &url)
+            {
+                if (has_source(source))
+                    return allowed_url(source, url);
+                // Allow previously downloaded novels whose external .lua source was removed
+                // to stay readable offline, while still enforcing strict public HTTPS URLs.
+                return valid_source_id(source) && allowed_cover_url(url);
+            }
+        }
+        bool valid_source_id(const std::string &id)
+        {
+            if (id.empty() || id.size() > 32 || id == "common" || id == "json")
+                return false;
+            for (unsigned char c : id)
+                if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+                    return false;
+            return true;
+        }
+        bool allowed_source_home(const std::string &raw_url)
+        {
+            const std::string url = trim_trailing_slash(raw_url);
+            if (url.size() <= 8 || url.size() > 2048 || url.compare(0, 8, "https://") != 0)
+                return false;
+            if (url.find_first_of("?#") != std::string::npos)
+                return false;
+            return allowed_cover_url(url);
+        }
+        std::vector<Source> sources()
+        {
+            auto &reg = registry();
+            std::lock_guard<std::mutex> lock(reg.mutex);
+            return reg.list;
+        }
+        bool has_source(const std::string &source)
+        {
+            auto &reg = registry();
+            std::lock_guard<std::mutex> lock(reg.mutex);
+            for (const auto &s : reg.list)
+                if (s.id == source)
+                    return true;
+            return false;
+        }
+        bool find_source(const std::string &id, Source &out)
+        {
+            auto &reg = registry();
+            std::lock_guard<std::mutex> lock(reg.mutex);
+            for (const auto &s : reg.list)
+                if (s.id == id)
+                {
+                    out = s;
+                    return true;
+                }
+            return false;
+        }
+        void set_user_sources(std::vector<Source> external_sources)
+        {
+            auto merged = builtin_sources();
+            std::vector<Source> extras;
+            for (auto &ext : external_sources)
+            {
+                if (!valid_source_id(ext.id) || ext.name.empty() || !allowed_source_home(ext.home))
+                    continue;
+                ext.home = trim_trailing_slash(ext.home);
+                for (auto &h : ext.extra_hosts)
+                    h = trim_trailing_slash(h);
+                ext.external = true;
+                bool replaced = false;
+                for (auto &b : merged)
+                    if (b.id == ext.id)
+                    {
+                        ext.overrides_builtin = true;
+                        b = std::move(ext);
+                        replaced = true;
+                        break;
+                    }
+                if (!replaced)
+                {
+                    ext.overrides_builtin = false;
+                    extras.push_back(std::move(ext));
+                }
+            }
+            std::sort(extras.begin(), extras.end(), [](const Source &a, const Source &b)
+                      { return a.name < b.name; });
+            for (auto &e : extras)
+                merged.push_back(std::move(e));
+            auto &reg = registry();
+            std::lock_guard<std::mutex> lock(reg.mutex);
+            reg.list = std::move(merged);
+        }
+        void reset_user_sources()
+        {
+            auto &reg = registry();
+            std::lock_guard<std::mutex> lock(reg.mutex);
+            reg.list = builtin_sources();
         }
         bool allowed_url(const std::string &source, const std::string &url)
         {
             if (url.size() > 2048 || url.find_first_of("\r\n\t \\") != std::string::npos || url.find('\0') != std::string::npos)
                 return false;
-            for (const auto &s : sources())
-                if (s.id == source)
-                    return url == s.home || url.compare(0, s.home.size() + 1, s.home + "/") == 0 ||
-                           (source == "asura" && url.find("https://api.asurascans.com/api/") == 0);
+            Source s;
+            if (!find_source(source, s))
+                return false;
+            if (url_matches_prefix(url, s.home))
+                return true;
+            for (const auto &prefix : s.extra_hosts)
+                if (url_matches_prefix(url, prefix))
+                    return true;
             return false;
         }
         std::string stable_id(const std::string &value)
@@ -56,6 +189,57 @@ namespace reader
             if (host.find_first_not_of("0123456789.") == std::string::npos || host == "localhost" ||
                 (host.size() >= 6 && host.compare(host.size() - 6, 6, ".local") == 0))
                 return false;
+            return true;
+        }
+        bool allowed_release_asset_url(const std::string &url, bool is_redirect)
+        {
+            if (url.size() > 2048 || url.compare(0, 8, "https://") != 0)
+                return false;
+            for (unsigned char c : url)
+                if (c <= 32 || c == 127 || c == '\\')
+                    return false;
+            if (!is_redirect)
+            {
+                static const std::string prefix = "https://github.com/basitalitech/NovelReader/releases/download/";
+                return url.size() > prefix.size() && url.compare(0, prefix.size(), prefix) == 0;
+            }
+            const auto end = url.find_first_of("/?#", 8);
+            const auto host = url.substr(8, end == std::string::npos ? end : end - 8);
+            return host == "github.com" ||
+                   host == "objects.githubusercontent.com" ||
+                   host == "release-assets.githubusercontent.com" ||
+                   host == "github-releases.githubusercontent.com";
+        }
+        bool verify_vpk_archive(const std::string &path, std::string &error)
+        {
+            std::ifstream in(path, std::ios::binary);
+            if (!in)
+            {
+                error = "Downloaded VPK could not be opened.";
+                return false;
+            }
+            char magic[4]{};
+            if (!in.read(magic, 4) || magic[0] != 'P' || magic[1] != 'K' || magic[2] != 0x03 || magic[3] != 0x04)
+            {
+                error = "Downloaded file is not a valid VPK archive.";
+                return false;
+            }
+            in.close();
+            unzFile archive = unzOpen(path.c_str());
+            if (!archive)
+            {
+                error = "Downloaded VPK archive is corrupted.";
+                return false;
+            }
+            const bool has_eboot = unzLocateFile(archive, "eboot.bin", 2) == UNZ_OK;
+            const bool has_sfo = unzLocateFile(archive, "sce_sys/param.sfo", 2) == UNZ_OK;
+            unzClose(archive);
+            if (!has_eboot || !has_sfo)
+            {
+                error = "Downloaded VPK is missing required PS Vita package files.";
+                return false;
+            }
+            error.clear();
             return true;
         }
         std::string cover_path(const std::string &manifest) { return manifest + ".cover"; }
@@ -200,6 +384,10 @@ namespace reader
             }
             if (!novel.cover.empty() && allowed_cover_url(novel.cover))
                 out << "COVER " << std::quoted(novel.cover) << '\n';
+            if (novel.new_chapters > 0)
+                out << "NEW_CHAPTERS " << novel.new_chapters << '\n';
+            if (novel.last_checked > 0)
+                out << "LAST_CHECKED " << novel.last_checked << '\n';
             const auto data = out.str();
             if (data.size() > max_response_bytes)
                 return false;
@@ -213,21 +401,40 @@ namespace reader
                 std::string magic;
                 Novel n;
                 std::size_t count = 0;
-                if (!(in >> magic >> std::quoted(n.source) >> std::quoted(n.url) >> std::quoted(n.title) >> std::quoted(n.author) >> std::quoted(n.description) >> count) || magic != "NRONLINE1" || !allowed_url(n.source, n.url) || n.title.empty() || count == 0 || count > 20000)
+                if (!(in >> magic >> std::quoted(n.source) >> std::quoted(n.url) >> std::quoted(n.title) >> std::quoted(n.author) >> std::quoted(n.description) >> count) || magic != "NRONLINE1" || !valid_manifest_url(n.source, n.url) || n.title.empty() || count == 0 || count > 20000)
                     throw std::runtime_error("Invalid downloaded novel index.");
                 for (std::size_t i = 0; i < count; ++i)
                 {
                     Entry c;
-                    if (!(in >> std::quoted(c.title) >> std::quoted(c.url) >> c.locked) || !allowed_url(n.source, c.url))
+                    if (!(in >> std::quoted(c.title) >> std::quoted(c.url) >> c.locked) || !valid_manifest_url(n.source, c.url))
                         throw std::runtime_error("Invalid downloaded chapter index.");
                     n.chapters.push_back(std::move(c));
                 }
                 // Optional trailing metadata keeps existing NRONLINE1 libraries valid.
                 std::string tag;
-                if (in >> tag)
+                while (in >> tag)
                 {
-                    if (tag != "COVER" || !(in >> std::quoted(n.cover)) || !allowed_cover_url(n.cover))
-                        throw std::runtime_error("Invalid cover metadata.");
+                    if (tag == "COVER")
+                    {
+                        if (!(in >> std::quoted(n.cover)) || !allowed_cover_url(n.cover))
+                            throw std::runtime_error("Invalid cover metadata.");
+                    }
+                    else if (tag == "NEW_CHAPTERS")
+                    {
+                        std::size_t unread = 0;
+                        if (!(in >> unread) || unread > 20000)
+                            throw std::runtime_error("Invalid unread chapter metadata.");
+                        n.new_chapters = unread;
+                    }
+                    else if (tag == "LAST_CHECKED")
+                    {
+                        std::uint64_t ts = 0;
+                        if (!(in >> ts))
+                            throw std::runtime_error("Invalid check timestamp metadata.");
+                        n.last_checked = ts;
+                    }
+                    else
+                        throw std::runtime_error("Invalid trailing novel metadata.");
                 }
                 novel = std::move(n);
                 error.clear();
@@ -239,6 +446,34 @@ namespace reader
                 return false;
             }
         }
+        bool clear_new_chapters(const std::string &manifest)
+        {
+            Novel n;
+            std::string error;
+            if (!load_novel(manifest, n, error))
+                return false;
+            if (n.new_chapters == 0)
+                return true;
+            n.new_chapters = 0;
+            if (has_source(n.source))
+                return save_novel(manifest, n);
+            // If external source was uninstalled, still clear the badge safely.
+            std::ostringstream out;
+            out << "NRONLINE1\n"
+                << std::quoted(n.source) << ' ' << std::quoted(n.url) << '\n'
+                << std::quoted(n.title) << ' ' << std::quoted(n.author) << ' ' << std::quoted(n.description) << '\n'
+                << n.chapters.size() << '\n';
+            for (const auto &c : n.chapters)
+                out << std::quoted(c.title) << ' ' << std::quoted(c.url) << ' ' << c.locked << '\n';
+            if (!n.cover.empty() && allowed_cover_url(n.cover))
+                out << "COVER " << std::quoted(n.cover) << '\n';
+            if (n.last_checked > 0)
+                out << "LAST_CHECKED " << n.last_checked << '\n';
+            const auto data = out.str();
+            if (data.size() > max_response_bytes)
+                return false;
+            return atomic_write(manifest, data);
+        }
         bool open_cached(const std::string &path, Publication &publication, std::string &error)
         {
             Novel n;
@@ -249,6 +484,7 @@ namespace reader
             p.title = n.title;
             p.author = n.author;
             p.online = true;
+            p.new_chapters = n.new_chapters;
             std::ifstream cover(cover_path(path), std::ios::binary | std::ios::ate);
             if (cover && cover.tellg() > 0 && cover.tellg() <= static_cast<std::streamoff>(max_response_bytes))
                 p.cover_path = cover_path(path);

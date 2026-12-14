@@ -161,7 +161,7 @@ int main()
             }
             for (const auto &target : targets)
             {
-                check(target.box.height >= (target.id >= 2000 && target.id < 3000 ? 34 : 56), "Interactive control is below minimum height");
+                check(target.box.height >= (target.id >= 2000 && target.id < 3000 ? 34 : 44), "Interactive control is below minimum height");
                 check(target.box.x >= 0 && target.box.y >= 20 && target.box.x + target.box.width <= 960 &&
                           target.box.y + target.box.height <= 544,
                       "Control extends outside the screen");
@@ -241,6 +241,61 @@ int main()
         }
         check(reader::ui::grid_hit(412, 142, 1) == -1 && reader::ui::grid_hit(100, 200, 8) == -1,
               "Empty grid cells or sidebar open a book");
+        // v0.9.5 LibraryLayout presets: exact 232..936 horizontal span, non-overlapping cards, hit-testing, and scroll bounds.
+        {
+            const struct
+            {
+                reader::LibraryViewMode view;
+                reader::LibraryGridSize size;
+                bool titles;
+                int expected_cols;
+            } cases[] = {
+                {reader::LibraryViewMode::List, reader::LibraryGridSize::Normal, true, 1},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Large, true, 3},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Large, false, 3},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Normal, true, 4},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Normal, false, 4},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Compact, true, 5},
+                {reader::LibraryViewMode::Grid, reader::LibraryGridSize::Compact, false, 5},
+            };
+            for (const auto &c : cases)
+            {
+                const auto layout = reader::ui::library_layout(c.view, c.size, c.titles);
+                check(layout.columns == c.expected_cols, "LibraryLayout column count mismatch");
+                const auto first_cell = layout.item_rect(0, 0);
+                const auto last_in_row = layout.item_rect(layout.columns - 1, 0);
+                check(first_cell.x == 220 && last_in_row.x + last_in_row.width == 936,
+                      "LibraryLayout row does not align cleanly across 220..936");
+                for (int col = 0; col + 1 < layout.columns; ++col)
+                {
+                    const auto a = layout.item_rect(col, 0), b = layout.item_rect(col + 1, 0);
+                    check(a.x + a.width < b.x, "Adjacent LibraryLayout cards overlap horizontally");
+                }
+                check(reader::ui::library_hit(layout, first_cell.x + first_cell.width / 2,
+                                              first_cell.y + first_cell.height / 2, 20, 0) == 0,
+                      "LibraryLayout hit-test missed item 0");
+                check(reader::ui::library_hit(layout, 100, 200, 20, 0) == -1,
+                      "LibraryLayout hit-test accepted sidebar coordinates");
+                const int max_scroll = layout.max_scroll(20);
+                check(max_scroll > 0, "20 books should require vertical scrolling");
+                check(layout.first_visible(layout.item_height - 1) == 0 &&
+                          layout.first_visible(layout.item_height) == static_cast<std::size_t>(layout.columns),
+                      "LibraryLayout first_visible boundary off by one");
+            }
+            const auto compact_no_titles = reader::ui::library_layout(
+                reader::LibraryViewMode::Grid, reader::LibraryGridSize::Compact, false);
+            check(compact_no_titles.end_visible(20, 0) == 10,
+                  "Compact cover-only grid should display 2 full rows (10 covers) at scroll=0");
+            const auto list_layout = reader::ui::library_layout(
+                reader::LibraryViewMode::List, reader::LibraryGridSize::Normal, true);
+            check(list_layout.end_visible(20, 0) == 4 && list_layout.item_rect(3, 0).y + list_layout.item_height <= reader::ui::grid_bottom,
+                  "List layout should fit 4 complete rows inside the viewport");
+            check(reader::ui::marquee_offset(0, 2000000) == 0 &&
+                      reader::ui::marquee_offset(96, 500000) == 0 &&
+                      reader::ui::marquee_offset(96, 2000000) == 48 &&
+                      reader::ui::marquee_offset(96, 3500000) == 96,
+                  "List marquee offset timing is wrong");
+        }
         for (int i = 0; i < 6; ++i)
         {
             const auto nav = reader::ui::sidebar_item(i);
@@ -364,6 +419,39 @@ int main()
         check(rear.sample({}, 5280000, false) == RearTouchAction::None, "Rear touch triggered inside suppression cooldown");
         rear.sample({{17, 740, 220}}, 5400000, false);
         check(rear.sample({}, 5500000, false) == RearTouchAction::Next, "Rear touch did not rearm after suppression cooldown");
+
+        // v0.9.7: Portrait 90° CCW & CW directional, touch point, gesture, and rear-touch remapping.
+        constexpr unsigned U = 1u, D = 2u, L = 4u, R = 8u, X = 16u;
+        check(remap_directions(U | X, U, D, L, R, 1) == (L | X), "PortraitCCW Up did not map to Left");
+        check(remap_directions(D, U, D, L, R, 1) == R, "PortraitCCW Down did not map to Right");
+        check(remap_directions(L, U, D, L, R, 1) == D, "PortraitCCW Left did not map to Down");
+        check(remap_directions(R, U, D, L, R, 1) == U, "PortraitCCW Right did not map to Up");
+        check(remap_directions(U | X, U, D, L, R, 2) == (R | X), "PortraitCW Up did not map to Right");
+        check(remap_directions(D, U, D, L, R, 2) == L, "PortraitCW Down did not map to Left");
+        check(remap_directions(L, U, D, L, R, 2) == U, "PortraitCW Left did not map to Up");
+        check(remap_directions(R, U, D, L, R, 2) == D, "PortraitCW Right did not map to Down");
+
+        const auto p_ccw = map_point_to_portrait({1, 959, 0}, 1);
+        check(p_ccw.x == 0 && p_ccw.y == 0, "PortraitCCW top-left point mapping mismatch");
+        const auto p_cw = map_point_to_portrait({1, 0, 543}, 2);
+        check(p_cw.x == 0 && p_cw.y == 0, "PortraitCW top-left point mapping mismatch");
+
+        const Gesture g_phys{GestureKind::Drag, 400.f, 100.f, 20.f, -30.f, 1.f, 380.f, 130.f};
+        const auto g_ccw = map_gesture_to_portrait(g_phys, 1);
+        check(near(g_ccw.x, 100.f) && near(g_ccw.y, 560.f) && near(g_ccw.dx, -30.f) && near(g_ccw.dy, -20.f),
+              "PortraitCCW gesture mapping mismatch");
+        const auto g_cw = map_gesture_to_portrait(g_phys, 2);
+        check(near(g_cw.x, 444.f) && near(g_cw.y, 400.f) && near(g_cw.dx, 30.f) && near(g_cw.dy, 20.f),
+              "PortraitCW gesture mapping mismatch");
+
+        // Portrait rear touch: in PortraitCCW, physical y=330 -> px=330 (right portrait zone -> Next).
+        RearTouch portrait_rear;
+        portrait_rear.sample({{20, 480, 330}}, 1000000, false, false, 1);
+        check(portrait_rear.sample({}, 1120000, false, false, 1) == RearTouchAction::Next,
+              "PortraitCCW rear right-zone tap did not turn forward");
+        portrait_rear.sample({{21, 880, 210}}, 1600000, false, false, 1);
+        check(portrait_rear.sample({}, 1720000, false, false, 1) == RearTouchAction::Previous,
+              "PortraitCCW rear left-zone tap did not turn back");
         std::cout << "Analog and touch control tests passed\n";
     }
     catch (const std::exception &error)

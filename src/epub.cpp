@@ -769,7 +769,16 @@ namespace reader
             result.epub = is_epub_book(path);
             if (!result.epub)
             {
-                result.chapters.push_back({result.title, path});
+                Book loaded;
+                if (!load_book(path, loaded, error))
+                    return false;
+                auto content = std::make_shared<std::string>(std::move(loaded.text));
+                auto detected = detect_txt_chapters(*content, path);
+                if (detected.size() >= 2)
+                    result.chapters = std::move(detected);
+                else
+                    result.chapters.push_back({result.title, path, 0, content->size(), false});
+                result.txt_content = std::move(content);
                 publication = std::move(result);
                 return true;
             }
@@ -918,7 +927,26 @@ namespace reader
                 return true;
             }
             if (!publication.epub)
+            {
+                const auto &source = publication.chapters[index];
+                if (publication.txt_content && source.end > source.begin && source.end <= publication.txt_content->size())
+                {
+                    chapter = {};
+                    chapter.title = source.title;
+                    chapter.text = publication.txt_content->substr(source.begin, source.end - source.begin);
+                    while (!chapter.text.empty() && chapter.text.back() == '\n')
+                        chapter.text.pop_back();
+                    if (source.heading_first_line && !chapter.text.empty())
+                    {
+                        const auto nl = chapter.text.find('\n');
+                        const auto end = nl == std::string::npos ? chapter.text.size() : nl;
+                        if (end > 0)
+                            chapter.styles.push_back({0, end, Heading | Strong});
+                    }
+                    return true;
+                }
                 return load_book(publication.path, chapter, error);
+            }
             Archive archive(publication.path, publication.epub_directory);
             const auto &source = publication.chapters[index];
             TextBuilder builder(source.path);

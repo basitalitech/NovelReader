@@ -117,6 +117,19 @@ int main()
         check(!forward.front_count && !forward.back_count, "Completed sheet still covers the next page");
         build(forward, std::numeric_limits<float>::quiet_NaN(), true);
         check(forward.complete && forward.front_count == 6, "Invalid progress does not recover safely");
+        // v0.9.7: Portrait 544x960 page curl geometry & UV bounds.
+        for (float p : {0.0f, 0.25f, 0.5f, 0.75f, 0.98f})
+        {
+            build(forward, p, true, 0.7f, 544.f, 960.f);
+            build(backward, p, false, 0.7f, 544.f, 960.f);
+            check(forward.complete && backward.complete, "Portrait curl exceeded vertex budget");
+            check(forward.front_count == backward.front_count && forward.back_count == backward.back_count,
+                  "Portrait curl forward/backward geometry mismatch");
+            for (std::size_t i = 0; i < forward.front_count; ++i)
+                check(forward.front[i].u >= -0.001f && forward.front[i].u <= 1.001f &&
+                          forward.front[i].v >= -0.001f && forward.front[i].v <= 1.001f,
+                      "Portrait curl front UV out of range");
+        }
         const auto start = std::chrono::steady_clock::now();
         std::size_t checksum = 0;
         for (int i = 0; i < 20000; ++i)

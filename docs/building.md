@@ -37,7 +37,7 @@ cmake --build build/vita -j2
 [CMakeLists.txt](../CMakeLists.txt) selects `$VITASDK/share/vita.toolchain.cmake`
 when host tests are disabled. Keep Vita and host builds in separate directories.
 The result is `build/vita/NovelReader.vpk`, using title ID `NVRD00001` and package
-version `00.80` for source version `0.8.0`. Passing `-DNOVELREADER_PROFILE=OFF`
+version `01.00` for source version `1.0.0`. Passing `-DNOVELREADER_PROFILE=OFF`
 also disables profiling if the build directory was previously used for diagnostics.
 
 Configuration validates the packaged LiveArea PNGs. After linking, the build
@@ -56,10 +56,10 @@ cmake --build build/host -j2
 ctest --test-dir build/host --output-on-failure
 ```
 
-There are 15 CTest suites covering text/progress/settings, EPUB parsing, library
+There are 18 CTest suites covering text/progress/settings, EPUB parsing, library
 and image headers, mixed layout, controls, page-curl geometry, online adapters and
-storage, Vita network startup, font routing, UI geometry, native frontend flows,
-and speech synthesis/buffering/audio. Tests use generated fixtures and injected
+storage, Vita network startup, Wi-Fi book uploader, hybrid dictionary, app sounds,
+font routing, UI geometry, native frontend flows, and speech synthesis/buffering/audio. Tests use generated fixtures and injected
 transports rather than requiring live source sites. Frontend and platform tests
 mock SDK rendering, input, IME, filesystem, or audio calls as appropriate. Speech
 tests synthesize real SLT PCM through test sinks.
@@ -109,10 +109,12 @@ explains per-file configuration.
 
 | Area | Purpose |
 | --- | --- |
-| [src/main.cpp](../src/main.cpp) | Native screens, input dispatch, lifecycle, and resource caches |
+| [src/main.cpp](../src/main.cpp) | PS Vita entrypoint, SDK/power callback init, and hardware input loop |
+| [src/app/](../src/app/app_state.hpp) | Modular frontend: `app_state.hpp`, `app_core.cpp`, `reader_view.cpp`, `library_view.cpp`, `online_views.cpp`, `dialogs.cpp` |
 | [include](../include) | Reader, online, speech, controls, and UI interfaces |
 | [src/epub.cpp](../src/epub.cpp), [src/reader.cpp](../src/reader.cpp), [src/layout.cpp](../src/layout.cpp) | Publication loading, text/persistence, and pagination |
 | [src/online_service.cpp](../src/online_service.cpp), [assets/sources](../assets/sources) | Network worker and packaged Lua adapters |
-| [src/speech.cpp](../src/speech.cpp), [src/speech_buffer.cpp](../src/speech_buffer.cpp) | Narration lifecycle and bounded playback queue |
+| [src/wifi_server.cpp](../src/wifi_server.cpp), [src/dictionary.cpp](../src/dictionary.cpp) | Built-in LAN Wi-Fi book uploader and Hybrid StarDict/online dictionary |
+| [src/speech.cpp](../src/speech.cpp), [src/speech_buffer.cpp](../src/speech_buffer.cpp), [src/sound.cpp](../src/sound.cpp) | Narration lifecycle, bounded playback queue, and procedural UI sounds |
 | [tests](../tests) | Portable regression tests and SDK stubs |
 | [cmake](../cmake) | Dependency configuration and package validation |

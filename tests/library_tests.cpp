@@ -218,6 +218,56 @@ int main()
             jpeg[5] = static_cast<char>(0xff);
             check(!reader::inspect_image(jpeg, info, error), "Truncated JPEG marker accepted");
             check(!reader::inspect_image(std::string(reader::max_image_bytes + 1, 'x'), info, error), "Image byte limit");
+
+            // v0.9.4: Multi-partition allowlist, ignore list, and custom shelves
+            for (const auto *good : {"ux0:/Books/a.txt", "uma0:/a.epub", "imc0:/", "grw0:/Novels"})
+                check(reader::allowed_storage_root(good), "Allowed Vita partition rejected");
+            for (const auto *bad : {"os0:/test", "vs0:/test", "ur0:/test", "app0:/welcome.txt", "pd0:/x", "/etc/passwd", ""})
+                check(!reader::allowed_storage_root(bad), "Disallowed partition accepted");
+            check(reader::is_storage_root_path("ux0:/") && reader::is_storage_root_path("uma0:/") &&
+                      !reader::is_storage_root_path("ux0:/Books"),
+                  "is_storage_root_path mismatch");
+
+            const auto ign = directory + "/ignored.txt";
+            check(reader::save_ignored_books(ign, {"Story.txt", "Sub/Vol1.epub", "Story.txt"}), "Save ignored list");
+            std::vector<std::string> restored_ign;
+            check(reader::load_ignored_books(ign, restored_ign) && restored_ign.size() == 2, "Load ignored list");
+            check(!reader::save_ignored_books(ign, {"../escape.txt"}), "Ignored list accepted traversal");
+            std::remove(ign.c_str());
+
+            const auto shelves_file = directory + "/shelves.txt";
+            reader::ShelfStore store;
+            check(reader::add_shelf(store, "  Favorites  ") && store.shelves.back() == "Favorites", "Add & trim shelf");
+            check(!reader::add_shelf(store, "favorites"), "Case-insensitive duplicate shelf accepted");
+            check(reader::add_shelf(store, "Sci-Fi"), "Add second shelf");
+            check(reader::toggle_book_shelf(store, "a.txt", "Favorites"), "Assign book to Favorites");
+            check(reader::toggle_book_shelf(store, "a.txt", "Sci-Fi"), "Assign book to Sci-Fi");
+            check(reader::toggle_book_shelf(store, "b.epub", "Favorites"), "Assign second book");
+            check(reader::save_shelves(shelves_file, store), "Save shelves");
+            reader::ShelfStore reloaded_store;
+            check(reader::load_shelves(shelves_file, reloaded_store) &&
+                      reloaded_store.shelves.size() == 2 &&
+                      reader::book_in_shelf(reloaded_store, "a.txt", "Favorites") &&
+                      reader::book_in_shelf(reloaded_store, "a.txt", "Sci-Fi") &&
+                      reader::book_in_shelf(reloaded_store, "b.epub", "Favorites"),
+                  "Shelves round-trip failed");
+            // Shelf filtering via library_order
+            const auto fav_order = reader::library_order(items, reader::LibrarySort::Title, reader::LibraryFilter::All, &reloaded_store, "Favorites");
+            // items has 2 directories (indices 5, 4) + a.txt (1) + b.epub (0); guide (3) and c.epub (2) excluded
+            check(fav_order == std::vector<std::size_t>({5, 4, 1, 0}), "Shelf filter order mismatch");
+            check(reader::rename_shelf(reloaded_store, "Favorites", "Top Picks") &&
+                      reader::book_in_shelf(reloaded_store, "a.txt", "Top Picks"),
+                  "Rename shelf did not migrate assignments");
+            reader::rename_book_shelves(reloaded_store, "a.txt", "uma0:/a.txt");
+            check(reader::book_in_shelf(reloaded_store, "uma0:/a.txt", "Top Picks") &&
+                      !reader::book_in_shelf(reloaded_store, "a.txt", "Top Picks"),
+                  "Relocate book did not migrate shelves");
+            check(reader::delete_shelf(reloaded_store, "Top Picks") &&
+                      !reader::book_in_shelf(reloaded_store, "uma0:/a.txt", "Top Picks") &&
+                      reader::book_in_shelf(reloaded_store, "uma0:/a.txt", "Sci-Fi"),
+                  "Delete shelf failed");
+            std::remove(shelves_file.c_str());
+
             std::cout << "Library and image header tests passed\n";
       }
       catch (const std::exception &error)

@@ -1,111 +1,98 @@
 Welcome to NovelReader
 
-A little reading space on your PS Vita.
+A calm, comfortable reading space on your PS Vita.
 
 
-Welcome! NovelReader lets you enjoy TXT and EPUB books, discover online novels, and read comfortably on your Vita.
-
-Whether you're starting a new story or continuing an old favorite, your next chapter is just a button away.
+Welcome to NovelReader v1.0.0! Read Unicode TXT and DRM-free EPUB books, browse and download online novels, listen offline with Read Aloud, highlight passages, and look up words—all natively on your Vita.
 
 
 
 Getting Started
 
-To add your own books:
+Add books to your Library in whichever way suits you best:
 
-1. Copy your .txt or DRM-free .epub files to your Vita.
-2. Open Library → Add Book → Import books.
-3. Browse your folders and select your books.
-4. Press SQUARE to import your selections.
+1. Wi-Fi Upload — Open Library → Add Book → Wi-Fi upload and visit the shown http://<vita-ip>:8080 address from any browser on your network to drag and drop .epub or .txt files straight to your Vita.
+2. Auto-Scan Folder — Copy .epub or .txt files into ux0:data/NovelReader/books/ and NovelReader discovers them automatically on launch.
+3. Storage Browser — Open Library → Add Book → Import books to browse ux0:, uma0:, imc0:, or grw0: and import individual books or entire folders recursively.
+4. Online Novels — Open Library → Add Book → Online novels to browse built-in sources, add favorites, download chapters for offline reading, or drop custom .lua sources into ux0:data/NovelReader/sources/.
 
-Your books will appear in Library, ready to read. Original files stay where they are.
-You can also explore online novels through Library → Add Book → Online novels.
-
-
-
-Your Library
-
-Library keeps all your books in one place, including your favorite online novels.
-
-- CROSS — Open a book.
-- SQUARE — Search your library.
-- TRIANGLE — Sort or filter books.
-- L / R — Switch between main sections.
-- CIRCLE — Go back or clear a search.
-
-Select a book to see its details, chapters, and reading progress.
-Continue Reading on Home takes you straight back to your latest book.
-Your reading progress is saved automatically.
+Original local files stay where you put them. Removing a local book from Library clears its saved progress and bookmarks without deleting the file.
 
 
 
-Enjoying Your Books
+Your Library & Home
 
-Once you open a book, you can read using buttons or the touchscreen.
+Home brings together Continue Reading, your Reading Stats, a Recently Read shelf, and a Last Bookmark card for one-tap resume.
 
-- LEFT / RIGHT — Turn pages.
-- UP / DOWN — Scroll through text.
-- CROSS — Open the chapter list.
-- SQUARE — Add or remove a bookmark.
-- SELECT — Jump to your latest bookmark.
-- START — Open reading controls.
-- CIRCLE — Leave the reader.
+In Library, organize your collection the way you like:
 
-For EPUB books, L / R switches chapters.
-You can also swipe left or right to turn pages, scroll by dragging, or tap the center to hide or show the reading bars.
+- CROSS — Open book details.
+- SQUARE — Search titles.
+- TRIANGLE — Sort, filter by reading status or custom Shelves, and adjust Grid/List view.
+- START — Options (Shelves, View & layout, Check for new chapters, Scan books folder).
+- L / R — Switch between Home, Library, Bookmarks, Settings, and About.
+- CIRCLE — Clear search or return Home.
 
-
-
-Make Reading Your Own
-
-Open START → Reader Settings to customize your reading experience.
-Choose your favorite font, adjust text size and spacing, change themes, or try different page-turn effects.
-You can preview your changes before applying them.
-NovelReader remembers your preferences, so every book feels just right.
+Switch between 3-, 4-, or 5-column cover grids (with optional cover-only shelves) or a detailed List view. Online favorites show +N badges when new chapters arrive and subtle unread chapter pills.
 
 
 
-Bookmarks & Chapters
+Reading & Quick Controls
 
-Found a passage you love? Press SQUARE while reading to bookmark it.
-Visit Bookmarks from the sidebar to see your saved places, or press SELECT while reading to return to your latest bookmark.
-To jump between chapters, press CROSS while reading and choose where you'd like to go.
-You can also use START → Find in book to search for a word or passage.
+Inside the Reader, use buttons, analog sticks, or touch:
+
+- LEFT / RIGHT — Turn pages (or open-book spreads).
+- UP / DOWN — Scroll by line (or adjust Auto-scroll speed when active).
+- L / R — Switch chapters (in EPUB, online, and multi-chapter TXT books).
+- TRIANGLE — Open the Quick-HUD (page scrubber, night dimmer, blue-light filter, TTS, Auto-scroll, Highlight, and Reader Settings).
+- SQUARE — Toggle a bookmark at the current position.
+- SELECT — Triggers your chosen shortcut in Settings → System → Select button (Word selection by default, Dictionary lookup, or Go to bookmark).
+- CROSS — Open Chapters (and EPUB Sections).
+- START — Open Reading controls (TTS, Highlights & Dictionary, Auto-scroll, Reading layout, Find in book, and more).
+- CIRCLE — Save and leave the Reader.
+
+Tap the center of the page to toggle immersive full-screen reading, drag horizontally to preview page turns, or enable optional rear touchpad page turns in Settings.
 
 
 
-Pictures & Read Aloud
+Layouts, Comfort & Customization
 
-Books with illustrations let you view pictures up close.
-Tap an illustration to open it. Pinch to zoom, drag to move around, or use the controller buttons.
-Want to listen instead? Open START → Read aloud (TTS) → Start here to have your book read aloud using the built-in English voice, even offline.
+Open Settings (or START → Reader Settings) to tailor every detail—changes save and apply immediately across four tabs (Reading, Display, Library, System):
+
+- Five reading layouts: Single page, Two-column 3D open book, locked Portrait 90° CCW or CW, and Follow orientation.
+- Hands-free Auto-scroll with live speed control and optional chapter advance.
+- True Bold & Italic typography, text justification, paragraph indent/spacing, and custom .ttf/.otf reading fonts in ux0:data/NovelReader/fonts/.
+- Six App UI Themes (including True OLED Black), five Page Themes, a software Night Dimmer (up to 75%), and a Blue-Light warmth filter.
 
 
 
-Discover Online Novels
+Highlights, Notes & Dictionary
 
-Connect your Vita to Wi-Fi and open Library → Add Book → Online novels.
-Browse stories from supported sources, search for your favorites, and start reading.
-You can add novels to your Library and download available chapters for offline reading.
-Downloaded chapters remain available without Wi-Fi. Some online sources may occasionally be unavailable.
+Hold on any passage in the Reader (or press SELECT) to open the Unified Word / Sentence selection bar:
+
+- Switch between Word and Sentence mode, pick from 4 highlight colors, attach a UTF-8 note, or delete an existing highlight.
+- Tap Define (or press SELECT) to look up words using instant offline StarDict dictionaries in ux0:data/NovelReader/dicts/ or optional online lookup with local caching.
+- Visit Bookmarks from the sidebar to browse both Bookmarks and Highlights & Notes in one hub.
+
+
+
+Illustrations & Read Aloud (TTS)
+
+Tap any EPUB illustration (or push Right Stick up) to inspect, pinch/zoom up to 4x, and pan.
+
+Open START → Read aloud (TTS) → Start here to listen offline with active sentence highlighting and a floating TTS Mini-Player (Previous/Next sentence, Pause/Resume, live WPM speed, sleep timer, and Stop). Drop additional English or multilingual .flitevox voices into ux0:data/NovelReader/voices/, or toggle Read aloud (TTS) off in Settings → System for a distraction-free reader.
 
 
 
 A Few Helpful Tips
 
-- Your reading position saves automatically.
-- Moving or renaming a book? Use Locate file in its details to reconnect it.
-- Removing a book from Library clears its saved progress and bookmarks, but keeps your original TXT or EPUB file.
-- Most menus can be controlled using either buttons or touch.
-- Press CIRCLE whenever you want to go back.
-- Open START for additional options.
+- Reading progress saves automatically as you read and on Vita suspend.
+- Moved or renamed a local book? Use Locate file in its details to reconnect it and keep your progress.
+- Check About → Check for Updates to download new stable VPK releases directly to ux0:data/NovelReader/updates/.
+- Finished with this guide? Open its Book Details → START → Hide welcome guide, or toggle it anytime in Settings → Library → Welcome guide.
 
 
 
 Happy Reading!
-
-That's everything you need to get started.
-Find a comfortable spot, pick a story, and let NovelReader take care of the rest.
-
 
 Your Vita. Your books. Your little reading space.

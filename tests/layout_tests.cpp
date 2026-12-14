@@ -175,6 +175,38 @@ int main()
                   rejected = true;
             }
             check(rejected, "Invalid illustration range accepted");
+
+            // Typography options: first-line indent, justification flags, and paragraph spacing.
+            {
+                reader::Book typo;
+                typo.text = "Heading Line\n\nFirst paragraph wraps across more than one line here.\n\n\xe3\x80\x80Japanese indented line.\n\n***\n\nSecond paragraph.";
+                typo.styles.push_back({0, 12, reader::Heading | reader::Strong});
+                reader::LayoutOptions opts;
+                opts.justify = true;
+                opts.first_line_indent = 4;
+                opts.paragraph_spacing = 0; // Tight
+                auto tight = reader::layout_book(typo, 20, 200, 24, columns, nullptr, opts);
+                verify_pages(tight, 200);
+                check(tight.blocks[0].indent == 0 && !tight.blocks[0].justify, "Heading should not be indented or justified");
+                check(tight.blocks[1].text.empty() && tight.blocks[1].height < 24, "Tight paragraph spacing did not shrink blank line");
+                check(tight.blocks[2].indent == 4 && tight.blocks[2].justify, "Wrapped paragraph first line should be indented and justified");
+                check(tight.blocks[3].indent == 0, "Continuation line should not be indented");
+                // Last line of first paragraph must NOT be justified.
+                std::size_t p1_last = 2;
+                while (p1_last + 1 < tight.blocks.size() && !tight.blocks[p1_last + 1].text.empty())
+                    ++p1_last;
+                check(!tight.blocks[p1_last].justify, "Final line of a paragraph must not be justified");
+                // U+3000 pre-indented Japanese paragraph and "***" scene break must NOT be indented.
+                for (const auto &b : tight.blocks)
+                {
+                    if (b.text.find("\xe3\x80\x80") == 0 || b.text == "***")
+                        check(b.indent == 0, "Pre-indented CJK line or scene break was double-indented");
+                }
+                opts.paragraph_spacing = 2; // Relaxed
+                auto relaxed = reader::layout_book(typo, 20, 200, 24, columns, nullptr, opts);
+                verify_pages(relaxed, 200);
+                check(relaxed.blocks[1].height > 24, "Relaxed paragraph spacing did not expand blank line");
+            }
             std::cout << "Inline layout tests passed\n";
       }
       catch (const std::exception &error)

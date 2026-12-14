@@ -78,6 +78,10 @@ namespace reader
         };
 
         unsigned swap_buttons(unsigned mask, unsigned a, unsigned b);
+        // orientation: 0 = Landscape, 1 = PortraitCCW (D-pad at bottom), 2 = PortraitCW (D-pad at top).
+        unsigned remap_directions(unsigned mask, unsigned up, unsigned down, unsigned left, unsigned right, int orientation);
+        Point map_point_to_portrait(Point physical, int orientation);
+        Gesture map_gesture_to_portrait(const Gesture &physical, int orientation);
 
         enum class RearTouchAction
         {
@@ -89,7 +93,7 @@ namespace reader
         {
         public:
             RearTouchAction sample(const std::vector<Point> &points, std::uint64_t now,
-                                   bool suppressed, bool reversed = false);
+                                   bool suppressed, bool reversed = false, int portrait_orientation = 0);
             void suppress_until(std::uint64_t until);
             void cancel_until_release();
 
